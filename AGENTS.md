@@ -34,6 +34,8 @@ Once connected, edit the UI and apply changes with MCP `reload` (or `await_reloa
 Default test run: `./kotlin test -p jvm`.
 
 - Hardware tests carry `@Tag("hardware")` and `assumeTrue(System.getenv("PASSKMP_HW_TEST") == "1")`.
+  `scripts/setup-hw-test-card.sh` turns a spare YubiKey into the test card (it erases that card's OpenPGP keys); the
+  owner runs it, never an agent.
 - gpg-dependent tests carry `@Tag("gpg")` and assume `gpg` is on `PATH`.
 - Never use a real key or store in tests, fixtures or docs. Use test keys with
   `uid "pass-kmp test <test@example.invalid>"` and example entry names (`personal/example.com`).
