@@ -11,7 +11,6 @@ import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.crypto.keys.KeyInspector
 import no.rosbach.pass.crypto.keys.PublicKeyring
-import no.rosbach.pass.crypto.keys.SubkeyStatus
 import no.rosbach.pass.crypto.keys.SubkeyUsage
 import org.bouncycastle.bcpg.SymmetricKeyAlgorithmTags
 import org.bouncycastle.openpgp.PGPEncryptedDataGenerator
@@ -55,13 +54,9 @@ class PassEncryptor(
         val fingerprint = ring.publicKey.fingerprint.toHexString(HexFormat.UpperCase)
         if (fingerprint !in trustedPrimaryFingerprints) return RecipientUntrusted(spec, fingerprint).err()
 
-        val (revoked, usable) = KeyInspector.subkeys(ring, SubkeyUsage.ENCRYPTION).partition { it.revoked }
-        // Any valid subkey expires later than every expired one, so the latest expiry also prefers valid subkeys.
-        val best = usable.maxWithOrNull(latestExpiry)
-            ?: return when (val latestRevoked = revoked.maxWithOrNull(latestExpiry)) {
-                null -> RecipientNotFound(spec) // The key has nothing to encrypt to.
-                else -> RecipientRevoked(spec, latestRevoked.keyId)
-            }.err()
+        // A key with nothing to encrypt to is as good as absent.
+        val best = KeyInspector.bestSubkey(ring, SubkeyUsage.ENCRYPTION) ?: return RecipientNotFound(spec).err()
+        if (best.revoked) return RecipientRevoked(spec, best.keyId).err()
 
         val expiry = best.expiresAt
         if (expiry != null && expiry <= now && !allowExpired) return RecipientExpired(spec, best.keyId, expiry).err()
@@ -90,9 +85,5 @@ class PassEncryptor(
 
     private companion object {
         const val BUFFER_SIZE = 4096
-
-        /** The newest key breaks ties, such as a shared primary expiry. */
-        val latestExpiry = compareBy<SubkeyStatus> { it.expiresAt ?: Instant.DISTANT_FUTURE }
-            .thenBy { it.key.creationTime }
     }
 }

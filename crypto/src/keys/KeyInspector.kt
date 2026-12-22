@@ -77,8 +77,7 @@ object KeyInspector {
     /** Health of the best encryption and authentication subkeys of [ring], the key found for the recipient [spec]. */
     fun health(spec: String, ring: PGPPublicKeyRing?, now: Instant, warnWithin: Duration): KeyHealth {
         fun state(usage: SubkeyUsage): SubkeyState =
-            ring?.let { subkeys(it, usage) }.orEmpty().maxWithOrNull(bestSubkey)?.state(now, warnWithin)
-                ?: SubkeyState.Missing
+            ring?.let { bestSubkey(it, usage) }?.state(now, warnWithin) ?: SubkeyState.Missing
 
         return KeyHealth(
             recipient = spec,
@@ -88,14 +87,21 @@ object KeyInspector {
         )
     }
 
+    /**
+     * The subkey to use for [usage], or null when [ring] has none. Both [health] and encryption use it, so a warning
+     * is always about the subkey that is encrypted to. The result can be expired, and is revoked only when all are.
+     */
+    internal fun bestSubkey(ring: PGPPublicKeyRing, usage: SubkeyUsage): SubkeyStatus? =
+        subkeys(ring, usage).maxWithOrNull(preference)
+
+    /** Usable before revoked, then the latest expiry. The newest key breaks ties, such as a shared primary expiry. */
+    private val preference = compareBy<SubkeyStatus> { !it.revoked }
+        .thenBy { it.expiresAt ?: Instant.DISTANT_FUTURE }
+        .thenBy { it.key.creationTime }
+
     /** Whether [ring] has a subkey with this ID that is bound to its primary, whatever its usage. */
     internal fun hasBoundSubkey(ring: PGPPublicKeyRing, keyId: Long): Boolean =
         ring.subkeys().any { it.keyID == keyId && ring.publicKey.newestBinding(it) != null }
-
-    /** Usable before revoked, then the latest expiry. The newest key breaks ties, such as a shared primary expiry. */
-    private val bestSubkey = compareBy<SubkeyStatus> { !it.revoked }
-        .thenBy { it.expiresAt ?: Instant.DISTANT_FUTURE }
-        .thenBy { it.key.creationTime }
 
     private fun SubkeyStatus.state(now: Instant, warnWithin: Duration): SubkeyState {
         val expiry = expiresAt

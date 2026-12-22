@@ -2,12 +2,14 @@ package no.rosbach.pass.crypto
 
 import no.rosbach.pass.cardsim.TestKey
 import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.core.crypto.SubkeyState
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.RecipientExpired
 import no.rosbach.pass.core.errors.RecipientNotFound
 import no.rosbach.pass.core.errors.RecipientRevoked
 import no.rosbach.pass.core.errors.RecipientUntrusted
 import no.rosbach.pass.core.throwIfError
+import no.rosbach.pass.crypto.keys.KeyInspector
 import no.rosbach.pass.crypto.keys.PublicKeyring
 import no.rosbach.pass.crypto.keys.TEST_KEY_BITS
 import org.bouncycastle.bcpg.BCPGInputStream
@@ -263,6 +265,25 @@ class PassEncryptorTest {
         )
         assertEquals(listOf(expiredId), recipientKeyIds(key.encryptToSelf(allowExpired = true).throwIfError()))
     }
+
+    @Test
+    fun `key health describes the subkey that is encrypted to for a renewed key`() {
+        val key = TestKeys.renewed(key(expiresIn = (-10).days), 300.days, signedAt = now - 20.days)
+
+        assertEquals(SubkeyState.Valid(key.encryptionHexId, now + 200.days), encryptionHealth(key))
+        assertEquals(listOf(key.encryptionKeyId), recipientKeyIds(key.encryptToSelf().throwIfError()))
+    }
+
+    @Test
+    fun `key health describes the subkey that is encrypted to for an expired and a valid subkey`() {
+        val (key, validId) = key(expiresIn = (-10).days).withSecondEncryptionSubkey(expiresIn = 200.days)
+
+        assertEquals(SubkeyState.Valid(validId.toHexString(HexFormat.UpperCase), now + 200.days), encryptionHealth(key))
+        assertEquals(listOf(validId), recipientKeyIds(key.encryptToSelf().throwIfError()))
+    }
+
+    private fun encryptionHealth(key: TestKey): SubkeyState =
+        KeyInspector.health(key.primaryFingerprint, key.publicRing, now, warnWithin = 60.days).encryption
 
     @Test
     fun `no recipients is a programmer error`() {
