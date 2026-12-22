@@ -13,6 +13,22 @@ import java.nio.charset.StandardCharsets
  * bytes exactly, including CRLF line endings, a missing trailing newline and invalid UTF-8 in later lines. The
  * password is held only as a [CharArray] and never passes through a `String`.
  *
+ * ## String exposure
+ *
+ * A `String` can't be zeroed; it stays in memory until it is garbage collected, and possibly after. Everything in an
+ * entry except the password is exposed this way, and later lines can hold secrets too, such as `otpauth://` URIs:
+ * - [lines] holds every line after the password as a `String` for as long as the entry is reachable.
+ * - [field], [login] and [url] return more `String`s, and [withField] and [new] take and build them.
+ *
+ * Wiped: the password, by [clear], and the temporary buffers used to decode and encode it.
+ *
+ * Not wiped, even by [clear]: the `String`s above, the raw bytes of the later lines that the entry keeps, and the
+ * buffers used to decode them. Copies made by [withPassword] and [withField] have their own password array, to be
+ * cleared separately, but share those lines. The arrays passed to [parse] and returned by [toBytes] belong to the caller, who
+ * wipes them.
+ *
+ * So keep entries and the `String`s taken from them only as long as needed, and never log them.
+ *
  * @property lines the lines after the password, decoded as UTF-8 with malformed input replaced. Their raw bytes are
  *   kept internally so unedited lines are written back unchanged.
  */
@@ -32,7 +48,10 @@ class Entry private constructor(
      */
     private class RawLine(val content: ByteArray, val terminator: String)
 
-    /** The trimmed value of the first `key: value` line whose key matches [key] case-insensitively, or `null`. */
+    /**
+     * The trimmed value of the first `key: value` line whose key matches [key] case-insensitively, or `null`. The value
+     * is a `String`, which can't be wiped; see "String exposure" above.
+     */
     fun field(key: String): String? {
         val wanted = key.trim()
         for (line in lines) {
@@ -108,7 +127,7 @@ class Entry private constructor(
         }
     }
 
-    /** Zeroes the password array. */
+    /** Zeroes the password array. The other lines can't be wiped; see "String exposure" above. */
     fun clear() {
         password.fill('\u0000')
     }

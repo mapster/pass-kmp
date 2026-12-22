@@ -21,6 +21,9 @@ class PassService(
     /**
      * Decrypts and parses an entry. A message without integrity protection is an error unless [allowUnprotected],
      * which is only for repairing it. The caller clears the returned entry when done.
+     *
+     * String exposure: the decrypted bytes are zeroed here, but the entry keeps all lines except the password as
+     * `String`s, which [Entry.clear] can't wipe. See [Entry].
      */
     suspend fun read(name: EntryName, allowUnprotected: Boolean = false): Outcome<Entry, ReadEntryError> {
         val ciphertext = store.read(name).ifError { return it.err() }
