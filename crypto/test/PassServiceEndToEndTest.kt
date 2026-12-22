@@ -1,0 +1,291 @@
+package no.rosbach.pass.crypto
+
+import kotlinx.coroutines.runBlocking
+import no.rosbach.pass.cardsim.SimCardConnector
+import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
+import no.rosbach.pass.cardsim.TestKey
+import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.core.Entry
+import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.IntegrityScan
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.PassService
+import no.rosbach.pass.core.PasswordStore
+import no.rosbach.pass.core.crypto.EntryCrypto
+import no.rosbach.pass.core.crypto.SubkeyState
+import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.CardStatusError
+import no.rosbach.pass.core.errors.CardUnavailable
+import no.rosbach.pass.core.errors.EncryptError
+import no.rosbach.pass.core.errors.EntryNotFound
+import no.rosbach.pass.core.errors.IntegrityCheckFailed
+import no.rosbach.pass.core.errors.MalformedCardData
+import no.rosbach.pass.core.errors.MalformedMessage
+import no.rosbach.pass.core.errors.NoGpgId
+import no.rosbach.pass.core.errors.NoMatchingKey
+import no.rosbach.pass.core.errors.NotIntegrityProtected
+import no.rosbach.pass.core.errors.PinBlocked
+import no.rosbach.pass.core.errors.PinEntryCancelled
+import no.rosbach.pass.core.errors.ReadEntryError
+import no.rosbach.pass.core.errors.RecipientExpired
+import no.rosbach.pass.core.errors.RecipientNotFound
+import no.rosbach.pass.core.errors.StoreIoFailure
+import no.rosbach.pass.core.errors.UnsupportedMessage
+import no.rosbach.pass.core.errors.WrongPin
+import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.throwIfError
+import no.rosbach.pass.crypto.keys.PublicKeyring
+import no.rosbach.pass.crypto.keys.TEST_KEY_BITS
+import no.rosbach.pass.crypto.pin.CachingPinProvider
+import no.rosbach.pass.crypto.pin.PinCachePolicy
+import no.rosbach.pass.crypto.pin.PinProvider
+import no.rosbach.pass.crypto.pin.PinRequest
+import org.bouncycastle.bcpg.SymmetricKeyAlgorithmTags
+import org.bouncycastle.openpgp.PGPEncryptedDataGenerator
+import org.bouncycastle.openpgp.PGPLiteralData
+import org.bouncycastle.openpgp.PGPLiteralDataGenerator
+import org.bouncycastle.openpgp.operator.bc.BcPGPDataEncryptorBuilder
+import org.bouncycastle.openpgp.operator.bc.BcPublicKeyKeyEncryptionMethodGenerator
+import java.io.ByteArrayOutputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Date
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.deleteRecursively
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Instant
+
+class PassServiceEndToEndTest {
+    private val root: Path = Files.createTempDirectory("pass-service-test")
+    private val store = PasswordStore(root)
+    private val name = entryName("personal/example.com")
+
+    @OptIn(ExperimentalPathApi::class)
+    @AfterTest
+    fun deleteStore() = root.deleteRecursively()
+
+    /** A service over the temp store, set up with [key] as its recipient, trusted, and on the card. */
+    private fun service(key: TestKey = validKey): PassService {
+        Files.writeString(root.resolve(".gpg-id"), "${key.primaryFingerprint}\n")
+        val identities = Files.createDirectories(root.resolve(".gpg-identities"))
+        Files.write(identities.resolve("test.asc"), key.publicArmored())
+        val pins = CachingPinProvider(
+            object : PinProvider {
+                override suspend fun requestPin(request: PinRequest) = "123456".toCharArray()
+            },
+            PinCachePolicy.UntilCleared,
+        )
+        val crypto = PassCrypto(
+            PublicKeyring.load(store.publicKeyFiles().throwIfError()),
+            setOf(key.primaryFingerprint),
+            CardSession(SimCardConnector(SoftwareOpenPgpCard(key)), pins),
+        )
+        return PassService(store, crypto)
+    }
+
+    private fun entry() = Entry.new("pw".toCharArray(), "alice", "https://example.com")
+
+    private fun PassService.readNow(name: EntryName, allowUnprotected: Boolean = false) =
+        runBlocking { read(name, allowUnprotected) }
+
+    private fun assertExampleEntry(entry: Entry) {
+        assertContentEquals("pw".toCharArray(), entry.password)
+        assertEquals("alice", entry.login)
+        assertEquals("https://example.com", entry.url)
+    }
+
+    @Test
+    fun `a written entry is listed and reads back`() {
+        val service = service()
+
+        service.write(name, entry()).throwIfError()
+
+        assertExampleEntry(service.readNow(name).throwIfError())
+        assertEquals(listOf(name).ok(), service.list())
+        assertEquals(IntegrityScan(emptyList(), emptyList()).ok(), service.scanIntegrity())
+    }
+
+    @Test
+    fun `an expired key is refused unless allowed`() {
+        val service = service(expiredKey)
+
+        assertIs<RecipientExpired>(assertIs<Outcome.Err<*>>(service.write(name, entry())).error)
+        assertEquals(emptyList<EntryName>().ok(), service.list())
+
+        service.write(name, entry(), allowExpiredRecipients = true).throwIfError()
+        assertExampleEntry(service.readNow(name).throwIfError())
+    }
+
+    @Test
+    fun `writing without a gpg-id is NoGpgId`() {
+        val service = service()
+        Files.delete(root.resolve(".gpg-id"))
+
+        assertEquals(NoGpgId(name.path).err(), service.write(name, entry()))
+    }
+
+    @Test
+    fun `reading a missing entry is EntryNotFound`() {
+        val result = service().readNow(name)
+
+        assertEquals(EntryNotFound(name.path).err(), result)
+        assertEquals("not found", describe(assertIs<Outcome.Err<ReadEntryError>>(result).error))
+    }
+
+    /** Compiles without `else`, so the UI can handle every read error the same way. */
+    private fun describe(error: ReadEntryError): String = when (error) {
+        is EntryNotFound -> "not found"
+        is StoreIoFailure -> "store"
+        is CardUnavailable -> "card unavailable"
+        is CardStatusError -> "card status"
+        is MalformedCardData -> "card data"
+        is WrongPin -> "wrong PIN"
+        PinBlocked -> "PIN blocked"
+        PinEntryCancelled -> "cancelled"
+        is NoMatchingKey -> "other key"
+        IntegrityCheckFailed -> "tampered"
+        NotIntegrityProtected -> "unprotected"
+        is UnsupportedMessage -> "unsupported"
+        is MalformedMessage -> "malformed"
+    }
+
+    @Test
+    fun `key health covers each recipient once, across all gpg-id files`() {
+        val service = service(expiringKey)
+        // Another set with the same recipient.
+        val team = Files.createDirectories(root.resolve("team"))
+        Files.writeString(team.resolve(".gpg-id"), "${expiringKey.primaryFingerprint}\nmissing@example.invalid\n")
+
+        val health = service.keyHealth().throwIfError()
+
+        assertEquals(listOf(expiringKey.primaryFingerprint, "missing@example.invalid"), health.map { it.recipient })
+        assertIs<SubkeyState.ExpiringSoon>(health.first().encryption)
+        assertIs<SubkeyState.Valid>(service.keyHealth(warnWithin = 7.days).throwIfError().first().encryption)
+    }
+
+    @Test
+    fun `key health of a store with one recipient is one entry`() {
+        assertIs<SubkeyState.ExpiringSoon>(service(expiringKey).keyHealth().throwIfError().single().encryption)
+    }
+
+    @Test
+    fun `an unprotected entry is found by the scan and repaired by writing it again`() {
+        val service = service()
+        store.write(name, unprotectedMessage(validKey)).throwIfError()
+
+        assertEquals(listOf(name), service.scanIntegrity().throwIfError().unprotected)
+        assertEquals(NotIntegrityProtected.err(), service.readNow(name))
+
+        val entry = service.readNow(name, allowUnprotected = true).throwIfError()
+        assertExampleEntry(entry)
+        service.write(name, entry).throwIfError()
+
+        assertEquals(IntegrityScan(emptyList(), emptyList()).ok(), service.scanIntegrity())
+        assertExampleEntry(service.readNow(name).throwIfError())
+    }
+
+    @Test
+    fun `a garbage file is malformed in the scan, without hiding other entries`() {
+        val service = service()
+        val garbage = entryName("personal/broken.example.com")
+        store.write(garbage, "not a message".encodeToByteArray()).throwIfError()
+        store.write(name, unprotectedMessage(validKey)).throwIfError()
+
+        assertEquals(IntegrityScan(listOf(name), listOf(garbage)).ok(), service.scanIntegrity())
+    }
+
+    @Test
+    fun `decrypted bytes are zeroed after reading`() {
+        val decrypted = entry().toBytes()
+        val real = service()
+        val service = PassService(store, object : EntryCrypto by unusedCrypto {
+            override suspend fun decrypt(ciphertext: ByteArray, allowUnprotected: Boolean) = decrypted.ok()
+        })
+        real.write(name, entry()).throwIfError()
+
+        assertExampleEntry(service.readNow(name).throwIfError())
+        assertContentEquals(ByteArray(decrypted.size), decrypted)
+    }
+
+    @Test
+    fun `plaintext is zeroed after writing, also when encryption fails or throws`() {
+        service() // sets up the store
+        val expected = entry().toBytes()
+        val outcomes = listOf<() -> Outcome<ByteArray, EncryptError>>(
+            { byteArrayOf(1).ok() },
+            { RecipientNotFound("missing@example.invalid").err() },
+            { error("bug") },
+        )
+        for ((i, outcome) in outcomes.withIndex()) {
+            lateinit var captured: ByteArray
+            val service = PassService(store, object : EntryCrypto by unusedCrypto {
+                override fun encrypt(
+                    plaintext: ByteArray,
+                    recipients: List<String>,
+                    allowExpired: Boolean,
+                ): Outcome<ByteArray, EncryptError> {
+                    assertContentEquals(expected, plaintext)
+                    captured = plaintext
+                    return outcome()
+                }
+            })
+
+            when (i) {
+                0 -> service.write(name, entry()).throwIfError()
+                1 -> assertEquals(RecipientNotFound("missing@example.invalid").err(), service.write(name, entry()))
+                else -> assertEquals("bug", assertFailsWith<IllegalStateException> { service.write(name, entry()) }.message)
+            }
+            assertContentEquals(ByteArray(expected.size), captured)
+        }
+    }
+
+    /** The example entry, encrypted to [key] without an MDC. */
+    private fun unprotectedMessage(key: TestKey): ByteArray {
+        val content = entry().toBytes()
+        val literal = ByteArrayOutputStream()
+        PGPLiteralDataGenerator().open(literal, PGPLiteralData.BINARY, "", content.size.toLong(), Date())
+            .use { it.write(content) }
+        val packets = literal.toByteArray()
+
+        val cipher = BcPGPDataEncryptorBuilder(SymmetricKeyAlgorithmTags.AES_256).setWithIntegrityPacket(false)
+        val generator = PGPEncryptedDataGenerator(cipher)
+        generator.addMethod(BcPublicKeyKeyEncryptionMethodGenerator(key.publicRing.getPublicKey(key.encryptionKeyId)))
+        val out = ByteArrayOutputStream()
+        generator.open(out, packets.size.toLong()).use { it.write(packets) }
+        return out.toByteArray()
+    }
+
+    private companion object {
+        val validKey = TestKeys.rsa(bits = TEST_KEY_BITS)
+        val expiredKey = TestKeys.rsa(
+            bits = TEST_KEY_BITS,
+            keyCreated = Clock.System.now() - 10.days,
+            encryptionExpiresAfter = 5.days,
+        )
+
+        /** Created a day ago, so the encryption subkey expires in 30 days. */
+        val expiringKey = TestKeys.rsa(bits = TEST_KEY_BITS, encryptionExpiresAfter = 31.days)
+
+        fun entryName(path: String): EntryName = EntryName.parse(path).throwIfError()
+
+        /** Delegate for fakes that override only what they use. */
+        val unusedCrypto: EntryCrypto = object : EntryCrypto {
+            override suspend fun decrypt(ciphertext: ByteArray, allowUnprotected: Boolean) = error("unused")
+            override fun isIntegrityProtected(ciphertext: ByteArray) = error("unused")
+            override fun encrypt(plaintext: ByteArray, recipients: List<String>, allowExpired: Boolean) = error("unused")
+            override fun keyHealth(
+                recipients: List<String>,
+                now: Instant,
+                warnWithin: Duration,
+            ) = error("unused")
+        }
+    }
+}
