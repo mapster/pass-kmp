@@ -205,13 +205,14 @@ class PasswordStore(val root: Path) {
     }
 
     /**
-     * Best-effort: deletes directories left empty above [path], stopping at the first non-empty one or [root]. Runs
-     * after the primary operation has succeeded, so an `IOException` here just stops the cleanup and never turns that
-     * success into a failure.
+     * Best-effort: deletes directories left empty above [path], stopping at the first non-empty one, a symlink or
+     * [root]. Runs after the primary operation has succeeded, so an `IOException` here just stops the cleanup and
+     * never turns that success into a failure.
      */
     private fun removeEmptyParents(path: Path) {
         var dir = path.parent
         while (dir != null && dir != root && dir.startsWith(root)) {
+            if (Files.isSymbolicLink(dir)) return // deleting it would remove the link, whatever it leads to
             try {
                 Files.delete(dir)
             } catch (_: IOException) {

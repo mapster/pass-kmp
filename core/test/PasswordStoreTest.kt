@@ -352,6 +352,23 @@ class PasswordStoreTest {
     }
 
     @Test
+    fun `deleting or moving the last entry through a symlinked directory keeps the link`() {
+        root.resolve("work").createDirectories()
+        val link = root.resolve("link")
+        Files.createSymbolicLink(link, root.resolve("work"))
+
+        store.write(name("link/a"), byteArrayOf(1)).throwIfError()
+        store.delete(name("link/a")).throwIfError()
+        assertTrue(Files.isSymbolicLink(link), "after delete")
+
+        store.write(name("link/sub/b"), byteArrayOf(2)).throwIfError()
+        store.move(name("link/sub/b"), name("moved")).throwIfError()
+        assertTrue(Files.isSymbolicLink(link), "after move")
+        assertFalse(root.resolve("work/sub").exists())
+        assertTrue(root.resolve("work").isDirectory())
+    }
+
+    @Test
     fun `a symlinked entry file pointing outside is not read, and writing replaces only the link`() {
         val target = outside.resolve("secret.gpg")
         target.writeText("untouched")
