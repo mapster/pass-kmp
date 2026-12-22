@@ -65,4 +65,5 @@ See [KEEP-0462: Rich errors](https://github.com/Kotlin/KEEP/blob/main/proposals/
   - **`throwIfError()` is for tests, and for app entry points in later plans.** Production code in
     `core`/`crypto`/`card` never calls it.
   - **"Absent" is not an error.** Lookups like `PublicKeyring.resolve` return `T?`.
-  - `-Xreturn-value-checker=check` is enabled in `core`/`crypto`/`card`; don't ignore returned `Outcome`s.
+  - `-Xreturn-value-checker=full` is enabled in `core`/`crypto`/`card`, so ignored results are warnings. Don't ignore or
+    suppress them.

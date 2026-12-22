@@ -9,4 +9,4 @@ settings:
   android:
     namespace: no.rosbach.pass.core
   kotlin:
-    freeCompilerArgs: [-Xreturn-value-checker=check]
+    freeCompilerArgs: [-Xreturn-value-checker=full]

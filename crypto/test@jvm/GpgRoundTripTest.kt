@@ -21,6 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 
@@ -41,8 +42,10 @@ class GpgRoundTripTest {
     fun deleteGnupgHome() {
         // gpg started an agent for this GNUPGHOME. It is ours, so stop it instead of leaving it behind.
         if (gpgWorks()) {
-            run("gpgconf", "--kill", "gpg-agent")
-            run("gpgconf", "--remove-socketdir")
+            for (cleanup in listOf(listOf("--kill", "gpg-agent"), listOf("--remove-socketdir"))) {
+                val result = run("gpgconf", *cleanup.toTypedArray())
+                assertEquals(0, result.exitCode, "gpgconf ${cleanup.first()} failed:\n${result.stderr}")
+            }
         }
         gnupgHome.deleteRecursively()
     }
@@ -76,7 +79,8 @@ class GpgRoundTripTest {
 
     private fun importSecretKey(key: TestKey) {
         val file = gnupgHome.resolve("secret-key.asc").apply { writeBytes(key.secretArmored()) }
-        gpg("--import", file.toString())
+        val status = gpg("--status-fd", "1", "--import", file.toString()).decodeToString()
+        assertTrue("IMPORT_OK" in status, "gpg did not import the key:\n$status")
     }
 
     private fun gpgDecrypt(message: ByteArray): ByteArray {

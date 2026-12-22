@@ -48,11 +48,11 @@ class CachingPinProviderTest {
 
     private fun provider(policy: PinCachePolicy) = CachingPinProvider(delegate, policy, time, clock)
 
-    /** Requests a PIN and reports it accepted, as a card session would after a 9000. */
-    private fun CachingPinProvider.unlock(): CharArray {
+    /** Requests a PIN, checks it and reports it accepted, as a card session would after a 9000. */
+    private fun CachingPinProvider.unlock() {
         val pin = assertNotNull(request(this))
+        assertContentEquals("123456".toCharArray(), pin)
         pinAccepted(pin)
-        return pin
     }
 
     private fun request(provider: PinProvider): CharArray? = runSync { provider.requestPin(request) }
@@ -99,7 +99,7 @@ class CachingPinProviderTest {
 
         p.clear()
         assertFalse(p.isCached)
-        request(p)
+        assertNotNull(request(p))
         assertEquals(2, delegate.requests)
     }
 
@@ -111,23 +111,24 @@ class CachingPinProviderTest {
         p.pinRejected()
         assertFalse(p.isCached)
         assertEquals(1, delegate.rejected)
-        request(p)
+        assertNotNull(request(p))
         assertEquals(2, delegate.requests)
     }
 
     @Test
     fun `delegate PIN without pinAccepted is not cached`() {
         val p = provider(PinCachePolicy.UntilCleared)
-        request(p)
+        assertNotNull(request(p))
         assertFalse(p.isCached)
-        request(p)
+        assertNotNull(request(p))
         assertEquals(2, delegate.requests)
     }
 
     @Test
     fun `returned arrays are distinct from the cache`() {
         val p = provider(PinCachePolicy.UntilCleared)
-        val original = p.unlock()
+        val original = assertNotNull(request(p))
+        p.pinAccepted(original)
         original.fill('\u0000')
 
         val first = assertNotNull(request(p))
@@ -170,7 +171,7 @@ class CachingPinProviderTest {
         time += 1.minutes
         clock.now += 1.hours // the computer was suspended
         assertFalse(p.isCached)
-        request(p)
+        assertNotNull(request(p))
         assertEquals(2, delegate.requests)
     }
 
@@ -182,7 +183,7 @@ class CachingPinProviderTest {
         p.pinAccepted(pin)
 
         assertFalse(p.isCached)
-        request(p)
+        assertNotNull(request(p))
         assertEquals(2, delegate.requests)
     }
 

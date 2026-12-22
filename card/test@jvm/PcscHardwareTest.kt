@@ -42,7 +42,7 @@ class PcscHardwareTest {
         val connector = onlyCard(serial = requiredEnv("PASSKMP_HW_CARD_SERIAL"))
         val correctPin = requiredEnv("PASSKMP_HW_PIN")
         val keyring = PublicKeyring.load(listOf(Path.of(requiredEnv("PASSKMP_HW_PUBKEY"))))
-        readInfo(connector)
+        assumeTrue(readInfo(connector).userPinRetriesLeft > 0, "The test card's PIN is blocked")
 
         var pin = correctPin
         val pins = object : PinProvider {

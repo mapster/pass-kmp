@@ -15,4 +15,4 @@ settings:
   android:
     namespace: no.rosbach.pass.crypto
   kotlin:
-    freeCompilerArgs: [-Xreturn-value-checker=check]
+    freeCompilerArgs: [-Xreturn-value-checker=full]
