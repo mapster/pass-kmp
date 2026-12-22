@@ -14,6 +14,7 @@ import no.rosbach.pass.core.errors.CardUnavailableReason.REMOVED
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.card.OpenPgpCard
 import java.nio.ByteBuffer
+import java.security.NoSuchAlgorithmException
 import java.security.Provider
 import javax.smartcardio.ATR
 import javax.smartcardio.Card
@@ -27,6 +28,7 @@ import javax.smartcardio.TerminalFactory
 import javax.smartcardio.TerminalFactorySpi
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** PC/SC failures as errors, and how [PcscCardConnector] picks a card. Uses fake terminals, never real ones. */
@@ -43,6 +45,7 @@ class PcscErrorsTest {
             "SCARD_W_REMOVED_CARD" to REMOVED,
             "SCARD_E_NO_SMARTCARD" to REMOVED,
             "SCARD_W_RESET_CARD" to REMOVED,
+            "SCARD_E_READER_UNAVAILABLE" to REMOVED,
             "SCARD_F_COMM_ERROR" to NO_CARD,
         )
 
@@ -112,10 +115,28 @@ class PcscErrorsTest {
     }
 
     @Test
-    fun `the JDK's None factory means PCSC is unavailable`() {
-        val factory = fakeFactory(type = "None") { emptyList() }
+    fun `NO_SERVICE clears on the next open once PCSC has started`() {
+        val none = fakeFactory(type = "None") { emptyList() }
+        val started = fakeFactory { listOf(FakeTerminal(simulatorCard())) }
+        var attempts = 0
+        val connector = PcscCardConnector {
+            pcscFactory(default = none) {
+                if (++attempts == 1) throw NoSuchAlgorithmException("SCARD_E_NO_SERVICE")
+                started
+            }
+        }
 
-        assertEquals(CardUnavailable(NO_SERVICE).err(), PcscCardConnector { factory }.open())
+        assertEquals(CardUnavailable(NO_SERVICE).err(), connector.open())
+        connector.open().throwIfError().close()
+
+        assertEquals(2, attempts)
+    }
+
+    @Test
+    fun `a usable default factory is kept`() {
+        val default = fakeFactory { emptyList() }
+
+        assertSame(default, pcscFactory(default) { error("must not create another factory") })
     }
 
     @Test
@@ -136,11 +157,18 @@ class PcscErrorsTest {
     }
 
     @Test
-    fun `losing the card after opening is returned, and closing still succeeds`() {
+    fun `losing the card after opening is REMOVED, and closing still succeeds`() =
+        assertLossIsRemoved("SCARD_W_REMOVED_CARD")
+
+    @Test
+    fun `losing the reader with the card, as when unplugging a YubiKey, is REMOVED`() =
+        assertLossIsRemoved("SCARD_E_READER_UNAVAILABLE")
+
+    private fun assertLossIsRemoved(code: String) {
         var removed = false
         val simulated = simulatorCard()
         val card = FakeCard(disconnectFailure = pcscFailure("SCARD_E_READER_UNAVAILABLE")) { apdu ->
-            if (removed) throw pcscFailure("SCARD_W_REMOVED_CARD")
+            if (removed) throw pcscFailure(code)
             simulated.respond(apdu)
         }
         val transport = connector(FakeTerminal(card)).open().throwIfError()

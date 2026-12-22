@@ -12,6 +12,7 @@ import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.crypto.card.CardTransport
 import no.rosbach.pass.crypto.card.OpenPgpCard
 import no.rosbach.pass.crypto.card.ResponseApdu
+import java.security.NoSuchAlgorithmException
 import javax.smartcardio.Card
 import javax.smartcardio.CardException
 import javax.smartcardio.CardTerminal
@@ -21,9 +22,11 @@ import javax.smartcardio.TerminalFactory
 /**
  * Connects to the first OpenPGP card in a PC/SC reader. The connection is shared, so other programs that also share
  * the card can keep using it.
+ *
+ * [factory] is called on each [open]. A [NoSuchAlgorithmException] from it means PC/SC is unavailable (`NO_SERVICE`).
  */
 class PcscCardConnector(
-    private val factory: () -> TerminalFactory = { TerminalFactory.getDefault() },
+    private val factory: () -> TerminalFactory = { pcscFactory() },
 ) : CardConnector {
 
     /**
@@ -45,9 +48,11 @@ class PcscCardConnector(
 
     /** The terminals with a card present; never empty. */
     private fun occupiedTerminals(): Outcome<List<CardTerminal>, CardUnavailable> {
-        val factory = factory()
-        // The JDK hides a PC/SC startup failure behind a factory of this type, which never has terminals.
-        if (factory.type == "None") return CardUnavailable(CardUnavailableReason.NO_SERVICE).err()
+        val factory = try {
+            factory()
+        } catch (_: NoSuchAlgorithmException) {
+            return CardUnavailable(CardUnavailableReason.NO_SERVICE).err()
+        }
         return try {
             val terminals = factory.terminals().list()
             val occupied = terminals.filter { it.isCardPresent }
@@ -79,6 +84,17 @@ class PcscCardConnector(
         return transport.ok()
     }
 }
+
+/**
+ * Returns [default] unless it is the JDK's `None` factory, which never has terminals. The JDK picks its default once per
+ * process and falls back to `None` when PC/SC can't start, so [create] tries again, in case the service has started.
+ *
+ * @throws NoSuchAlgorithmException when PC/SC still can't start
+ */
+internal fun pcscFactory(
+    default: TerminalFactory = TerminalFactory.getDefault(),
+    create: () -> TerminalFactory = { TerminalFactory.getInstance("PC/SC", null) },
+): TerminalFactory = if (default.type == "None") create() else default
 
 private class PcscCardTransport(private val card: Card) : CardTransport {
     override fun transmit(apdu: ByteArray): Outcome<ResponseApdu, CardUnavailable> = try {

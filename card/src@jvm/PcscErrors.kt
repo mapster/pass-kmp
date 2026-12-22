@@ -16,7 +16,9 @@ internal fun mapPcscFailure(e: CardException): CardUnavailable {
             has("SCARD_E_SHARING_VIOLATION") -> CardUnavailableReason.HELD_BY_OTHER_PROCESS
             has("SCARD_E_NO_SERVICE", "SCARD_E_SERVICE_STOPPED") -> CardUnavailableReason.NO_SERVICE
             has("SCARD_E_NO_READERS_AVAILABLE") -> CardUnavailableReason.NO_READER
-            has("SCARD_W_REMOVED_CARD", "SCARD_E_NO_SMARTCARD", "SCARD_W_RESET_CARD") -> CardUnavailableReason.REMOVED
+            // Unplugging a USB YubiKey removes its reader too.
+            has("SCARD_W_REMOVED_CARD", "SCARD_E_NO_SMARTCARD", "SCARD_W_RESET_CARD", "SCARD_E_READER_UNAVAILABLE") ->
+                CardUnavailableReason.REMOVED
             else -> CardUnavailableReason.NO_CARD
         },
     )
