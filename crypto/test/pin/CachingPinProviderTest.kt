@@ -1,0 +1,172 @@
+package no.rosbach.pass.crypto.pin
+
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.startCoroutine
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TestTimeSource
+
+class CachingPinProviderTest {
+    private class CountingDelegate(private val pin: String = "123456") : PinProvider {
+        var requests = 0
+        var accepted = 0
+        var rejected = 0
+
+        override suspend fun requestPin(request: PinRequest): CharArray? {
+            requests++
+            return pin.toCharArray()
+        }
+
+        override fun pinAccepted(pin: CharArray) {
+            accepted++
+        }
+
+        override fun pinRejected() {
+            rejected++
+        }
+    }
+
+    private val request = PinRequest(PinPurpose.DECRYPT, lastKnownRetriesLeft = 3)
+    private val time = TestTimeSource()
+    private val delegate = CountingDelegate()
+
+    private fun provider(policy: PinCachePolicy) = CachingPinProvider(delegate, policy, time)
+
+    /** Requests a PIN and reports it accepted, as a card session would after a 9000. */
+    private fun CachingPinProvider.unlock(): CharArray {
+        val pin = assertNotNull(request(this))
+        pinAccepted(pin)
+        return pin
+    }
+
+    private fun request(provider: PinProvider): CharArray? = runSync { provider.requestPin(request) }
+
+    @Test
+    fun `first request asks the delegate, the second after pinAccepted does not`() {
+        val p = provider(PinCachePolicy.UntilCleared)
+        p.unlock()
+        assertEquals(1, delegate.requests)
+        assertEquals(1, delegate.accepted)
+        assertContentEquals("123456".toCharArray(), request(p))
+        assertEquals(1, delegate.requests)
+        assertTrue(p.isCached)
+    }
+
+    @Test
+    fun `idle timeout is refreshed by each hit`() {
+        val p = provider(PinCachePolicy.IdleTimeout(15.minutes))
+        p.unlock()
+
+        time += 14.minutes
+        assertContentEquals("123456".toCharArray(), request(p))
+        assertEquals(1, delegate.requests)
+
+        time += 14.minutes // +28 min, 14 min after the refreshing hit
+        assertContentEquals("123456".toCharArray(), request(p))
+        assertEquals(1, delegate.requests)
+
+        time += 16.minutes // +44 min, 16 min idle
+        assertFalse(p.isCached)
+        assertContentEquals("123456".toCharArray(), request(p))
+        assertEquals(2, delegate.requests)
+    }
+
+    @Test
+    fun `until cleared survives 30 days, clear forces the delegate`() {
+        val p = provider(PinCachePolicy.UntilCleared)
+        p.unlock()
+
+        time += 30.days
+        assertTrue(p.isCached)
+        assertContentEquals("123456".toCharArray(), request(p))
+        assertEquals(1, delegate.requests)
+
+        p.clear()
+        assertFalse(p.isCached)
+        request(p)
+        assertEquals(2, delegate.requests)
+    }
+
+    @Test
+    fun `pinRejected empties the cache and forwards`() {
+        val p = provider(PinCachePolicy.UntilCleared)
+        p.unlock()
+
+        p.pinRejected()
+        assertFalse(p.isCached)
+        assertEquals(1, delegate.rejected)
+        request(p)
+        assertEquals(2, delegate.requests)
+    }
+
+    @Test
+    fun `delegate PIN without pinAccepted is not cached`() {
+        val p = provider(PinCachePolicy.UntilCleared)
+        request(p)
+        assertFalse(p.isCached)
+        request(p)
+        assertEquals(2, delegate.requests)
+    }
+
+    @Test
+    fun `returned arrays are distinct from the cache`() {
+        val p = provider(PinCachePolicy.UntilCleared)
+        val original = p.unlock()
+        original.fill('\u0000')
+
+        val first = assertNotNull(request(p))
+        assertNotSame(original, first)
+        assertContentEquals("123456".toCharArray(), first)
+        first.fill('\u0000')
+
+        val second = assertNotNull(request(p))
+        assertNotSame(first, second)
+        assertContentEquals("123456".toCharArray(), second)
+    }
+
+    @Test
+    fun `clear zeroes the internal copy`() {
+        val p = provider(PinCachePolicy.UntilCleared)
+        p.unlock()
+        val internal = assertNotNull(p.cachedPinForTest)
+
+        p.clear()
+        assertTrue(internal.all { it == '\u0000' })
+        assertEquals(null, p.cachedPinForTest)
+    }
+
+    @Test
+    fun `expiry zeroes the internal copy`() {
+        val p = provider(PinCachePolicy.IdleTimeout(15.minutes))
+        p.unlock()
+        val internal = assertNotNull(p.cachedPinForTest)
+
+        time += 15.minutes
+        assertFalse(p.isCached)
+        assertTrue(internal.all { it == '\u0000' })
+    }
+
+    @Test
+    fun `never always asks the delegate`() {
+        val p = provider(PinCachePolicy.Never)
+        p.unlock()
+        assertFalse(p.isCached)
+        p.unlock()
+        assertEquals(2, delegate.requests)
+        assertEquals(2, delegate.accepted)
+    }
+
+    private fun <T> runSync(block: suspend () -> T): T {
+        var result: Result<T>? = null
+        block.startCoroutine(Continuation(EmptyCoroutineContext) { result = it })
+        return checkNotNull(result) { "block suspended; the fake delegate never suspends" }.getOrThrow()
+    }
+}

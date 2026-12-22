@@ -1,0 +1,42 @@
+package no.rosbach.pass.crypto.pin
+
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+
+/** What the PIN will be used for. On the OpenPGP card both purposes verify PW1 in mode 0x82. */
+enum class PinPurpose { DECRYPT, AUTHENTICATE }
+
+/** A request for the user PIN. [lastKnownRetriesLeft] is the card's PW1 retry counter, when known. */
+data class PinRequest(val purpose: PinPurpose, val lastKnownRetriesLeft: Int?)
+
+/** Source of the user PIN, typically a UI prompt. */
+interface PinProvider {
+    /**
+     * Returns the PIN, or `null` when the user cancelled. The caller owns the returned array and zeroes it when
+     * done.
+     */
+    suspend fun requestPin(request: PinRequest): CharArray?
+
+    /** Called only after the card accepted [pin] (status word 9000). The caller still owns [pin]. */
+    fun pinAccepted(pin: CharArray) {}
+
+    /** Called after the card rejected the PIN. */
+    fun pinRejected() {}
+}
+
+/** How long [CachingPinProvider] keeps an accepted PIN. */
+sealed interface PinCachePolicy {
+    /** Cache until no cached PIN has been handed out for [idle]. */
+    data class IdleTimeout(val idle: Duration) : PinCachePolicy
+
+    /** Cache until [CachingPinProvider.clear] or a rejection. */
+    data object UntilCleared : PinCachePolicy
+
+    /** Cache nothing. */
+    data object Never : PinCachePolicy
+
+    companion object {
+        val DESKTOP_DEFAULT = IdleTimeout(15.minutes)
+        val ANDROID_DEFAULT = UntilCleared
+    }
+}
