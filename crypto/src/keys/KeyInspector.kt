@@ -29,7 +29,7 @@ data class SubkeyStatus(val key: PGPPublicKey, val keyId: String, val expiresAt:
  * ring's primary key count, so a tampered file can't add a subkey, extend an expiry or revoke a key.
  */
 object KeyInspector {
-    /** The subkeys usable for [usage] according to their newest verified binding, including expired and revoked ones. */
+    /** The subkeys whose newest verified binding allows [usage], including expired and revoked ones. */
     fun subkeys(ring: PGPPublicKeyRing, usage: SubkeyUsage): List<SubkeyStatus> {
         val primary = ring.publicKey
         val primaryExpiry = primaryExpiresAt(ring)
@@ -126,14 +126,27 @@ object KeyInspector {
         // Without hashed subpackets (v3 signatures) there are no signed key flags or expiry to rely on.
         filter { it.hashedSubPackets != null && it.verifies(primary, check) }.maxByOrNull { it.creationTime }
 
-    /** Whether [check] passes with [primary] as the signer. A signature we can't process doesn't verify. */
-    private fun PGPSignature.verifies(primary: PGPPublicKey, check: PGPSignature.() -> Boolean): Boolean =
-        try {
+    /** Whether this is a self-signature by [primary] that passes [check]. One we can't process doesn't verify. */
+    private fun PGPSignature.verifies(primary: PGPPublicKey, check: PGPSignature.() -> Boolean): Boolean {
+        if (!claimsIssuer(primary)) return false
+        return try {
             init(BcPGPContentVerifierBuilderProvider(), primary)
             check()
         } catch (_: PGPException) {
             false
+        } catch (_: RuntimeException) {
+            // The issuer is only a claim, so the signature may be malformed or use another algorithm than [primary].
+            // Bouncy Castle then throws unchecked exceptions, such as ClassCastException. Nothing here suspends, so
+            // this can't swallow a CancellationException.
+            false
         }
+    }
+
+    /** Whether the signature names [primary] as its issuer. Not proof: only good for skipping others' signatures. */
+    private fun PGPSignature.claimsIssuer(primary: PGPPublicKey): Boolean {
+        val fingerprints = listOfNotNull(hashedSubPackets, unhashedSubPackets).mapNotNull { it.issuerFingerprint }
+        return keyID == primary.keyID && fingerprints.all { primary.hasFingerprint(it.fingerprint) }
+    }
 
     /** The expiry this signature gives [key], from the hashed subpackets only; null means never. */
     private fun PGPSignature.keyExpiry(key: PGPPublicKey): Instant? =

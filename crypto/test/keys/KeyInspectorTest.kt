@@ -5,13 +5,21 @@ import no.rosbach.pass.cardsim.TestKeys
 import no.rosbach.pass.core.crypto.KeyHealth
 import no.rosbach.pass.core.crypto.SubkeyState
 import org.bouncycastle.bcpg.HashAlgorithmTags
+import org.bouncycastle.bcpg.PublicKeyAlgorithmTags
+import org.bouncycastle.bcpg.PublicKeyPacket
 import org.bouncycastle.bcpg.sig.KeyFlags
+import org.bouncycastle.crypto.generators.Ed25519KeyPairGenerator
+import org.bouncycastle.crypto.params.Ed25519KeyGenerationParameters
+import org.bouncycastle.openpgp.PGPKeyPair
 import org.bouncycastle.openpgp.PGPPublicKey
 import org.bouncycastle.openpgp.PGPPublicKeyRing
 import org.bouncycastle.openpgp.PGPSignature
 import org.bouncycastle.openpgp.PGPSignatureGenerator
 import org.bouncycastle.openpgp.PGPSignatureSubpacketGenerator
+import org.bouncycastle.openpgp.operator.bc.BcKeyFingerprintCalculator
 import org.bouncycastle.openpgp.operator.bc.BcPGPContentSignerBuilder
+import org.bouncycastle.openpgp.operator.bc.BcPGPKeyPair
+import java.security.SecureRandom
 import java.util.Date
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -202,7 +210,7 @@ class KeyInspectorTest {
     fun `a newer binding by a different key does not extend the expiry`() {
         val key = key(expiresIn = (-10).days)
         val subkey = key.publicRing.getPublicKey(key.encryptionKeyId)
-        val forged = key().signer(PGPSignature.SUBKEY_BINDING, now - 1.days) {
+        val forged = key().signer(PGPSignature.SUBKEY_BINDING, now - 1.days, claimedIssuer = key.publicRing.publicKey) {
             setKeyFlags(true, KeyFlags.ENCRYPT_COMMS)
         }.generateCertification(key.publicRing.publicKey, subkey)
 
@@ -216,7 +224,8 @@ class KeyInspectorTest {
     fun `a subkey revocation by a different key is ignored`() {
         val key = key()
         val subkey = key.publicRing.getPublicKey(key.encryptionKeyId)
-        val forged = key().signer(PGPSignature.SUBKEY_REVOCATION, now - 1.days)
+        val primary = key.publicRing.publicKey
+        val forged = key().signer(PGPSignature.SUBKEY_REVOCATION, now - 1.days, claimedIssuer = primary)
             .generateCertification(key.publicRing.publicKey, subkey)
 
         assertIs<SubkeyState.Valid>(health(key.publicRing.withSubkeySignature(subkey, forged)).encryption)
@@ -238,7 +247,7 @@ class KeyInspectorTest {
     @Test
     fun `a primary revocation by a different key is ignored`() {
         val key = key()
-        val forged = key().signer(PGPSignature.KEY_REVOCATION, now - 1.days)
+        val forged = key().signer(PGPSignature.KEY_REVOCATION, now - 1.days, claimedIssuer = key.publicRing.publicKey)
             .generateCertification(key.publicRing.publicKey)
 
         assertFalse(KeyInspector.primaryRevoked(key.publicRing.withPrimarySignature(forged)))
@@ -263,6 +272,63 @@ class KeyInspectorTest {
         assertEquals(SubkeyState.Expired(other.hexId, now - 10.days), health(ring).encryption)
     }
 
+    @Test
+    fun `a certification by someone else's Ed25519 key does not count`() {
+        val key = key(expiresIn = 200.days, primaryExpiresIn = 150.days)
+        val primary = key.publicRing.publicKey
+        val uid = primary.userIDs.next()
+        val certification = signatureGenerator(ed25519KeyPair(), PGPSignature.POSITIVE_CERTIFICATION, now - 1.days) {
+            setKeyExpirationTime(true, 101.days.inWholeSeconds)
+        }.generateCertification(uid, primary)
+        val certified = PGPPublicKeyRing.insertPublicKey(
+            key.publicRing,
+            PGPPublicKey.addCertification(primary, uid, certification),
+        ).reparsed()
+
+        assertEquals(2, certified.publicKey.getSignaturesForID(uid).asSequence().count())
+        assertEquals(now + 150.days, KeyInspector.primaryExpiresAt(certified))
+        assertEquals(now + 150.days, encryptionSubkeys(certified).single().expiresAt)
+        assertEquals(health(key.publicRing), health(certified))
+    }
+
+    @Test
+    fun `Ed25519 signatures that claim to be from the RSA primary are ignored`() {
+        val key = key(expiresIn = 200.days)
+        val primary = key.publicRing.publicKey
+        val subkey = key.publicRing.getPublicKey(key.encryptionKeyId)
+        val attacker = ed25519KeyPair()
+        fun forge(type: Int) = signatureGenerator(attacker, type, now - 1.days, claimedIssuer = primary) {
+            setKeyFlags(true, KeyFlags.AUTHENTICATION)
+        }
+        val tampered = mapOf(
+            "binding" to key.publicRing.withSubkeySignature(
+                subkey,
+                forge(PGPSignature.SUBKEY_BINDING).generateCertification(primary, subkey),
+            ),
+            "subkey revocation" to key.publicRing.withSubkeySignature(
+                subkey,
+                forge(PGPSignature.SUBKEY_REVOCATION).generateCertification(primary, subkey),
+            ),
+            "primary revocation" to key.publicRing.withPrimarySignature(
+                forge(PGPSignature.KEY_REVOCATION).generateCertification(primary),
+            ),
+        )
+
+        tampered.forEach { (name, ring) -> assertEquals(health(key.publicRing), health(ring), name) }
+    }
+
+    @Test
+    fun `a foreign subkey whose binding claims the owner as issuer is ignored`() {
+        val key = key()
+        val attacker = key()
+        val subkey = key().publicRing.publicKeys.asSequence().first { !it.isMasterKey }
+        val forged = attacker.signer(PGPSignature.SUBKEY_BINDING, now, claimedIssuer = key.publicRing.publicKey) {
+            setKeyFlags(true, KeyFlags.ENCRYPT_COMMS)
+        }.generateCertification(key.publicRing.publicKey, subkey)
+
+        assertEquals(health(key.publicRing), health(key.publicRing.withSubkeySignature(subkey, forged)))
+    }
+
     private fun encryptionSubkeys(ring: PGPPublicKeyRing) = KeyInspector.subkeys(ring, SubkeyUsage.ENCRYPTION)
 
     private val PGPPublicKey.hexId get() = keyID.toHexString(HexFormat.UpperCase)
@@ -273,17 +339,24 @@ class KeyInspectorTest {
         expiresAfter: Duration,
     ): PGPPublicKeyRing {
         val uid = publicKey.userIDs.next()
-        val signature = signer.signer(PGPSignature.POSITIVE_CERTIFICATION, signedAt) {
+        val signature = signer.signer(PGPSignature.POSITIVE_CERTIFICATION, signedAt, claimedIssuer = publicKey) {
             setKeyExpirationTime(true, expiresAfter.inWholeSeconds)
         }.generateCertification(uid, publicKey)
-        return PGPPublicKeyRing.insertPublicKey(this, PGPPublicKey.addCertification(publicKey, uid, signature))
+        val certified = PGPPublicKey.addCertification(publicKey, uid, signature)
+        return PGPPublicKeyRing.insertPublicKey(this, certified).reparsed()
     }
 
     private fun PGPPublicKeyRing.withPrimarySignature(signature: PGPSignature): PGPPublicKeyRing =
-        PGPPublicKeyRing.insertPublicKey(this, PGPPublicKey.addCertification(publicKey, signature))
+        PGPPublicKeyRing.insertPublicKey(this, PGPPublicKey.addCertification(publicKey, signature)).reparsed()
 
     private fun PGPPublicKeyRing.withSubkeySignature(subkey: PGPPublicKey, signature: PGPSignature): PGPPublicKeyRing =
-        PGPPublicKeyRing.insertPublicKey(this, PGPPublicKey.addCertification(subkey, signature))
+        PGPPublicKeyRing.insertPublicKey(this, PGPPublicKey.addCertification(subkey, signature)).reparsed()
+
+    /**
+     * The ring as read from a file. A freshly generated signature reports its real signer's key ID; only a parsed one
+     * reports the issuer it claims.
+     */
+    private fun PGPPublicKeyRing.reparsed() = PGPPublicKeyRing(encoded, BcKeyFingerprintCalculator())
 
     /** Properly binds [subkey] to this ring, whose secret key is [owner]. */
     private fun PGPPublicKeyRing.withOwnSubkey(
@@ -298,25 +371,57 @@ class KeyInspectorTest {
         return withSubkeySignature(subkey, binding)
     }
 
-    /** A generator for signatures of [type] by this key's primary. */
+    /** A generator for signatures of [type] by this key's primary. See [signatureGenerator] for [claimedIssuer]. */
     private fun TestKey.signer(
         type: Int,
         signedAt: Instant,
+        claimedIssuer: PGPPublicKey? = null,
         configure: PGPSignatureSubpacketGenerator.() -> Unit = {},
-    ): PGPSignatureGenerator {
-        val primary = secretRing.publicKey
-        return PGPSignatureGenerator(
-            BcPGPContentSignerBuilder(primary.algorithm, HashAlgorithmTags.SHA256),
-            primary,
+    ): PGPSignatureGenerator = signatureGenerator(
+        PGPKeyPair(secretRing.publicKey, secretRing.secretKey.extractPrivateKey(null)),
+        type,
+        signedAt,
+        claimedIssuer,
+        configure,
+    )
+
+    /**
+     * A generator for signatures of [type] by [signer]. With [claimedIssuer], the signature names that key as its
+     * issuer, so only the cryptographic check can reject it.
+     */
+    private fun signatureGenerator(
+        signer: PGPKeyPair,
+        type: Int,
+        signedAt: Instant,
+        claimedIssuer: PGPPublicKey? = null,
+        configure: PGPSignatureSubpacketGenerator.() -> Unit = {},
+    ): PGPSignatureGenerator =
+        PGPSignatureGenerator(
+            BcPGPContentSignerBuilder(signer.publicKey.algorithm, HashAlgorithmTags.SHA256),
+            signer.publicKey,
         ).apply {
-            init(type, secretRing.secretKey.extractPrivateKey(null))
+            init(type, signer.privateKey)
             setHashedSubpackets(
                 PGPSignatureSubpacketGenerator().apply {
                     setSignatureCreationTime(true, Date(signedAt.toEpochMilliseconds()))
+                    if (claimedIssuer != null) {
+                        setIssuerKeyID(false, claimedIssuer.keyID)
+                        setIssuerFingerprint(false, claimedIssuer)
+                    }
                     configure()
                 }.generate(),
             )
         }
+
+    private fun ed25519KeyPair(): PGPKeyPair {
+        val generator = Ed25519KeyPairGenerator()
+        generator.init(Ed25519KeyGenerationParameters(SecureRandom()))
+        return BcPGPKeyPair(
+            PublicKeyPacket.VERSION_4,
+            PublicKeyAlgorithmTags.EDDSA_LEGACY,
+            generator.generateKeyPair(),
+            Date(created.toEpochMilliseconds()),
+        )
     }
 }
 
