@@ -21,3 +21,49 @@ signal: do NOT tail/grep the run log or write sleep loops. If startup fails, che
 `get_logs` tool.
 
 Once connected, edit the UI and apply changes with MCP `reload` (or `await_reload` if `buildContinuous: true`).
+
+## Modules & tests
+
+- `core`: store model, `Outcome` and error values, and filesystem access. No Bouncy Castle, Compose or Android UI.
+- `crypto`: OpenPGP encryption and decryption on Bouncy Castle. No Compose.
+- `card`: OpenPGP smartcard (YubiKey) access over `javax.smartcardio` on JVM.
+- `cardsim`: a software OpenPGP card simulator. Only ever used as a `test-dependencies` entry.
+- `shared`: Compose UI shared by the apps.
+- `androidApp`, `desktopApp`: the application entry points.
+
+Default test run: `./kotlin test -p jvm`.
+
+- Hardware tests carry `@Tag("hardware")` and `assumeTrue(System.getenv("PASSKMP_HW_TEST") == "1")`.
+- gpg-dependent tests carry `@Tag("gpg")` and assume `gpg` is on `PATH`.
+- Never use a real key or store in tests, fixtures or docs. Use test keys with
+  `uid "pass-kmp test <test@example.invalid>"` and example entry names (`personal/example.com`).
+
+## Kotlin style & errors
+
+See [KEEP-0462: Rich errors](https://github.com/Kotlin/KEEP/blob/main/proposals/KEEP-0462-rich-errors.md).
+
+- **Kotlin style: idiomatic Kotlin, with expected errors as values, shaped for KEEP-0462 rich errors**
+  (`T | E` unions). Every rule below exists so the later migration is mechanical:
+  - Expected, recoverable failures are **returned** as `Outcome<T, E>` (Task 2), never thrown. Value type first, as in
+    `T | E`.
+  - **Error leaves** are `data class` / `data object` types:
+    - no superclass, no generics, never `Throwable`, never nullable inside `Outcome`
+    - they implement **only** member-less `sealed interface` *error sets*
+    - all are declared in `no.rosbach.pass.core.errors` (Task 2)
+  - **Error sets** are member-less `sealed interface`s, each with a KDoc line `Future: typealias X = A | B | C`. A set
+    may extend another set, which models alias composition. Handle them with exhaustive `when`, no `else` branch.
+  - **Propagation** is `val x = call().ifError { return it.err() }`. This mirrors the KEEP's
+    `call().ifError { return it }`.
+  - **Chaining** is `map` / `andThen`, standing in for the KEEP's `|.`.
+  - **Exceptions remain for:**
+    - programmer errors (`require`, `check`, `error`)
+    - `CancellationException` (always rethrow; never swallow it in a broad `catch`)
+    - truly unexpected bugs
+  - **Library exceptions are caught at the boundary** and translated right where we call the library: java.nio
+    `IOException` → `StoreIoFailure`, Bouncy Castle `PGPException`/`IOException` on parse → `MalformedMessage`,
+    `javax.smartcardio.CardException` → `CardUnavailable`. Catch the narrowest type.
+  - **`throwIfError()` is for tests, and for app entry points in later plans.** Production code in
+    `core`/`crypto`/`card` never calls it.
+  - **"Absent" is not an error.** Lookups like `PublicKeyring.resolve` return `T?`.
+  - If the Kotlin 2.5 compiler accepts `-Xreturn-value-checker=check`, enable it in `core`/`crypto`/`card` so ignored
+    `Outcome`s are flagged. If the flag is rejected, skip it and note that in the Task 1 commit.

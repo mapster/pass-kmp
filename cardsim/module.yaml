@@ -1,0 +1,12 @@
+product:
+  type: kmp/lib
+  platforms: [android, jvm]
+
+dependencies:
+  - //crypto
+  - $libs.bouncycastle.pgp
+  - $libs.bouncycastle.prov
+
+settings:
+  android:
+    namespace: no.rosbach.pass.cardsim

@@ -1,0 +1,12 @@
+product:
+  type: kmp/lib
+  platforms: [android, jvm]
+
+dependencies:
+  - $libs.kotlinx.coroutines.core
+
+settings:
+  android:
+    namespace: no.rosbach.pass.core
+  kotlin:
+    freeCompilerArgs: [-Xreturn-value-checker=check]

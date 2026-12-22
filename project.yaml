@@ -1,4 +1,8 @@
 modules:
   - androidApp
+  - card
+  - cardsim
+  - core
+  - crypto
   - desktopApp
   - shared

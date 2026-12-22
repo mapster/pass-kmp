@@ -1,0 +1,22 @@
+product:
+  type: kmp/lib
+  platforms: [android, jvm]
+
+dependencies:
+  - //crypto
+
+test-dependencies:
+  - //cardsim
+
+settings:
+  android:
+    namespace: no.rosbach.pass.card
+  kotlin:
+    freeCompilerArgs: [-Xreturn-value-checker=check]
+
+settings@jvm:
+  kotlin:
+    freeCompilerArgs: [-Xadd-modules=java.smartcardio]
+  jvm:
+    test:
+      freeJvmArgs: [--add-modules=java.smartcardio]
