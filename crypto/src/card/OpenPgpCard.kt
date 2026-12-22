@@ -76,20 +76,17 @@ class OpenPgpCard(private val transport: CardTransport) {
     /**
      * Whether the card expects PINs hashed with a KDF, from the KDF data object (`GET DATA 00F9`). [verifyPin] sends
      * the PIN unhashed, so on such a card even the correct PIN would be rejected and cost an attempt.
+     *
+     * Any status other than `9000` means no KDF, since cards that don't know the object answer in various ways.
      */
     fun usesPinKdf(): Outcome<Boolean, CardIoError> {
         val response = exchange(GET_DATA_KDF).ifError { return it.err() }
-        return when (response.sw) {
-            SW_OK -> {
-                val algorithm = Tlv.find(response.data, TAG_KDF_ALGORITHM).ifError { return it.err() }
-                when {
-                    algorithm == null -> false.ok()
-                    algorithm.size != 1 -> MalformedCardData("KDF algorithm (81) is ${algorithm.size} bytes").err()
-                    else -> (algorithm[0] != KDF_NONE).ok()
-                }
-            }
-            SW_REFERENCED_DATA_NOT_FOUND, SW_FILE_NOT_FOUND -> false.ok()
-            else -> CardStatusError(response.sw).err()
+        if (response.sw != SW_OK) return false.ok()
+        val algorithm = Tlv.find(response.data, TAG_KDF_ALGORITHM).ifError { return it.err() }
+        return when {
+            algorithm == null -> false.ok()
+            algorithm.size != 1 -> MalformedCardData("KDF algorithm (81) is ${algorithm.size} bytes").err()
+            else -> (algorithm[0] != KDF_NONE).ok()
         }
     }
 
@@ -213,7 +210,6 @@ class OpenPgpCard(private val transport: CardTransport) {
         private const val SW_OK = 0x9000
         private const val SW_SECURITY_STATUS_NOT_SATISFIED = 0x6982
         private const val SW_FILE_NOT_FOUND = 0x6A82
-        private const val SW_REFERENCED_DATA_NOT_FOUND = 0x6A88
         private const val SW_PIN_BLOCKED = 0x6983
         private const val SW_WRONG_PIN_PREFIX = 0x63C0
         private const val SW_MORE_DATA_PREFIX = 0x6100

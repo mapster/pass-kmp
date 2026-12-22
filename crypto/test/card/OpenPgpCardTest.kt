@@ -204,8 +204,9 @@ class OpenPgpCardTest {
     }
 
     @Test
-    fun `usesPinKdf is false for a card without a KDF data object`() {
-        for (sw in listOf(0x6A88, 0x6A82)) {
+    fun `usesPinKdf is false for any status other than 9000`() {
+        // Cards that don't know the object answer in various ways.
+        for (sw in listOf(0x6A88, 0x6A82, 0x6B00, 0x6D00, 0x6F00)) {
             transport.expect(getKdfApdu, sw)
             assertEquals(false.ok(), card.usesPinKdf())
         }
@@ -213,9 +214,10 @@ class OpenPgpCardTest {
     }
 
     @Test
-    fun `usesPinKdf reports other failures`() {
-        transport.expect(getKdfApdu, 0x6F00)
-        assertEquals(CardStatusError(0x6F00).err(), card.usesPinKdf())
+    fun `usesPinKdf reports a malformed data object and a lost card`() {
+        val removed = CardUnavailable(CardUnavailableReason.REMOVED).err()
+        transport.expect(getKdfApdu, removed)
+        assertEquals(removed, card.usesPinKdf())
         transport.expect(getKdfApdu, bytes(0x81, 0x00), 0x9000)
         assertIs<MalformedCardData>(assertIs<Outcome.Err<*>>(card.usesPinKdf()).error)
         transport.expect(getKdfApdu, bytes(0x81, 0x05), 0x9000)

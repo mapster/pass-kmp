@@ -336,6 +336,27 @@ class CardSessionTest {
     }
 
     @Test
+    fun `a card that doesn't support reading the KDF still gets the PIN`() = runBlocking {
+        for (sw in listOf(0x6D00, 0x6B00)) {
+            val sent = verifyCommands()
+            val rejectsKdfRead = CardConnector {
+                connector.open().map { opened ->
+                    object : CardTransport by opened {
+                        override fun transmit(apdu: ByteArray): Outcome<ResponseApdu, CardUnavailable> {
+                            val readsKdf = apdu[1] == 0xCA.toByte() && apdu[3] == 0xF9.toByte()
+                            return if (readsKdf) ResponseApdu(ByteArray(0), sw).ok() else opened.transmit(apdu)
+                        }
+                    }
+                }
+            }
+
+            assertEquals("0000ABCD".ok(), CardSession(rejectsKdfRead, RecordingPinProvider("123456")).run())
+
+            assertEquals(sent + 1, verifyCommands())
+        }
+    }
+
+    @Test
     fun `a card whose KDF is off or absent is used as before`() = runBlocking {
         for (kdfDo in listOf(null, byteArrayOf(0x81.toByte(), 0x01, 0x00))) {
             connector.card = SoftwareOpenPgpCard(testKey, kdfDo = kdfDo)
