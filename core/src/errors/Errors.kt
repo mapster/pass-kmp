@@ -17,7 +17,10 @@ sealed interface RecipientsError : WriteEntryError
 /** Future: typealias CardIoError = CardUnavailable | CardStatusError | MalformedCardData */
 sealed interface CardIoError : CardFailure
 
-/** Future: typealias CardFailure = CardIoError | WrongPin | PinBlocked | PinEntryCancelled | NoMatchingKey */
+/**
+ * Future: typealias CardFailure =
+ *     CardIoError | WrongPin | PinBlocked | PinTooLong | PinKdfUnsupported | PinEntryCancelled | NoMatchingKey
+ */
 sealed interface CardFailure : DecryptError
 
 /**
@@ -63,6 +66,12 @@ data class MalformedCardData(val detail: String) : CardIoError
 data class WrongPin(val retriesLeft: Int) : CardFailure
 
 data object PinBlocked : CardFailure
+
+/** The PIN is longer than the 255 UTF-8 bytes a card command can hold. It was not sent to the card. */
+data object PinTooLong : CardFailure
+
+/** The card expects PINs hashed with a KDF (`kdf-setup` in gpg), which isn't supported. No PIN was sent to it. */
+data object PinKdfUnsupported : CardFailure
 
 data object PinEntryCancelled : CardFailure
 

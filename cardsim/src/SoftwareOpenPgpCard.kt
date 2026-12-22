@@ -17,14 +17,19 @@ import org.bouncycastle.openpgp.PGPPublicKey
 import org.bouncycastle.openpgp.operator.bc.BcPGPKeyConverter
 
 /**
- * A software OpenPGP card holding [key], for tests. It answers `SELECT`, `GET DATA 006E`, `VERIFY 82` and
+ * A software OpenPGP card holding [key], for tests. It answers `SELECT`, `GET DATA 006E` and `00F9`, `VERIFY 82` and
  * `PSO:DECIPHER` (RSA only). PIN verification lasts until a wrong PIN, [close] or removal.
+ *
+ * A wrong PIN is answered with `6982`, as a YubiKey does, or with `63Cx` if [wrongPinReportsRetries]. [kdfDo] is the
+ * content of the KDF data object (`F9`), which is absent when null. PINs are compared unhashed whatever it says.
  */
 class SoftwareOpenPgpCard(
     val key: TestKey,
     pin: String = "123456",
     var userPinRetriesLeft: Int = 3,
     val serial: String = "0000ABCD",
+    private val wrongPinReportsRetries: Boolean = false,
+    private val kdfDo: ByteArray? = null,
 ) : CardTransport {
     private val pinBytes = pin.encodeToByteArray()
     private val serialBytes = serial.hexToByteArray().also { require(it.size == 4) { "The serial must be 8 hex digits" } }
@@ -67,6 +72,7 @@ class SoftwareOpenPgpCard(
         return when (apdu.copyOf(4).toHexString()) {
             "00a40400" -> status(if (data.contentEquals(OPENPGP_AID)) SW_OK else SW_FILE_NOT_FOUND)
             "00ca006e" -> ResponseApdu(applicationRelatedData(), SW_OK)
+            "00ca00f9" -> kdfDo?.let { ResponseApdu(it.copyOf(), SW_OK) } ?: status(SW_REFERENCED_DATA_NOT_FOUND)
             "00200082" -> verify(data)
             "002a8086" -> decipher(data)
             else -> status(SW_INSTRUCTION_NOT_SUPPORTED)
@@ -77,7 +83,11 @@ class SoftwareOpenPgpCard(
         if (userPinRetriesLeft == 0) return status(SW_PIN_BLOCKED)
         pinVerified = pin.contentEquals(pinBytes)
         userPinRetriesLeft = if (pinVerified) MAX_PIN_RETRIES else userPinRetriesLeft - 1
-        return status(if (pinVerified) SW_OK else SW_WRONG_PIN_PREFIX or userPinRetriesLeft)
+        return when {
+            pinVerified -> status(SW_OK)
+            wrongPinReportsRetries -> status(SW_WRONG_PIN_PREFIX or userPinRetriesLeft)
+            else -> status(SW_SECURITY_STATUS_NOT_SATISFIED)
+        }
     }
 
     /** [data] is `00 || ciphertext`, with the ciphertext as long as the modulus. */
@@ -121,6 +131,7 @@ class SoftwareOpenPgpCard(
         const val SW_PIN_BLOCKED = 0x6983
         const val SW_WRONG_DATA = 0x6A80
         const val SW_FILE_NOT_FOUND = 0x6A82
+        const val SW_REFERENCED_DATA_NOT_FOUND = 0x6A88
         const val SW_INSTRUCTION_NOT_SUPPORTED = 0x6D00
 
         val OPENPGP_AID: ByteArray = "d27600012401".hexToByteArray()

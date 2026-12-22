@@ -8,10 +8,12 @@ import no.rosbach.pass.core.errors.MalformedCardData
 import no.rosbach.pass.core.errors.PinBlocked
 import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.throwIfError
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 
@@ -111,18 +113,16 @@ class OpenPgpCardTest {
         val blob = applicationRelatedData()
         val first = blob.copyOfRange(0, 40)
         val rest = blob.copyOfRange(40, blob.size)
-        transport
-            .expect(getDataApdu, first, 0x6100 or rest.size)
-            .expect(bytes(0x00, 0xC0, 0x00, 0x00, rest.size), rest, 0x9000)
+        transport.expect(getDataApdu, first, 0x6100 or rest.size)
+        transport.expect(bytes(0x00, 0xC0, 0x00, 0x00, rest.size), rest, 0x9000)
         assertEquals("0000ABCD", card.info().throwIfError().serial)
         transport.assertExhausted()
     }
 
     @Test
     fun `6105 response causes GET RESPONSE with concatenated data`() {
-        transport
-            .expect(bytes(0x00, 0x2A, 0x80, 0x86, 0x00, 0x00, 0x01, 0xAA, 0x00, 0x00), bytes(1, 2, 3), 0x6105)
-            .expect(bytes(0x00, 0xC0, 0x00, 0x00, 0x05), bytes(4, 5, 6, 7, 8), 0x9000)
+        transport.expect(bytes(0x00, 0x2A, 0x80, 0x86, 0x00, 0x00, 0x01, 0xAA, 0x00, 0x00), bytes(1, 2, 3), 0x6105)
+        transport.expect(bytes(0x00, 0xC0, 0x00, 0x00, 0x05), bytes(4, 5, 6, 7, 8), 0x9000)
         assertContentEquals(bytes(1, 2, 3, 4, 5, 6, 7, 8), card.decipher(bytes(0xAA)).throwIfError())
         transport.assertExhausted()
     }
@@ -136,10 +136,10 @@ class OpenPgpCardTest {
 
     @Test
     fun `verifyPin encodes non-ASCII PIN as UTF-8 and uses the SIGN reference`() {
-        val t = ScriptedTransport()
-            .expect(bytes(0x00, 0x20, 0x00, 0x81, 0x0A, 0xC3, 0xA6, 0xC3, 0xB8, 0xC3, 0xA5, 0xF0, 0x9F, 0x94, 0x91), 0x9000)
-        OpenPgpCard(t).verifyPin("æøå\uD83D\uDD11".toCharArray(), PinReference.SIGN).throwIfError()
-        t.assertExhausted()
+        val pinBytes = bytes(0xC3, 0xA6, 0xC3, 0xB8, 0xC3, 0xA5, 0xF0, 0x9F, 0x94, 0x91)
+        transport.expect(bytes(0x00, 0x20, 0x00, 0x81, 0x0A) + pinBytes, 0x9000)
+        card.verifyPin("æøå\uD83D\uDD11".toCharArray(), PinReference.SIGN).throwIfError()
+        transport.assertExhausted()
     }
 
     @Test
@@ -155,9 +155,72 @@ class OpenPgpCardTest {
     }
 
     @Test
-    fun `verifyPin maps other status words to CardStatusError`() {
+    fun `verifyPin maps 6982 to WrongPin with the retries read from the card`() {
         transport.expect(verify123456, 0x6982)
+        transport.expect(getDataApdu, applicationRelatedData(), 0x9000)
+        assertEquals(WrongPin(3).err(), card.verifyPin("123456".toCharArray(), PinReference.USER))
+        transport.assertExhausted()
+    }
+
+    @Test
+    fun `verifyPin keeps the 6982 status when the retries can't be read`() {
+        val removed = CardUnavailable(CardUnavailableReason.REMOVED).err()
+        transport.expect(verify123456, 0x6982)
+        transport.expect(getDataApdu, removed)
         assertEquals(CardStatusError(0x6982).err(), card.verifyPin("123456".toCharArray(), PinReference.USER))
+        transport.assertExhausted()
+    }
+
+    @Test
+    fun `verifyPin maps other status words to CardStatusError`() {
+        transport.expect(verify123456, 0x6A80)
+        assertEquals(CardStatusError(0x6A80).err(), card.verifyPin("123456".toCharArray(), PinReference.USER))
+    }
+
+    @Test
+    fun `verifyPin of an empty or too long PIN is a programmer error`() {
+        for (pin in listOf(CharArray(0), CharArray(256) { '1' }, CharArray(128) { 'æ' })) {
+            assertFailsWith<IllegalArgumentException> { card.verifyPin(pin, PinReference.USER) }
+        }
+    }
+
+    private val getKdfApdu = bytes(0x00, 0xCA, 0x00, 0xF9, 0x00)
+
+    @Test
+    fun `usesPinKdf reads the algorithm of the KDF data object`() {
+        val iteratedSalted = tlv(0x81, bytes(0x03)) + tlv(0x82, bytes(0x08)) + tlv(0x83, bytes(0x00, 0x10, 0x00, 0x00))
+        val cases = listOf(
+            iteratedSalted to true,
+            tlv(0xF9, iteratedSalted) to true,
+            tlv(0x81, bytes(0x00)) to false,
+            tlv(0xF9, tlv(0x81, bytes(0x00))) to false,
+            ByteArray(0) to false,
+        )
+        for ((data, expected) in cases) {
+            transport.expect(getKdfApdu, data, 0x9000)
+            assertEquals(expected.ok(), card.usesPinKdf(), data.hex())
+        }
+        transport.assertExhausted()
+    }
+
+    @Test
+    fun `usesPinKdf is false for a card without a KDF data object`() {
+        for (sw in listOf(0x6A88, 0x6A82)) {
+            transport.expect(getKdfApdu, sw)
+            assertEquals(false.ok(), card.usesPinKdf())
+        }
+        transport.assertExhausted()
+    }
+
+    @Test
+    fun `usesPinKdf reports other failures`() {
+        transport.expect(getKdfApdu, 0x6F00)
+        assertEquals(CardStatusError(0x6F00).err(), card.usesPinKdf())
+        transport.expect(getKdfApdu, bytes(0x81, 0x00), 0x9000)
+        assertIs<MalformedCardData>(assertIs<Outcome.Err<*>>(card.usesPinKdf()).error)
+        transport.expect(getKdfApdu, bytes(0x81, 0x05), 0x9000)
+        assertIs<MalformedCardData>(assertIs<Outcome.Err<*>>(card.usesPinKdf()).error)
+        transport.assertExhausted()
     }
 
     @Test

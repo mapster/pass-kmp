@@ -20,7 +20,10 @@ interface PinProvider {
     /** Called only after the card accepted [pin] (status word 9000). The caller still owns [pin]. */
     fun pinAccepted(pin: CharArray) {}
 
-    /** Called after the card rejected the PIN. */
+    /**
+     * Called when the PIN must not be used again: the card rejected it, answered it with another error, or reports
+     * that the PIN is blocked.
+     */
     fun pinRejected() {}
 }
 

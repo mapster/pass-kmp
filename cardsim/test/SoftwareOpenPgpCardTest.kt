@@ -59,6 +59,26 @@ class SoftwareOpenPgpCardTest {
     }
 
     @Test
+    fun `a wrong PIN is answered with 6982, or with 63Cx on request`() {
+        fun wrongPinStatus(sim: SoftwareOpenPgpCard) =
+            sim.transmit(byteArrayOf(0x00, 0x20, 0x00, 0x82.toByte(), 1, 0x30)).throwIfError().sw
+
+        assertEquals(0x6982, wrongPinStatus(SoftwareOpenPgpCard(sharedKey)))
+        assertEquals(0x63C2, wrongPinStatus(SoftwareOpenPgpCard(sharedKey, wrongPinReportsRetries = true)))
+    }
+
+    @Test
+    fun `the KDF data object is absent unless given`() {
+        val getKdf = byteArrayOf(0x00, 0xCA.toByte(), 0x00, 0xF9.toByte(), 0x00)
+        val kdfDo = byteArrayOf(0x81.toByte(), 0x01, 0x03)
+
+        assertEquals(0x6A88, sim.transmit(getKdf).throwIfError().sw)
+        val response = SoftwareOpenPgpCard(sharedKey, kdfDo = kdfDo).transmit(getKdf).throwIfError()
+        assertEquals(0x9000, response.sw)
+        assertContentEquals(kdfDo, response.data)
+    }
+
+    @Test
     fun `correct PIN resets the retries`() {
         assertEquals(WrongPin(2).err(), verify("000000"))
         assertEquals(2, card.info().throwIfError().userPinRetriesLeft)

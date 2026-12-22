@@ -21,6 +21,8 @@ class ErrorsReflectionTest {
         MalformedCardData::class.java,
         WrongPin::class.java,
         PinBlocked::class.java,
+        PinTooLong::class.java,
+        PinKdfUnsupported::class.java,
         PinEntryCancelled::class.java,
         NoMatchingKey::class.java,
         IntegrityCheckFailed::class.java,

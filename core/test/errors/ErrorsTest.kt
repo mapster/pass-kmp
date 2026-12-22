@@ -29,6 +29,8 @@ class ErrorsTest {
         is MalformedCardData -> "MalformedCardData"
         is WrongPin -> "WrongPin"
         PinBlocked -> "PinBlocked"
+        PinTooLong -> "PinTooLong"
+        PinKdfUnsupported -> "PinKdfUnsupported"
         PinEntryCancelled -> "PinEntryCancelled"
         is NoMatchingKey -> "NoMatchingKey"
         IntegrityCheckFailed -> "IntegrityCheckFailed"
@@ -47,6 +49,8 @@ class ErrorsTest {
             MalformedCardData("detail"),
             WrongPin(2),
             PinBlocked,
+            PinTooLong,
+            PinKdfUnsupported,
             PinEntryCancelled,
             NoMatchingKey(listOf("0123456789ABCDEF"), null),
             IntegrityCheckFailed,

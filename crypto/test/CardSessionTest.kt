@@ -11,15 +11,20 @@ import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKeys
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.CardStatusError
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason
 import no.rosbach.pass.core.errors.NoMatchingKey
 import no.rosbach.pass.core.errors.PinBlocked
 import no.rosbach.pass.core.errors.PinEntryCancelled
+import no.rosbach.pass.core.errors.PinKdfUnsupported
+import no.rosbach.pass.core.errors.PinTooLong
 import no.rosbach.pass.core.errors.WrongPin
+import no.rosbach.pass.core.map
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.crypto.card.CardTransport
+import no.rosbach.pass.crypto.card.ResponseApdu
 import no.rosbach.pass.crypto.keys.TEST_KEY_BITS
 import no.rosbach.pass.crypto.pin.CachingPinProvider
 import no.rosbach.pass.crypto.pin.PinCachePolicy
@@ -186,16 +191,157 @@ class CardSessionTest {
         assertEquals(listOf<Int?>(null, null), pins.requests.map { it.lastKnownRetriesLeft })
     }
 
+    /** Both ways a card can answer a wrong PIN: `6982` (YubiKey) and `63Cx`. */
+    private fun cardsWithPin(pin: String) = listOf(false, true).map { reportsRetries ->
+        SoftwareOpenPgpCard(testKey, pin = pin, wrongPinReportsRetries = reportsRetries)
+    }
+
     @Test
-    fun `a cached PIN that the card rejects is dropped`() = runBlocking {
+    fun `a stale cached PIN is sent once, then the user is asked again`() = runBlocking {
+        for (changed in cardsWithPin("654321")) {
+            connector.card = card
+            var pin = "123456"
+            val requests = mutableListOf<PinRequest>()
+            val user = object : PinProvider {
+                override suspend fun requestPin(request: PinRequest): CharArray {
+                    requests += request
+                    return pin.toCharArray()
+                }
+            }
+            val cache = CachingPinProvider(user, PinCachePolicy.UntilCleared)
+            val session = session(cache)
+            assertEquals("0000ABCD".ok(), session.run())
+            connector.card = changed
+            pin = "654321"
+
+            assertEquals(WrongPin(2).err(), session.run())
+            assertFalse(cache.isCached)
+            assertEquals(1, requests.size, "the first rejection must come from the cached PIN")
+
+            assertEquals("0000ABCD".ok(), session.run())
+            assertEquals(listOf(null, 2), requests.map { it.lastKnownRetriesLeft })
+            assertEquals(3, changed.userPinRetriesLeft)
+        }
+    }
+
+    @Test
+    fun `wrong PINs count down to blocked in both status forms`() = runBlocking {
+        for (sim in cardsWithPin("123456")) {
+            connector.card = sim
+            val pins = RecordingPinProvider("000000")
+            val session = session(pins)
+
+            val results = List(4) { session.run() }
+
+            assertEquals(listOf(WrongPin(2).err(), WrongPin(1).err(), WrongPin(0).err(), PinBlocked.err()), results)
+            assertEquals(listOf(null, 2, 1, 0), pins.requests.map { it.lastKnownRetriesLeft })
+            assertEquals(4, pins.rejections)
+        }
+    }
+
+    /** Opens the simulator, but answers VERIFY with [sw]. */
+    private fun connectorAnsweringVerify(sw: Int) = CardConnector {
+        connector.open().map { opened ->
+            object : CardTransport by opened {
+                override fun transmit(apdu: ByteArray) =
+                    if (apdu[1] == 0x20.toByte()) ResponseApdu(ByteArray(0), sw).ok() else opened.transmit(apdu)
+            }
+        }
+    }
+
+    @Test
+    fun `any status error from VERIFY drops the cached PIN`() = runBlocking {
+        val expected = mapOf(
+            0x6983 to PinBlocked,
+            0x6A80 to CardStatusError(0x6A80),
+            0x6F00 to CardStatusError(0x6F00),
+        )
+        for ((sw, error) in expected) {
+            val cache = CachingPinProvider(RecordingPinProvider("123456"), PinCachePolicy.UntilCleared)
+            assertEquals("0000ABCD".ok(), session(cache).run())
+            assertTrue(cache.isCached)
+
+            assertEquals(error.err(), CardSession(connectorAnsweringVerify(sw), cache).run())
+
+            assertFalse(cache.isCached, sw.toHexString())
+        }
+    }
+
+    @Test
+    fun `losing the card during VERIFY keeps the cached PIN`() = runBlocking {
+        val cache = CachingPinProvider(RecordingPinProvider("123456"), PinCachePolicy.UntilCleared)
+        assertEquals("0000ABCD".ok(), session(cache).run())
+        val removed = CardUnavailable(CardUnavailableReason.REMOVED).err()
+        val losesCard = CardConnector {
+            connector.open().map { opened ->
+                object : CardTransport by opened {
+                    override fun transmit(apdu: ByteArray) =
+                        if (apdu[1] == 0x20.toByte()) removed else opened.transmit(apdu)
+                }
+            }
+        }
+
+        assertEquals(removed, CardSession(losesCard, cache).run())
+
+        assertTrue(cache.isCached)
+    }
+
+    @Test
+    fun `a card that is already blocked drops the cached PIN without sending it`() = runBlocking {
         val cache = CachingPinProvider(RecordingPinProvider("123456"), PinCachePolicy.UntilCleared)
         val session = session(cache)
         assertEquals("0000ABCD".ok(), session.run())
-        connector.card = SoftwareOpenPgpCard(testKey, pin = "654321")
+        val sent = verifyCommands()
+        card.userPinRetriesLeft = 0
 
-        assertEquals(WrongPin(2).err(), session.run())
+        assertEquals(PinBlocked.err(), session.run())
 
         assertFalse(cache.isCached)
+        assertEquals(sent, verifyCommands())
+    }
+
+    @Test
+    fun `a PIN over 255 UTF-8 bytes is PinTooLong without opening the card`() = runBlocking {
+        for (pin in listOf("1".repeat(256), "æ".repeat(128))) {
+            events.clear()
+            val pins = RecordingPinProvider(pin)
+
+            assertEquals(PinTooLong.err(), session(pins).run())
+
+            assertEquals(listOf("pin"), events)
+            pins.assertZeroed()
+        }
+    }
+
+    @Test
+    fun `a PIN of exactly 255 UTF-8 bytes is sent`() = runBlocking {
+        val pin = "æ".repeat(127) + "1"
+        connector.card = SoftwareOpenPgpCard(testKey, pin = pin)
+
+        assertEquals("0000ABCD".ok(), session(RecordingPinProvider(pin)).run())
+    }
+
+    @Test
+    fun `a card with KDF-hashed PINs is refused before any PIN is sent`() = runBlocking {
+        val sim = SoftwareOpenPgpCard(testKey, kdfDo = "8101038201088304001000008408".hexToByteArray() + ByteArray(8))
+        connector.card = sim
+        val pins = RecordingPinProvider("123456")
+
+        assertEquals(PinKdfUnsupported.err(), session(pins).run())
+
+        assertEquals(0, sim.transmitted.count { it[1] == 0x20.toByte() })
+        assertEquals(3, sim.userPinRetriesLeft)
+        assertTrue(sim.closed)
+        pins.assertZeroed()
+    }
+
+    @Test
+    fun `a card whose KDF is off or absent is used as before`() = runBlocking {
+        for (kdfDo in listOf(null, byteArrayOf(0x81.toByte(), 0x01, 0x00))) {
+            connector.card = SoftwareOpenPgpCard(testKey, kdfDo = kdfDo)
+
+            assertEquals("0000ABCD".ok(), session(RecordingPinProvider("123456")).run())
+        }
     }
 
     @Test

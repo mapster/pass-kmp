@@ -26,6 +26,8 @@ import no.rosbach.pass.core.errors.NoMatchingKey
 import no.rosbach.pass.core.errors.NotIntegrityProtected
 import no.rosbach.pass.core.errors.PinBlocked
 import no.rosbach.pass.core.errors.PinEntryCancelled
+import no.rosbach.pass.core.errors.PinKdfUnsupported
+import no.rosbach.pass.core.errors.PinTooLong
 import no.rosbach.pass.core.errors.ReadEntryError
 import no.rosbach.pass.core.errors.RecipientExpired
 import no.rosbach.pass.core.errors.RecipientNotFound
@@ -72,11 +74,16 @@ class PassServiceEndToEndTest {
     @AfterTest
     fun deleteStore() = root.deleteRecursively()
 
-    /** A service over the temp store, set up with [key] as its recipient, trusted, and on the card. */
-    private fun service(key: TestKey = validKey): PassService {
+    /** Makes [key] the recipient of the temp store. */
+    private fun setUpStore(key: TestKey = validKey) {
         Files.writeString(root.resolve(".gpg-id"), "${key.primaryFingerprint}\n")
         val identities = Files.createDirectories(root.resolve(".gpg-identities"))
         Files.write(identities.resolve("test.asc"), key.publicArmored())
+    }
+
+    /** A service over the temp store, set up with [key] as its recipient, trusted, and on the card. */
+    private fun service(key: TestKey = validKey): PassService {
+        setUpStore(key)
         val pins = CachingPinProvider(
             object : PinProvider {
                 override suspend fun requestPin(request: PinRequest) = "123456".toCharArray()
@@ -148,6 +155,8 @@ class PassServiceEndToEndTest {
         is CardStatusError -> "card status"
         is MalformedCardData -> "card data"
         is WrongPin -> "wrong PIN"
+        PinTooLong -> "PIN too long"
+        PinKdfUnsupported -> "KDF PIN"
         PinBlocked -> "PIN blocked"
         PinEntryCancelled -> "cancelled"
         is NoMatchingKey -> "other key"
@@ -217,7 +226,7 @@ class PassServiceEndToEndTest {
 
     @Test
     fun `plaintext is zeroed after writing, also when encryption fails or throws`() {
-        service() // sets up the store
+        setUpStore()
         val expected = entry().toBytes()
         val outcomes = listOf<() -> Outcome<ByteArray, EncryptError>>(
             { byteArrayOf(1).ok() },

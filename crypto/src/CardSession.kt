@@ -6,17 +6,22 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.CardStatusError
+import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.DecryptError
+import no.rosbach.pass.core.errors.MalformedCardData
 import no.rosbach.pass.core.errors.NoMatchingKey
 import no.rosbach.pass.core.errors.PinBlocked
 import no.rosbach.pass.core.errors.PinEntryCancelled
+import no.rosbach.pass.core.errors.PinKdfUnsupported
+import no.rosbach.pass.core.errors.PinTooLong
 import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.ifError
-import no.rosbach.pass.core.onError
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.crypto.card.CardInfo
 import no.rosbach.pass.crypto.card.OpenPgpCard
 import no.rosbach.pass.crypto.card.PinReference
+import no.rosbach.pass.crypto.card.utf8Size
 import no.rosbach.pass.crypto.pin.PinProvider
 import no.rosbach.pass.crypto.pin.PinPurpose
 import no.rosbach.pass.crypto.pin.PinRequest
@@ -37,6 +42,10 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
      * that a phone can prompt before the card is tapped. The card must hold a decryption key in [acceptKeyIds]; an
      * empty set or the ID 0 (a hidden recipient) accepts any card. An empty PIN counts as cancelled.
      *
+     * The provider is told to drop the PIN when the card answers VERIFY with any error, or reports that the PIN is
+     * blocked, so a stale cached PIN costs at most one attempt. A PIN that can't be right, because it is too long or
+     * the card wants it hashed, is never sent.
+     *
      * The PIN is zeroed and the card closed however this ends. [block] must not keep the card, or start another
      * session.
      */
@@ -48,6 +57,7 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
         val pin = pinProvider.requestPin(PinRequest(purpose, lastKnownRetriesLeft)) ?: return PinEntryCancelled.err()
         try {
             if (pin.isEmpty()) return PinEntryCancelled.err()
+            if (pin.utf8Size() > OpenPgpCard.MAX_PIN_BYTES) return PinTooLong.err()
             withContext(Dispatchers.IO) { unlockAndRun(pin, acceptKeyIds, block) }
         } finally {
             pin.fill('\u0000')
@@ -69,20 +79,33 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
         if (!anyCard && cardKeyId !in acceptKeyIds) {
             return NoMatchingKey(acceptKeyIds.map(::keyIdHex), cardKeyId?.let(::keyIdHex)).err()
         }
-        if (info.userPinRetriesLeft == 0) return PinBlocked.err()
+        if (info.userPinRetriesLeft == 0) {
+            pinProvider.pinRejected()
+            return PinBlocked.err()
+        }
+        if (card.usesPinKdf().ifError { return it.err() }) return PinKdfUnsupported.err()
 
-        card.verifyPin(pin, PinReference.USER)
-            .onError { error ->
-                if (error is WrongPin) {
-                    lastKnownRetriesLeft = error.retriesLeft
-                    pinProvider.pinRejected()
-                }
+        card.verifyPin(pin, PinReference.USER).ifError { error ->
+            when (error) {
+                is WrongPin -> rejected(retriesLeft = error.retriesLeft)
+                PinBlocked -> rejected(retriesLeft = 0)
+                is CardStatusError -> rejected(retriesLeft = null)
+                // The card didn't judge the PIN.
+                is CardUnavailable, is MalformedCardData, is NoMatchingKey,
+                PinEntryCancelled, PinTooLong, PinKdfUnsupported,
+                -> Unit
             }
-            .ifError { return it.err() }
+            return error.err()
+        }
         lastKnownRetriesLeft = null
         pinProvider.pinAccepted(pin)
 
         block(card, info)
+    }
+
+    private fun rejected(retriesLeft: Int?) {
+        lastKnownRetriesLeft = retriesLeft
+        pinProvider.pinRejected()
     }
 }
 

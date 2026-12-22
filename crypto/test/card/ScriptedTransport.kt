@@ -11,14 +11,13 @@ import kotlin.test.fail
 class ScriptedTransport : CardTransport {
     private val script = ArrayDeque<Pair<ByteArray, Outcome<ResponseApdu, CardUnavailable>>>()
 
-    fun expect(apdu: ByteArray, response: Outcome<ResponseApdu, CardUnavailable>): ScriptedTransport {
+    fun expect(apdu: ByteArray, response: Outcome<ResponseApdu, CardUnavailable>) {
         script.addLast(apdu to response)
-        return this
     }
 
-    fun expect(apdu: ByteArray, data: ByteArray, sw: Int): ScriptedTransport = expect(apdu, ResponseApdu(data, sw).ok())
+    fun expect(apdu: ByteArray, data: ByteArray, sw: Int) = expect(apdu, ResponseApdu(data, sw).ok())
 
-    fun expect(apdu: ByteArray, sw: Int): ScriptedTransport = expect(apdu, ByteArray(0), sw)
+    fun expect(apdu: ByteArray, sw: Int) = expect(apdu, ByteArray(0), sw)
 
     override fun transmit(apdu: ByteArray): Outcome<ResponseApdu, CardUnavailable> {
         val (expected, response) = script.removeFirstOrNull() ?: fail("Unexpected APDU ${apdu.hex()}: script exhausted")
