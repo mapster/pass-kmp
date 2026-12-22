@@ -1,0 +1,100 @@
+package no.rosbach.pass.core.errors
+
+import kotlin.time.Instant
+
+// Error sets. Member-less sealed interfaces; a set extending another set models alias composition.
+// Key IDs and fingerprints in error values are uppercase hex without spaces or `0x`.
+
+/** Future: typealias StoreAccessError = EntryNotFound | StoreIoFailure */
+sealed interface StoreAccessError : ReadEntryError
+
+/** Future: typealias StoreMoveError = EntryNotFound | EntryAlreadyExists | StoreIoFailure */
+sealed interface StoreMoveError
+
+/** Future: typealias RecipientsError = NoGpgId | StoreIoFailure */
+sealed interface RecipientsError : WriteEntryError
+
+/** Future: typealias CardIoError = CardUnavailable | CardStatusError | MalformedCardData */
+sealed interface CardIoError : CardFailure
+
+/** Future: typealias CardFailure = CardIoError | WrongPin | PinBlocked | PinEntryCancelled | NoMatchingKey */
+sealed interface CardFailure : DecryptError
+
+/**
+ * Future: typealias DecryptError =
+ *     CardFailure | IntegrityCheckFailed | NotIntegrityProtected | UnsupportedMessage | MalformedMessage
+ */
+sealed interface DecryptError : ReadEntryError
+
+/** Future: typealias EncryptError = RecipientNotFound | RecipientUntrusted | RecipientExpired | RecipientRevoked */
+sealed interface EncryptError : WriteEntryError
+
+/** Future: typealias ReadEntryError = StoreAccessError | DecryptError */
+sealed interface ReadEntryError
+
+/** Future: typealias WriteEntryError = RecipientsError | EncryptError | StoreIoFailure */
+sealed interface WriteEntryError
+
+// Store leaves.
+
+/** An entry name failed validation. Standalone: belongs to no set. */
+data class InvalidEntryName(val raw: String, val reason: String)
+
+data class EntryNotFound(val name: String) : StoreAccessError, StoreMoveError
+
+data class EntryAlreadyExists(val name: String) : StoreMoveError
+
+/** No `.gpg-id` applies to the entry [name]. */
+data class NoGpgId(val name: String) : RecipientsError
+
+/** A filesystem operation failed; translated from java.nio `IOException` at the boundary. */
+data class StoreIoFailure(val operation: String, val detail: String) :
+    StoreAccessError, StoreMoveError, RecipientsError, WriteEntryError
+
+// Card leaves.
+
+data class CardUnavailable(val reason: CardUnavailableReason) : CardIoError
+
+/** The card answered with a non-success status word (`SW1SW2`). */
+data class CardStatusError(val statusWord: Int) : CardIoError
+
+data class MalformedCardData(val detail: String) : CardIoError
+
+data class WrongPin(val retriesLeft: Int) : CardFailure
+
+data object PinBlocked : CardFailure
+
+data object PinEntryCancelled : CardFailure
+
+/** None of the message's recipient [messageKeyIds] matches the card's decryption key [cardKeyId]. */
+data class NoMatchingKey(val messageKeyIds: List<String>, val cardKeyId: String?) : CardFailure
+
+// Decrypt leaves.
+
+data object IntegrityCheckFailed : DecryptError
+
+data object NotIntegrityProtected : DecryptError
+
+data class UnsupportedMessage(val detail: String) : DecryptError
+
+data class MalformedMessage(val detail: String) : DecryptError
+
+// Encrypt leaves.
+
+data class RecipientNotFound(val spec: String) : EncryptError
+
+data class RecipientUntrusted(val spec: String, val primaryFingerprint: String) : EncryptError
+
+data class RecipientExpired(val spec: String, val keyId: String, val expiredAt: Instant) : EncryptError
+
+data class RecipientRevoked(val spec: String, val keyId: String) : EncryptError
+
+/** Why the card can't be reached, with user-facing copy. Not an error leaf; carried by [CardUnavailable]. */
+enum class CardUnavailableReason(val userMessage: String) {
+    NO_SERVICE("No smart-card service is running (on Linux: start pcscd)."),
+    NO_READER("No smart-card reader found. Insert your YubiKey."),
+    NO_CARD("Insert or tap your YubiKey."),
+    HELD_BY_OTHER_PROCESS("gpg is holding your YubiKey. Run \"gpgconf --kill scdaemon\" and try again."),
+    NOT_OPENPGP("The connected card has no OpenPGP application."),
+    REMOVED("The YubiKey was removed during the operation. Try again."),
+}

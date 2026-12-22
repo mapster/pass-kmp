@@ -1,0 +1,98 @@
+package no.rosbach.pass.core.errors
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.time.Instant
+
+class ErrorsTest {
+    @Test
+    fun `CardUnavailableReason user messages match the copy`() {
+        val expected = mapOf(
+            CardUnavailableReason.NO_SERVICE to "No smart-card service is running (on Linux: start pcscd).",
+            CardUnavailableReason.NO_READER to "No smart-card reader found. Insert your YubiKey.",
+            CardUnavailableReason.NO_CARD to "Insert or tap your YubiKey.",
+            CardUnavailableReason.HELD_BY_OTHER_PROCESS to
+                "gpg is holding your YubiKey. Run \"gpgconf --kill scdaemon\" and try again.",
+            CardUnavailableReason.NOT_OPENPGP to "The connected card has no OpenPGP application.",
+            CardUnavailableReason.REMOVED to "The YubiKey was removed during the operation. Try again.",
+        )
+        assertEquals(CardUnavailableReason.entries.toSet(), expected.keys)
+        for ((reason, message) in expected) assertEquals(message, reason.userMessage, reason.name)
+    }
+
+    /** Exhaustive, no `else`: adding a [ReadEntryError] leaf without updating this breaks the build. */
+    private fun describe(error: ReadEntryError): String = when (error) {
+        is EntryNotFound -> "EntryNotFound"
+        is StoreIoFailure -> "StoreIoFailure"
+        is CardUnavailable -> "CardUnavailable"
+        is CardStatusError -> "CardStatusError"
+        is MalformedCardData -> "MalformedCardData"
+        is WrongPin -> "WrongPin"
+        PinBlocked -> "PinBlocked"
+        PinEntryCancelled -> "PinEntryCancelled"
+        is NoMatchingKey -> "NoMatchingKey"
+        IntegrityCheckFailed -> "IntegrityCheckFailed"
+        NotIntegrityProtected -> "NotIntegrityProtected"
+        is UnsupportedMessage -> "UnsupportedMessage"
+        is MalformedMessage -> "MalformedMessage"
+    }
+
+    @Test
+    fun `exhaustive when over ReadEntryError covers every leaf`() {
+        val leaves: List<ReadEntryError> = listOf(
+            EntryNotFound("personal/example.com"),
+            StoreIoFailure("read", "detail"),
+            CardUnavailable(CardUnavailableReason.NO_CARD),
+            CardStatusError(0x6982),
+            MalformedCardData("detail"),
+            WrongPin(2),
+            PinBlocked,
+            PinEntryCancelled,
+            NoMatchingKey(listOf("0123456789ABCDEF"), null),
+            IntegrityCheckFailed,
+            NotIntegrityProtected,
+            UnsupportedMessage("detail"),
+            MalformedMessage("detail"),
+        )
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
+
+    /** Exhaustive, no `else`, over the write-side sets. */
+    private fun describe(error: WriteEntryError): String = when (error) {
+        is NoGpgId -> "NoGpgId"
+        is StoreIoFailure -> "StoreIoFailure"
+        is RecipientNotFound -> "RecipientNotFound"
+        is RecipientUntrusted -> "RecipientUntrusted"
+        is RecipientExpired -> "RecipientExpired"
+        is RecipientRevoked -> "RecipientRevoked"
+    }
+
+    @Test
+    fun `exhaustive when over WriteEntryError covers every leaf`() {
+        val leaves: List<WriteEntryError> = listOf(
+            NoGpgId("personal/example.com"),
+            StoreIoFailure("write", "detail"),
+            RecipientNotFound("test@example.invalid"),
+            RecipientUntrusted("test@example.invalid", "0123456789ABCDEF0123456789ABCDEF01234567"),
+            RecipientExpired("test@example.invalid", "0123456789ABCDEF", Instant.fromEpochSeconds(0)),
+            RecipientRevoked("test@example.invalid", "0123456789ABCDEF"),
+        )
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
+
+    private fun describe(error: StoreMoveError): String = when (error) {
+        is EntryNotFound -> "EntryNotFound"
+        is EntryAlreadyExists -> "EntryAlreadyExists"
+        is StoreIoFailure -> "StoreIoFailure"
+    }
+
+    @Test
+    fun `exhaustive when over StoreMoveError covers every leaf`() {
+        val leaves: List<StoreMoveError> = listOf(
+            EntryNotFound("personal/example.com"),
+            EntryAlreadyExists("personal/example.com"),
+            StoreIoFailure("move", "detail"),
+        )
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
+}
