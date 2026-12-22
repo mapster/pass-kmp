@@ -59,6 +59,7 @@ class PasswordStoreTest {
         file("personal/example.com.gpg")
         file("work/mail.example/alice.gpg")
         file("root-entry.gpg")
+        file("personal/example.com:8080.gpg")
         file(".git/x.gpg")
         file(".passkmp/tags.json")
         file(".gpg-identities/k.asc")
@@ -70,12 +71,15 @@ class PasswordStoreTest {
 
         val names = store.list().throwIfError().map { it.path }
 
-        assertEquals(listOf("personal/example.com", "root-entry", "work/mail.example/alice"), names)
+        assertEquals(
+            listOf("personal/example.com", "personal/example.com:8080", "root-entry", "work/mail.example/alice"),
+            names,
+        )
     }
 
     @Test
     fun `unicode and space names round-trip through write, list and read`() {
-        val names = listOf(name("personal/ærøy.no"), name("personal/my bank #2"))
+        val names = listOf(name("personal/ærøy.no"), name("personal/my bank #2"), name("personal/example.com:8080"))
         names.forEachIndexed { i, n -> store.write(n, byteArrayOf(i.toByte(), 42)).throwIfError() }
 
         assertEquals(names.sorted(), store.list().throwIfError())
@@ -224,6 +228,15 @@ class PasswordStoreTest {
         } finally {
             Files.setPosixFilePermissions(a, PosixFilePermissions.fromString("rwx------"))
         }
+    }
+
+    @Test
+    fun `the containment guard rejects paths that escape the root`() {
+        assertEquals(root.resolve("personal/example.com.gpg"), resolveInside(root, "personal/example.com.gpg"))
+        assertEquals(null, resolveInside(root, "../outside.gpg"))
+        assertEquals(null, resolveInside(root, "personal/../../outside.gpg"))
+        assertEquals(null, resolveInside(root, outside.resolve("x.gpg").toString())) // absolute: resolve returns it
+        assertEquals(null, resolveInside(root, "a\u0000b.gpg")) // InvalidPathException
     }
 
     @Test

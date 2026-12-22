@@ -26,7 +26,7 @@ class EntryNameTest {
 
     @Test
     fun `invalid names are rejected with a reason`() {
-        for (raw in listOf("", "/a", "a/", "a//b", "a/../b", ".", "a/.hidden", "a\\b", "a\u0000b", "d:x", "a/c:b")) {
+        for (raw in listOf("", "/a", "a/", "a//b", "a/../b", ".", "a/.hidden", "a\\b", "a\u0000b")) {
             when (val result = EntryName.parse(raw)) {
                 is Outcome.Ok -> fail("expected '$raw' to be rejected, got ${result.value}")
                 is Outcome.Err -> {
@@ -42,6 +42,7 @@ class EntryNameTest {
     fun `spaces, punctuation and unicode are accepted`() {
         assertEquals("personal/my bank #2", EntryName.parse("personal/my bank #2").throwIfError().path)
         assertEquals("personal/ærøy.no", EntryName.parse("personal/ærøy.no").throwIfError().path)
+        assertEquals("personal/example.com:8080", EntryName.parse("personal/example.com:8080").throwIfError().path)
     }
 
     @Test

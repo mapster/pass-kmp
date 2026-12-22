@@ -11,6 +11,7 @@ import java.io.IOException
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileVisitResult
+import java.nio.file.InvalidPathException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
@@ -40,14 +41,25 @@ class PasswordStore(val root: Path) {
         names.sorted()
     }
 
-    fun exists(name: EntryName): Boolean = Files.isRegularFile(pathOf(name))
+    /** `false` also for a name that can't be represented inside the store on this filesystem. */
+    fun exists(name: EntryName): Boolean {
+        val path = pathOf(name, "exists").ifError { return false }
+        return Files.isRegularFile(path)
+    }
 
-    fun read(name: EntryName): Outcome<ByteArray, StoreAccessError> =
-        io("read", notFoundAs(name)) { Files.readAllBytes(pathOf(name)) }
+    fun read(name: EntryName): Outcome<ByteArray, StoreAccessError> {
+        val path = pathOf(name, "read").ifError { return it.err() }
+        return io("read", notFoundAs(name)) { Files.readAllBytes(path) }
+    }
 
     /** Creates parent directories, writes to a temp file next to the target, then atomically moves it into place. */
-    fun write(name: EntryName, ciphertext: ByteArray): Outcome<Unit, StoreIoFailure> = io<Unit>("write") {
-        val target = pathOf(name)
+    fun write(name: EntryName, ciphertext: ByteArray): Outcome<Unit, StoreIoFailure> {
+        val target = pathOf(name, "write").ifError { return it.err() }
+        return io<Unit>("write") { writeAtomically(target, name, ciphertext) }
+    }
+
+    /** Throws `IOException`; only call inside [io]. */
+    private fun writeAtomically(target: Path, name: EntryName, ciphertext: ByteArray) {
         val dir = Files.createDirectories(target.parent)
         val temp = dir.resolve(".${name.leaf}.tmp-${UUID.randomUUID()}")
         try {
@@ -59,14 +71,15 @@ class PasswordStore(val root: Path) {
     }
 
     /** Deletes the entry, then any parent directories left empty (never [root]). */
-    fun delete(name: EntryName): Outcome<Unit, StoreAccessError> = io("delete", notFoundAs(name)) {
-        Files.delete(pathOf(name))
-    }.map { removeEmptyParents(pathOf(name)) }
+    fun delete(name: EntryName): Outcome<Unit, StoreAccessError> {
+        val path = pathOf(name, "delete").ifError { return it.err() }
+        return io("delete", notFoundAs(name)) { Files.delete(path) }.map { removeEmptyParents(path) }
+    }
 
     /** Renames [from] to [to], refusing to overwrite. Parents of [from] left empty are removed. */
     fun move(from: EntryName, to: EntryName): Outcome<Unit, StoreMoveError> {
-        val source = pathOf(from)
-        val target = pathOf(to)
+        val source = pathOf(from, "move").ifError { return it.err() }
+        val target = pathOf(to, "move").ifError { return it.err() }
         if (!Files.isRegularFile(source)) return EntryNotFound(from.path).err()
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) return EntryAlreadyExists(to.path).err()
         return io("move", { e, failure ->
@@ -85,8 +98,9 @@ class PasswordStore(val root: Path) {
 
     /** Recipients from the nearest `.gpg-id` at or above the entry's directory. */
     fun recipientsFor(name: EntryName): Outcome<List<String>, RecipientsError> {
+        val entry = pathOf(name, "recipients").ifError { return it.err() }
         val found = io("recipients") {
-            var dir: Path? = pathOf(name).parent
+            var dir: Path? = entry.parent
             var recipients: List<String>? = null
             while (dir != null && dir.startsWith(root) && recipients == null) {
                 val gpgId = dir.resolve(GPG_ID)
@@ -118,14 +132,13 @@ class PasswordStore(val root: Path) {
         }.sortedBy { it.fileName.toString() }
     }
 
-    private val normalizedRoot: Path = root.toAbsolutePath().normalize()
-
-    /** The entry's file. `EntryName` validation should make escaping [root] impossible; this guard makes it certain. */
-    private fun pathOf(name: EntryName): Path {
-        val path = root.resolve(name.path + ENTRY_SUFFIX)
-        check(path.toAbsolutePath().normalize().startsWith(normalizedRoot)) { "entry name resolves outside the store root" }
-        return path
-    }
+    /**
+     * The entry's file, or a [StoreIoFailure] when the name can't be represented inside the store on this filesystem
+     * (for example `a:b` on Windows, which is invalid or drive-relative there).
+     */
+    private fun pathOf(name: EntryName, operation: String): Outcome<Path, StoreIoFailure> =
+        resolveInside(root, name.path + ENTRY_SUFFIX)?.ok()
+            ?: StoreIoFailure(operation, "entry name cannot be represented inside the store").err()
 
     /**
      * Visits regular files under [root] without following symlinks below it; [root] itself is resolved to its real
@@ -204,4 +217,18 @@ class PasswordStore(val root: Path) {
         const val GPG_ID = ".gpg-id"
         const val IDENTITIES_DIR = ".gpg-identities"
     }
+}
+
+/**
+ * Resolves [relative] against [root], or returns `null` if the result isn't a valid path on this filesystem or
+ * doesn't stay inside [root] after normalization. This is the store's containment guard; internal for tests.
+ */
+internal fun resolveInside(root: Path, relative: String): Path? {
+    val path = try {
+        root.resolve(relative)
+    } catch (_: InvalidPathException) {
+        return null
+    }
+    val inside = path.toAbsolutePath().normalize().startsWith(root.toAbsolutePath().normalize())
+    return if (inside) path else null
 }

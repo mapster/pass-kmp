@@ -7,7 +7,8 @@ import kotlin.jvm.JvmInline
  * A validated store-relative entry name such as `personal/example.com`, without the `.gpg` suffix. Segments are
  * separated by `/`, are non-empty, and never start with `.` (dot-leading names are reserved for store metadata
  * such as `.git`, `.gpg-id` and `.passkmp`, and this also rules out `.` and `..`). Segments also never contain
- * `\`, `:` or NUL, which are path separators, drive markers or invalid on some filesystems (Windows).
+ * `\` (a path separator on Windows) or NUL. Anything else, including `:`, is allowed; a name that a particular
+ * filesystem can't represent is a store error, not a name error.
  */
 @JvmInline
 value class EntryName private constructor(val path: String) : Comparable<EntryName> {
@@ -38,8 +39,8 @@ value class EntryName private constructor(val path: String) : Comparable<EntryNa
                 if (segment.startsWith('.')) {
                     return InvalidEntryName(path, "segment '$segment' starts with '.'").err()
                 }
-                if ('\\' in segment || ':' in segment || '\u0000' in segment) {
-                    return InvalidEntryName(path, "segment '$segment' contains '\\', ':' or a NUL character").err()
+                if ('\\' in segment || '\u0000' in segment) {
+                    return InvalidEntryName(path, "segment '$segment' contains '\\' or a NUL character").err()
                 }
             }
             return EntryName(path).ok()
