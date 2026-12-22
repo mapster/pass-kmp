@@ -44,12 +44,12 @@ See [KEEP-0462: Rich errors](https://github.com/Kotlin/KEEP/blob/main/proposals/
 
 - **Kotlin style: idiomatic Kotlin, with expected errors as values, shaped for KEEP-0462 rich errors**
   (`T | E` unions). Every rule below exists so the later migration is mechanical:
-  - Expected, recoverable failures are **returned** as `Outcome<T, E>` (Task 2), never thrown. Value type first, as in
+  - Expected, recoverable failures are **returned** as `Outcome<T, E>`, never thrown. Value type first, as in
     `T | E`.
   - **Error leaves** are `data class` / `data object` types:
     - no superclass, no generics, never `Throwable`, never nullable inside `Outcome`
     - they implement **only** member-less `sealed interface` *error sets*
-    - all are declared in `no.rosbach.pass.core.errors` (Task 2)
+    - all are declared in `no.rosbach.pass.core.errors`
   - **Error sets** are member-less `sealed interface`s, each with a KDoc line `Future: typealias X = A | B | C`. A set
     may extend another set, which models alias composition. Handle them with exhaustive `when`, no `else` branch.
   - **Propagation** is `val x = call().ifError { return it.err() }`. This mirrors the KEEP's
@@ -65,5 +65,4 @@ See [KEEP-0462: Rich errors](https://github.com/Kotlin/KEEP/blob/main/proposals/
   - **`throwIfError()` is for tests, and for app entry points in later plans.** Production code in
     `core`/`crypto`/`card` never calls it.
   - **"Absent" is not an error.** Lookups like `PublicKeyring.resolve` return `T?`.
-  - If the Kotlin 2.5 compiler accepts `-Xreturn-value-checker=check`, enable it in `core`/`crypto`/`card` so ignored
-    `Outcome`s are flagged. If the flag is rejected, skip it and note that in the Task 1 commit.
+  - `-Xreturn-value-checker=check` is enabled in `core`/`crypto`/`card`; don't ignore returned `Outcome`s.

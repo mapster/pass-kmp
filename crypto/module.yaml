@@ -3,7 +3,7 @@ product:
   platforms: [android, jvm]
 
 dependencies:
-  - //core
+  - //core: exported
   - $libs.bouncycastle.pgp
   - $libs.bouncycastle.prov
   - $libs.kotlinx.coroutines.core
