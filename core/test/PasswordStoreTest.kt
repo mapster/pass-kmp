@@ -1,0 +1,208 @@
+package no.rosbach.pass.core
+
+import no.rosbach.pass.core.errors.EntryAlreadyExists
+import no.rosbach.pass.core.errors.EntryNotFound
+import no.rosbach.pass.core.errors.NoGpgId
+import no.rosbach.pass.core.errors.StoreIoFailure
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
+import kotlin.io.path.createDirectories
+import kotlin.io.path.createTempDirectory
+import kotlin.io.path.deleteRecursively
+import kotlin.io.path.exists
+import kotlin.io.path.isDirectory
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
+import kotlin.io.path.readBytes
+import kotlin.io.path.writeBytes
+import kotlin.io.path.writeText
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalPathApi::class)
+class PasswordStoreTest {
+    private val root: Path = createTempDirectory("passkmp-store")
+    private val outside: Path = createTempDirectory("passkmp-outside")
+    private val store = PasswordStore(root)
+
+    @AfterTest
+    fun cleanup() {
+        root.toFile().setReadableRecursively()
+        root.deleteRecursively()
+        outside.deleteRecursively()
+    }
+
+    private fun java.io.File.setReadableRecursively() {
+        walkTopDown().forEach { it.setReadable(true) }
+    }
+
+    private fun name(path: String) = EntryName.parse(path).throwIfError()
+
+    private fun file(relative: String, content: String = "x"): Path {
+        val path = root.resolve(relative)
+        path.parent.createDirectories()
+        path.writeText(content)
+        return path
+    }
+
+    @Test
+    fun `list returns entries and ignores hidden paths, non-gpg files and outside symlinks`() {
+        file("personal/example.com.gpg")
+        file("work/mail.example/alice.gpg")
+        file("root-entry.gpg")
+        file(".git/x.gpg")
+        file(".passkmp/tags.json")
+        file(".gpg-identities/k.asc")
+        file("notes.txt")
+        val target = outside.resolve("evil.gpg")
+        target.writeText("x")
+        Files.createSymbolicLink(root.resolve("evil.gpg"), target)
+        Files.createSymbolicLink(root.resolve("linkdir"), outside)
+
+        val names = store.list().throwIfError().map { it.path }
+
+        assertEquals(listOf("personal/example.com", "root-entry", "work/mail.example/alice"), names)
+    }
+
+    @Test
+    fun `unicode and space names round-trip through write, list and read`() {
+        val names = listOf(name("personal/ærøy.no"), name("personal/my bank #2"))
+        names.forEachIndexed { i, n -> store.write(n, byteArrayOf(i.toByte(), 42)).throwIfError() }
+
+        assertEquals(names.sorted(), store.list().throwIfError())
+        names.forEachIndexed { i, n ->
+            assertContentEquals(byteArrayOf(i.toByte(), 42), store.read(n).throwIfError())
+            assertTrue(store.exists(n))
+        }
+    }
+
+    @Test
+    fun `write replaces existing content`() {
+        val n = name("personal/example.com")
+        store.write(n, byteArrayOf(1)).throwIfError()
+        store.write(n, byteArrayOf(2, 3)).throwIfError()
+        assertContentEquals(byteArrayOf(2, 3), root.resolve("personal/example.com.gpg").readBytes())
+    }
+
+    @Test
+    fun `recipientsFor uses the nearest gpg-id upward`() {
+        file(".gpg-id", "ROOT1\nROOT2\n")
+        file("work/.gpg-id", "SUB\n")
+
+        assertEquals(listOf("SUB"), store.recipientsFor(name("work/a")).throwIfError())
+        assertEquals(listOf("SUB"), store.recipientsFor(name("work/deeper/a")).throwIfError())
+        assertEquals(listOf("ROOT1", "ROOT2"), store.recipientsFor(name("personal/a")).throwIfError())
+        assertEquals(listOf("ROOT1", "ROOT2"), store.recipientsFor(name("top")).throwIfError())
+    }
+
+    @Test
+    fun `gpg-id parsing trims whitespace and skips blank and comment lines`() {
+        file(".gpg-id", "# owner key\n  KEY1  \n\n   \n\tKEY2\n#KEY3\n")
+        assertEquals(listOf("KEY1", "KEY2"), store.recipientsFor(name("personal/a")).throwIfError())
+    }
+
+    @Test
+    fun `recipientsFor without any gpg-id is NoGpgId`() {
+        assertEquals(Outcome.Err(NoGpgId("personal/a")), store.recipientsFor(name("personal/a")))
+    }
+
+    @Test
+    fun `allRecipientSets returns every distinct gpg-id set`() {
+        file(".gpg-id", "ROOT\n")
+        file("work/.gpg-id", "SUB\n")
+        file("other/.gpg-id", "# same as root\nROOT\n")
+        file(".git/.gpg-id", "IGNORED\n")
+
+        assertEquals(listOf(listOf("ROOT"), listOf("SUB")), store.allRecipientSets().throwIfError())
+    }
+
+    @Test
+    fun `write leaves no temp files behind`() {
+        store.write(name("personal/example.com"), byteArrayOf(1)).throwIfError()
+        store.write(name("personal/example.com"), byteArrayOf(2)).throwIfError()
+        assertEquals(listOf("example.com.gpg"), root.resolve("personal").listDirectoryEntries().map { it.name })
+    }
+
+    @Test
+    fun `delete removes now-empty parents but never the root`() {
+        store.write(name("a/b/c"), byteArrayOf(1)).throwIfError()
+        store.write(name("a/keep"), byteArrayOf(1)).throwIfError()
+
+        store.delete(name("a/b/c")).throwIfError()
+        assertFalse(root.resolve("a/b").exists())
+        assertTrue(root.resolve("a").isDirectory())
+
+        store.delete(name("a/keep")).throwIfError()
+        assertFalse(root.resolve("a").exists())
+
+        store.write(name("solo"), byteArrayOf(1)).throwIfError()
+        store.delete(name("solo")).throwIfError()
+        assertTrue(root.isDirectory())
+        assertFalse(store.exists(name("solo")))
+    }
+
+    @Test
+    fun `move renames an entry`() {
+        store.write(name("personal/example.com"), byteArrayOf(7)).throwIfError()
+        store.move(name("personal/example.com"), name("work/example.com")).throwIfError()
+
+        assertFalse(store.exists(name("personal/example.com")))
+        assertContentEquals(byteArrayOf(7), store.read(name("work/example.com")).throwIfError())
+    }
+
+    @Test
+    fun `move onto an existing name is EntryAlreadyExists`() {
+        store.write(name("a"), byteArrayOf(1)).throwIfError()
+        store.write(name("b"), byteArrayOf(2)).throwIfError()
+
+        assertEquals(Outcome.Err(EntryAlreadyExists("b")), store.move(name("a"), name("b")))
+        assertContentEquals(byteArrayOf(1), store.read(name("a")).throwIfError())
+        assertContentEquals(byteArrayOf(2), store.read(name("b")).throwIfError())
+    }
+
+    @Test
+    fun `read, delete and move of a missing name are EntryNotFound`() {
+        val missing = name("personal/missing")
+        assertEquals(Outcome.Err(EntryNotFound("personal/missing")), store.read(missing))
+        assertEquals(Outcome.Err(EntryNotFound("personal/missing")), store.delete(missing))
+        assertEquals(Outcome.Err(EntryNotFound("personal/missing")), store.move(missing, name("other")))
+        assertFalse(store.exists(missing))
+    }
+
+    @Test
+    fun `read of an unreadable file is StoreIoFailure`() {
+        if (System.getProperty("os.name").lowercase().startsWith("windows")) return
+        val path = file("personal/locked.gpg")
+        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("-w-------"))
+        if (Files.isReadable(path)) return // running as root: permissions are not enforced
+
+        val result = store.read(name("personal/locked"))
+
+        assertTrue(result is Outcome.Err && result.error is StoreIoFailure, "got $result")
+    }
+
+    @Test
+    fun `publicKeyFiles lists gpg-identities asc and gpg files sorted`() {
+        file(".gpg-identities/b.asc")
+        file(".gpg-identities/a.asc")
+        file(".gpg-identities/c.gpg")
+        file(".gpg-identities/readme.txt")
+
+        assertEquals(
+            listOf("a.asc", "b.asc", "c.gpg"),
+            store.publicKeyFiles().throwIfError().map { it.name },
+        )
+        assertTrue(store.publicKeyFiles().throwIfError().all { it.parent == root.resolve(".gpg-identities") })
+    }
+
+    @Test
+    fun `publicKeyFiles is empty without a gpg-identities directory`() {
+        assertEquals(emptyList<Path>(), store.publicKeyFiles().throwIfError())
+    }
+}
