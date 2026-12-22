@@ -12,6 +12,7 @@ import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.keys.KeyInspector
 import no.rosbach.pass.crypto.keys.PublicKeyring
 import no.rosbach.pass.crypto.keys.TEST_KEY_BITS
+import no.rosbach.pass.crypto.keys.withoutIssuer
 import org.bouncycastle.bcpg.BCPGInputStream
 import org.bouncycastle.bcpg.HashAlgorithmTags
 import org.bouncycastle.bcpg.PublicKeyEncSessionPacket
@@ -233,26 +234,53 @@ class PassEncryptorTest {
     }
 
     @Test
-    fun `the valid subkey with the latest expiry is chosen`() {
-        val (later, laterId) = key(expiresIn = 100.days).withSecondEncryptionSubkey(expiresIn = 200.days)
-        val (never, neverId) = key(expiresIn = 100.days).withSecondEncryptionSubkey(expiresIn = null)
-        val first = key(expiresIn = 200.days)
-        val (earlier, _) = first.withSecondEncryptionSubkey(expiresIn = 100.days)
+    fun `a newer one-year subkey is chosen over an old one that never expires`() {
+        val (key, newerId) = key(expiresIn = null).withSecondEncryptionSubkey(expiresIn = 315.days, age = 50.days)
 
-        assertEquals(listOf(laterId), recipientKeyIds(later.encryptToSelf().throwIfError()))
-        assertEquals(listOf(neverId), recipientKeyIds(never.encryptToSelf().throwIfError()))
-        assertEquals(listOf(first.encryptionKeyId), recipientKeyIds(earlier.encryptToSelf().throwIfError()))
+        assertEquals(listOf(newerId), recipientKeyIds(key.encryptToSelf().throwIfError()))
+        assertEquals(SubkeyState.Valid(newerId.toHexString(HexFormat.UpperCase), now + 315.days), encryptionHealth(key))
     }
 
     @Test
-    fun `the expired subkey with the latest expiry is chosen when all are expired`() {
-        val (key, laterId) = key(expiresIn = (-20).days).withSecondEncryptionSubkey(expiresIn = (-10).days)
+    fun `an older valid subkey is chosen over a newer expired one`() {
+        val old = key(expiresIn = 100.days)
+        val (key, _) = old.withSecondEncryptionSubkey(expiresIn = (-10).days, age = 50.days)
+
+        for (allowExpired in listOf(false, true)) {
+            assertEquals(listOf(old.encryptionKeyId), recipientKeyIds(key.encryptToSelf(allowExpired).throwIfError()))
+        }
+        assertEquals(SubkeyState.Valid(old.encryptionHexId, now + 100.days), encryptionHealth(key))
+    }
+
+    @Test
+    fun `the newest subkey is chosen when all are expired`() {
+        val (key, newerId) = key(expiresIn = (-10).days)
+            .withSecondEncryptionSubkey(expiresIn = (-20).days, age = 50.days)
 
         assertEquals(
-            RecipientExpired(key.primaryFingerprint, laterId.toHexString(HexFormat.UpperCase), now - 10.days).err(),
+            RecipientExpired(key.primaryFingerprint, newerId.toHexString(HexFormat.UpperCase), now - 20.days).err(),
             key.encryptToSelf(),
         )
-        assertEquals(listOf(laterId), recipientKeyIds(key.encryptToSelf(allowExpired = true).throwIfError()))
+        assertEquals(listOf(newerId), recipientKeyIds(key.encryptToSelf(allowExpired = true).throwIfError()))
+    }
+
+    @Test
+    fun `a revoked primary is RecipientRevoked even when expired keys are allowed`() {
+        val key = key()
+        val revocation = key.primaryRevocation()
+
+        for ((name, signature) in mapOf("with issuer" to revocation, "without issuer" to revocation.withoutIssuer())) {
+            val primary = PGPPublicKey.addCertification(key.publicRing.publicKey, signature)
+            val revoked = TestKey(key.secretRing, PGPPublicKeyRing.insertPublicKey(key.publicRing, primary))
+
+            for (allowExpired in listOf(false, true)) {
+                assertEquals(
+                    RecipientRevoked(key.primaryFingerprint, key.encryptionHexId).err(),
+                    revoked.encryptToSelf(allowExpired),
+                    name,
+                )
+            }
+        }
     }
 
     @Test
@@ -290,9 +318,19 @@ class PassEncryptorTest {
         assertFailsWith<IllegalArgumentException> { encryptor(key()).encrypt(plaintext, emptyList(), false) }
     }
 
-    /** The key with another encryption subkey after its own, and the new subkey's ID. */
-    private fun TestKey.withSecondEncryptionSubkey(expiresIn: Duration?): Pair<TestKey, Long> {
-        val donor = key()
+    private fun TestKey.primaryRevocation(): PGPSignature = PGPSignatureGenerator(
+        BcPGPContentSignerBuilder(publicRing.publicKey.algorithm, HashAlgorithmTags.SHA256),
+        publicRing.publicKey,
+    ).apply {
+        init(PGPSignature.KEY_REVOCATION, secretRing.secretKey.extractPrivateKey(null))
+    }.generateCertification(publicRing.publicKey)
+
+    /** The key with another encryption subkey after its own, created [age] before [now], and the new subkey's ID. */
+    private fun TestKey.withSecondEncryptionSubkey(
+        expiresIn: Duration?,
+        age: Duration = 100.days,
+    ): Pair<TestKey, Long> {
+        val donor = TestKeys.rsa(bits = TEST_KEY_BITS, keyCreated = now - age)
         val donated = donor.publicRing.getPublicKey(donor.encryptionKeyId)
         val unbound = donated.getSignaturesOfType(PGPSignature.SUBKEY_BINDING).asSequence().toList()
             .fold(donated) { subkey, signature -> PGPPublicKey.removeCertification(subkey, signature) }
@@ -305,9 +343,9 @@ class PassEncryptorTest {
             init(PGPSignature.SUBKEY_BINDING, secretRing.secretKey.extractPrivateKey(null))
             setHashedSubpackets(
                 PGPSignatureSubpacketGenerator().apply {
-                    setSignatureCreationTime(true, Date(created.toEpochMilliseconds()))
+                    setSignatureCreationTime(true, Date((now - age).toEpochMilliseconds()))
                     setKeyFlags(true, KeyFlags.ENCRYPT_COMMS or KeyFlags.ENCRYPT_STORAGE)
-                    if (expiresIn != null) setKeyExpirationTime(true, (expiresIn + 100.days).inWholeSeconds)
+                    if (expiresIn != null) setKeyExpirationTime(true, (expiresIn + age).inWholeSeconds)
                 }.generate(),
             )
         }.generateCertification(primary, unbound)

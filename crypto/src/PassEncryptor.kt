@@ -55,11 +55,13 @@ class PassEncryptor(
         if (fingerprint !in trustedPrimaryFingerprints) return RecipientUntrusted(spec, fingerprint).err()
 
         // A key with nothing to encrypt to is as good as absent.
-        val best = KeyInspector.bestSubkey(ring, SubkeyUsage.ENCRYPTION) ?: return RecipientNotFound(spec).err()
+        val best = KeyInspector.bestSubkey(ring, SubkeyUsage.ENCRYPTION, now) ?: return RecipientNotFound(spec).err()
         if (best.revoked) return RecipientRevoked(spec, best.keyId).err()
 
         val expiry = best.expiresAt
-        if (expiry != null && expiry <= now && !allowExpired) return RecipientExpired(spec, best.keyId, expiry).err()
+        if (expiry != null && best.isExpired(now) && !allowExpired) {
+            return RecipientExpired(spec, best.keyId, expiry).err()
+        }
         return best.key.ok()
     }
 

@@ -22,7 +22,9 @@ enum class SubkeyUsage(internal val flags: Int) {
  * A subkey bound to its primary. [keyId] is uppercase hex. [expiresAt] is the effective expiry, capped by the
  * primary's; null means never. [revoked] is also set when the primary is revoked.
  */
-data class SubkeyStatus(val key: PGPPublicKey, val keyId: String, val expiresAt: Instant?, val revoked: Boolean)
+data class SubkeyStatus(val key: PGPPublicKey, val keyId: String, val expiresAt: Instant?, val revoked: Boolean) {
+    internal fun isExpired(now: Instant): Boolean = expiresAt != null && expiresAt <= now
+}
 
 /**
  * Reads key state from a public key ring. Key files are untrusted input: only signatures that verify against the
@@ -77,7 +79,7 @@ object KeyInspector {
     /** Health of the best encryption and authentication subkeys of [ring], the key found for the recipient [spec]. */
     fun health(spec: String, ring: PGPPublicKeyRing?, now: Instant, warnWithin: Duration): KeyHealth {
         fun state(usage: SubkeyUsage): SubkeyState =
-            ring?.let { bestSubkey(it, usage) }?.state(now, warnWithin) ?: SubkeyState.Missing
+            ring?.let { bestSubkey(it, usage, now) }?.state(now, warnWithin) ?: SubkeyState.Missing
 
         return KeyHealth(
             recipient = spec,
@@ -88,16 +90,19 @@ object KeyInspector {
     }
 
     /**
-     * The subkey to use for [usage], or null when [ring] has none. Both [health] and encryption use it, so a warning
-     * is always about the subkey that is encrypted to. The result can be expired, and is revoked only when all are.
+     * The subkey to use for [usage] at [now], or null when [ring] has none. Like gpg, it picks the newest-created
+     * subkey that is neither revoked nor expired, so that after a rotation the new subkey is used even if the old one
+     * expires later or never. If all are expired, it picks the newest-created of those.
+     *
+     * Both [health] and encryption use it, so a warning is always about the subkey that is encrypted to. The result is
+     * revoked only when every subkey is, to tell that apart from having none; callers must not encrypt to it.
      */
-    internal fun bestSubkey(ring: PGPPublicKeyRing, usage: SubkeyUsage): SubkeyStatus? =
-        subkeys(ring, usage).maxWithOrNull(preference)
-
-    /** Usable before revoked, then the latest expiry. The newest key breaks ties, such as a shared primary expiry. */
-    private val preference = compareBy<SubkeyStatus> { !it.revoked }
-        .thenBy { it.expiresAt ?: Instant.DISTANT_FUTURE }
-        .thenBy { it.key.creationTime }
+    internal fun bestSubkey(ring: PGPPublicKeyRing, usage: SubkeyUsage, now: Instant): SubkeyStatus? =
+        subkeys(ring, usage).maxWithOrNull(
+            compareBy<SubkeyStatus> { !it.revoked }
+                .thenBy { !it.isExpired(now) }
+                .thenBy { it.key.creationTime },
+        )
 
     /** Whether [ring] has a subkey with this ID that is bound to its primary, whatever its usage. */
     internal fun hasBoundSubkey(ring: PGPPublicKeyRing, keyId: Long): Boolean =
@@ -108,7 +113,7 @@ object KeyInspector {
         return when {
             revoked -> SubkeyState.Revoked(keyId)
             expiry == null -> SubkeyState.Valid(keyId, null)
-            expiry <= now -> SubkeyState.Expired(keyId, expiry)
+            isExpired(now) -> SubkeyState.Expired(keyId, expiry)
             expiry - now <= warnWithin -> SubkeyState.ExpiringSoon(keyId, expiry, (expiry - now).inWholeDays.toInt())
             else -> SubkeyState.Valid(keyId, expiry)
         }
@@ -134,7 +139,7 @@ object KeyInspector {
 
     /** Whether this is a self-signature by [primary] that passes [check]. One we can't process doesn't verify. */
     private fun PGPSignature.verifies(primary: PGPPublicKey, check: PGPSignature.() -> Boolean): Boolean {
-        if (!claimsIssuer(primary)) return false
+        if (!mayBeIssuedBy(primary)) return false
         return try {
             init(BcPGPContentVerifierBuilderProvider(), primary)
             check()
@@ -148,10 +153,13 @@ object KeyInspector {
         }
     }
 
-    /** Whether the signature names [primary] as its issuer. Not proof: only good for skipping others' signatures. */
-    private fun PGPSignature.claimsIssuer(primary: PGPPublicKey): Boolean {
+    /**
+     * False when the signature names an issuer other than [primary]. Not proof: only good for skipping others'
+     * signatures. The issuer is optional, and a key ID of 0 means there is none, so such a signature is a candidate.
+     */
+    private fun PGPSignature.mayBeIssuedBy(primary: PGPPublicKey): Boolean {
         val fingerprints = listOfNotNull(hashedSubPackets, unhashedSubPackets).mapNotNull { it.issuerFingerprint }
-        return keyID == primary.keyID && fingerprints.all { primary.hasFingerprint(it.fingerprint) }
+        return (keyID == primary.keyID || keyID == 0L) && fingerprints.all { primary.hasFingerprint(it.fingerprint) }
     }
 
     /** The expiry this signature gives [key], from the hashed subpackets only; null means never. */

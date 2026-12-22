@@ -32,6 +32,7 @@ import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlin.time.toKotlinInstant
 
 class KeyInspectorTest {
     private val now = Instant.parse("2026-01-01T12:00:00Z")
@@ -254,13 +255,96 @@ class KeyInspectorTest {
     }
 
     @Test
-    fun `health picks the latest expiry among usable subkeys`() {
-        val key = key(expiresIn = (-10).days)
-        val other = key(expiresIn = null).publicRing.publicKeys.asSequence().first { !it.isMasterKey }
-        val ring = key.publicRing.withOwnSubkey(key, other, expiresAfter = 300.days)
+    fun `a primary revocation without an issuer counts`() {
+        val key = key()
+        val revocation = key.signer(PGPSignature.KEY_REVOCATION, now - 1.days)
+            .generateCertification(key.publicRing.publicKey).withoutIssuer()
+        val revoked = key.publicRing.withPrimarySignature(revocation)
+
+        assertTrue(KeyInspector.primaryRevoked(revoked))
+        assertEquals(SubkeyState.Revoked(key.encryptionHexId), health(revoked).encryption)
+    }
+
+    @Test
+    fun `a subkey revocation without an issuer counts`() {
+        val key = key()
+        val subkey = key.publicRing.getPublicKey(key.encryptionKeyId)
+        val revocation = key.signer(PGPSignature.SUBKEY_REVOCATION, now - 1.days)
+            .generateCertification(key.publicRing.publicKey, subkey).withoutIssuer()
+
+        assertEquals(
+            SubkeyState.Revoked(key.encryptionHexId),
+            health(key.publicRing.withSubkeySignature(subkey, revocation)).encryption,
+        )
+    }
+
+    @Test
+    fun `a subkey binding without an issuer counts`() {
+        val key = key(expiresIn = 200.days)
+        val subkey = key.publicRing.getPublicKey(key.encryptionKeyId)
+        val binding = key.signer(PGPSignature.SUBKEY_BINDING, now - 1.days) {
+            setKeyFlags(true, KeyFlags.ENCRYPT_COMMS)
+            setKeyExpirationTime(true, 110.days.inWholeSeconds)
+        }.generateCertification(key.publicRing.publicKey, subkey).withoutIssuer()
+
+        assertEquals(
+            now + 10.days,
+            encryptionSubkeys(key.publicRing.withSubkeySignature(subkey, binding)).single().expiresAt,
+        )
+    }
+
+    @Test
+    fun `signatures without an issuer by a different key are ignored`() {
+        val key = key()
+        val primary = key.publicRing.publicKey
+        val subkey = key.publicRing.getPublicKey(key.encryptionKeyId)
+        val attacker = key()
+        val tampered = mapOf(
+            "binding" to key.publicRing.withSubkeySignature(
+                subkey,
+                attacker.signer(PGPSignature.SUBKEY_BINDING, now - 1.days) { setKeyFlags(true, KeyFlags.ENCRYPT_COMMS) }
+                    .generateCertification(primary, subkey).withoutIssuer(),
+            ),
+            "subkey revocation" to key.publicRing.withSubkeySignature(
+                subkey,
+                attacker.signer(PGPSignature.SUBKEY_REVOCATION, now - 1.days)
+                    .generateCertification(primary, subkey).withoutIssuer(),
+            ),
+            "primary revocation" to key.publicRing.withPrimarySignature(
+                attacker.signer(PGPSignature.KEY_REVOCATION, now - 1.days)
+                    .generateCertification(primary).withoutIssuer(),
+            ),
+        )
+
+        tampered.forEach { (name, ring) -> assertEquals(health(key.publicRing), health(ring), name) }
+    }
+
+    @Test
+    fun `health picks the newest usable subkey, not the latest expiry`() {
+        val key = key(expiresIn = null)
+        val newer = subkeyCreated(now - 50.days)
+        val ring = key.publicRing.withOwnSubkey(key, newer, expiresAfter = 150.days)
 
         assertEquals(2, encryptionSubkeys(ring).size)
-        assertEquals(SubkeyState.Valid(other.hexId, now + 200.days), health(ring).encryption)
+        assertEquals(SubkeyState.Valid(newer.hexId, now + 100.days), health(ring).encryption)
+    }
+
+    @Test
+    fun `health prefers an older usable subkey over a newer expired one`() {
+        val key = key(expiresIn = 200.days)
+        val newer = subkeyCreated(now - 50.days)
+        val ring = key.publicRing.withOwnSubkey(key, newer, expiresAfter = 40.days)
+
+        assertEquals(SubkeyState.Valid(key.encryptionHexId, now + 200.days), health(ring).encryption)
+    }
+
+    @Test
+    fun `health picks the newest subkey when all are expired`() {
+        val key = key(expiresIn = (-5).days)
+        val newer = subkeyCreated(now - 50.days)
+        val ring = key.publicRing.withOwnSubkey(key, newer, expiresAfter = 30.days)
+
+        assertEquals(SubkeyState.Expired(newer.hexId, now - 20.days), health(ring).encryption)
     }
 
     @Test
@@ -331,6 +415,10 @@ class KeyInspectorTest {
 
     private fun encryptionSubkeys(ring: PGPPublicKeyRing) = KeyInspector.subkeys(ring, SubkeyUsage.ENCRYPTION)
 
+    /** A subkey of another key, for [withOwnSubkey]. */
+    private fun subkeyCreated(at: Instant): PGPPublicKey =
+        TestKeys.rsa(bits = TEST_KEY_BITS, keyCreated = at).let { it.publicRing.getPublicKey(it.encryptionKeyId) }
+
     private val PGPPublicKey.hexId get() = keyID.toHexString(HexFormat.UpperCase)
 
     private fun PGPPublicKeyRing.withCertification(
@@ -364,7 +452,8 @@ class KeyInspectorTest {
         subkey: PGPPublicKey,
         expiresAfter: Duration,
     ): PGPPublicKeyRing {
-        val binding = owner.signer(PGPSignature.SUBKEY_BINDING, created + 1.seconds) {
+        val signedAt = subkey.creationTime.toInstant().toKotlinInstant() + 1.seconds
+        val binding = owner.signer(PGPSignature.SUBKEY_BINDING, signedAt) {
             setKeyFlags(true, KeyFlags.ENCRYPT_COMMS)
             setKeyExpirationTime(true, expiresAfter.inWholeSeconds)
         }.generateCertification(publicKey, subkey)
