@@ -76,8 +76,8 @@ object TestKeys {
     private val random = SecureRandom()
 
     /**
-     * An RSA key with a certify-and-sign primary that never expires, an encryption subkey and, unless
-     * [withAuthenticationSubkey] is false, an authentication subkey that never expires. [encryptionExpiresAfter] is
+     * An RSA key with a certify-and-sign primary, an encryption subkey and, unless [withAuthenticationSubkey] is
+     * false, an authentication subkey that never expires. [encryptionExpiresAfter] and [primaryExpiresAfter] are
      * relative to [keyCreated]; null means never.
      */
     fun rsa(
@@ -87,6 +87,7 @@ object TestKeys {
         encryptionExpiresAfter: Duration? = 365.days,
         revokeEncryption: Boolean = false,
         withAuthenticationSubkey: Boolean = true,
+        primaryExpiresAfter: Duration? = null,
     ): TestKey {
         val created = keyCreated.toDate()
         val primary = rsaKeyPair(bits, created)
@@ -99,6 +100,7 @@ object TestKeys {
             BcPGPDigestCalculatorProvider().get(HashAlgorithmTags.SHA1),
             subpackets(created) {
                 setKeyFlags(true, KeyFlags.CERTIFY_OTHER or KeyFlags.SIGN_DATA)
+                setExpiry(primaryExpiresAfter)
                 setPreferredSymmetricAlgorithms(false, intArrayOf(SymmetricKeyAlgorithmTags.AES_256))
                 setPreferredHashAlgorithms(false, intArrayOf(HashAlgorithmTags.SHA256))
                 setFeature(false, Features.FEATURE_MODIFICATION_DETECTION)
@@ -148,13 +150,17 @@ object TestKeys {
         return TestKey(PGPSecretKeyRing.replacePublicKeys(secretRing, newPublicRing), newPublicRing)
     }
 
-    private fun encryptionBinding(signedAt: Date, expiresAfter: Duration?): PGPSignatureSubpacketVector {
-        // An expiration time of 0 means "never" in OpenPGP, so a shorter duration can't be expressed.
-        require(expiresAfter == null || expiresAfter.inWholeSeconds > 0) { "Expiry must be at least one second" }
-        return subpackets(signedAt) {
+    private fun encryptionBinding(signedAt: Date, expiresAfter: Duration?): PGPSignatureSubpacketVector =
+        subpackets(signedAt) {
             setKeyFlags(true, ENCRYPTION_FLAGS)
-            if (expiresAfter != null) setKeyExpirationTime(true, expiresAfter.inWholeSeconds)
+            setExpiry(expiresAfter)
         }
+
+    private fun PGPSignatureSubpacketGenerator.setExpiry(expiresAfter: Duration?) {
+        if (expiresAfter == null) return
+        // An expiration time of 0 means "never" in OpenPGP, so a shorter duration can't be expressed.
+        require(expiresAfter.inWholeSeconds > 0) { "Expiry must be at least one second" }
+        setKeyExpirationTime(true, expiresAfter.inWholeSeconds)
     }
 
     private fun subpackets(
