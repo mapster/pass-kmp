@@ -19,11 +19,17 @@ import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileAttribute
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
 
 /**
  * A `pass` store on the filesystem: `<root>/<entry name>.gpg` files, `.gpg-id` recipient files, and public keys
  * under `.gpg-identities/`. Every java.nio call goes through [io], which translates `IOException` to error values.
+ *
+ * Stores are synced, so symlinks in one are untrusted. Operations on an entry refuse a path whose directories lead
+ * outside the store through symlinks, and never follow an entry file that is a symlink. [root] itself may be a symlink.
+ * On POSIX, new entry files are `0600` and new directories `0700`, as with `pass`.
  */
 class PasswordStore(val root: Path) {
 
@@ -41,15 +47,17 @@ class PasswordStore(val root: Path) {
         names.sorted()
     }
 
-    /** `false` also for a name that can't be represented inside the store on this filesystem. */
+    /** `false` also for a symlinked entry file and for a name that isn't inside the store, as for [read]. */
     fun exists(name: EntryName): Boolean {
         val path = pathOf(name, "exists").ifError { return false }
-        return Files.isRegularFile(path)
+        return Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
     }
 
     fun read(name: EntryName): Outcome<ByteArray, StoreAccessError> {
         val path = pathOf(name, "read").ifError { return it.err() }
-        return io("read", notFoundAs(name)) { Files.readAllBytes(path) }
+        return io("read", notFoundAs(name)) {
+            Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { it.readBytes() }
+        }
     }
 
     /** Creates parent directories, writes to a temp file next to the target, then atomically moves it into place. */
@@ -60,15 +68,31 @@ class PasswordStore(val root: Path) {
 
     /** Throws `IOException`; only call inside [io]. */
     private fun writeAtomically(target: Path, name: EntryName, ciphertext: ByteArray) {
-        val dir = Files.createDirectories(target.parent)
-        val temp = dir.resolve(".${name.leaf}.tmp-${UUID.randomUUID()}")
+        createPrivateDirectories(target.parent)
+        val temp = target.parent.resolve(".${name.leaf}.tmp-${UUID.randomUUID()}")
         try {
+            // Private from the start, and the move keeps it so, also when replacing a more readable entry.
+            Files.createFile(temp, *ownerOnly("rw-------"))
             Files.write(temp, ciphertext)
             Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally {
             Files.deleteIfExists(temp)
         }
     }
+
+    /** Creates the missing ones of [dir] and its parents. Throws `IOException`; only call inside [io]. */
+    private fun createPrivateDirectories(dir: Path) {
+        // Some JDK versions refuse an existing directory that is a symlink, such as a symlinked root.
+        if (!Files.isDirectory(dir)) Files.createDirectories(dir, *ownerOnly("rwx------"))
+    }
+
+    /** Creation attributes for these POSIX [permissions]; none on a filesystem without them. */
+    private fun ownerOnly(permissions: String): Array<FileAttribute<*>> =
+        if ("posix" in root.fileSystem.supportedFileAttributeViews()) {
+            arrayOf(PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(permissions)))
+        } else {
+            emptyArray()
+        }
 
     /** Deletes the entry, then any parent directories left empty (never [root]). */
     fun delete(name: EntryName): Outcome<Unit, StoreAccessError> {
@@ -80,7 +104,7 @@ class PasswordStore(val root: Path) {
     fun move(from: EntryName, to: EntryName): Outcome<Unit, StoreMoveError> {
         val source = pathOf(from, "move").ifError { return it.err() }
         val target = pathOf(to, "move").ifError { return it.err() }
-        if (!Files.isRegularFile(source)) return EntryNotFound(from.path).err()
+        if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) return EntryNotFound(from.path).err()
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) return EntryAlreadyExists(to.path).err()
         return io("move", { e, failure ->
             when (e) {
@@ -89,7 +113,7 @@ class PasswordStore(val root: Path) {
                 else -> failure
             }
         }) {
-            Files.createDirectories(target.parent)
+            createPrivateDirectories(target.parent)
             // No REPLACE_EXISTING. This narrows, but does not close, the race with a target created since the check
             // above: on POSIX the JDK checks and then calls rename(2), which overwrites.
             Files.move(source, target)
@@ -134,11 +158,28 @@ class PasswordStore(val root: Path) {
 
     /**
      * The entry's file, or a [StoreIoFailure] when the name can't be represented inside the store on this filesystem
-     * (for example `a:b` on Windows, which is invalid or drive-relative there).
+     * (for example `a:b` on Windows, which is invalid or drive-relative there), or when a symlinked directory on the
+     * way leads outside the store.
      */
-    private fun pathOf(name: EntryName, operation: String): Outcome<Path, StoreIoFailure> =
-        resolveInside(root, name.path + ENTRY_SUFFIX)?.ok()
-            ?: StoreIoFailure(operation, "entry name cannot be represented inside the store").err()
+    private fun pathOf(name: EntryName, operation: String): Outcome<Path, StoreIoFailure> {
+        val path = resolveInside(root, name.path + ENTRY_SUFFIX)
+            ?: return StoreIoFailure(operation, "entry name cannot be represented inside the store").err()
+        val inside = io(operation) { isReallyInside(path) }.ifError { return it.err() }
+        return if (inside) path.ok()
+        else StoreIoFailure(operation, "entry is in a symlinked directory that leads outside the store").err()
+    }
+
+    /**
+     * Whether the nearest existing directory above [path] is inside [root] with symlinks resolved. What is missing
+     * below it can't be a symlink. A symlink made after this check is not noticed. Throws `IOException`, also for a
+     * dangling symlink; only call inside [io].
+     */
+    private fun isReallyInside(path: Path): Boolean {
+        if (Files.notExists(root, LinkOption.NOFOLLOW_LINKS)) return true // the whole store is yet to be created
+        var dir = path.parent
+        while (dir != root && Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) dir = dir.parent
+        return dir.toRealPath().startsWith(root.toRealPath())
+    }
 
     /**
      * Visits regular files under [root] without following symlinks below it; [root] itself is resolved to its real
@@ -180,9 +221,9 @@ class PasswordStore(val root: Path) {
         }
     }
 
-    /** Throws `IOException`; only call inside [io]. */
+    /** The recipients in [file], without comments, as `pass` reads it. Throws `IOException`; only call inside [io]. */
     private fun parseGpgId(file: Path): List<String> =
-        Files.readAllLines(file).map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith('#') }
+        Files.readAllLines(file).map { it.substringBefore('#').trim() }.filter { it.isNotEmpty() }
 
     private fun notFoundAs(name: EntryName): (IOException, StoreIoFailure) -> StoreAccessError = { e, failure ->
         if (e is NoSuchFileException) EntryNotFound(name.path) else failure

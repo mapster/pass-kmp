@@ -19,6 +19,7 @@ import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 import kotlin.io.path.ExperimentalPathApi
 import org.junit.jupiter.api.Assumptions.assumeFalse
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -47,11 +48,10 @@ class PasswordStoreTest {
 
     private fun name(path: String) = EntryName.parse(path).throwIfError()
 
-    private fun file(relative: String, content: String = "x"): Path {
+    private fun file(relative: String, content: String = "x") {
         val path = root.resolve(relative)
         path.parent.createDirectories()
         path.writeText(content)
-        return path
     }
 
     @Test
@@ -112,6 +112,13 @@ class PasswordStoreTest {
     fun `gpg-id parsing trims whitespace and skips blank and comment lines`() {
         file(".gpg-id", "# owner key\n  KEY1  \n\n   \n\tKEY2\n#KEY3\n")
         assertEquals(listOf("KEY1", "KEY2"), store.recipientsFor(name("personal/a")).throwIfError())
+    }
+
+    @Test
+    fun `gpg-id parsing strips trailing comments`() {
+        file(".gpg-id", "KEY1 # alice\nKEY2# bob\n  # only a comment\n#\nKEY3\n")
+        assertEquals(listOf("KEY1", "KEY2", "KEY3"), store.recipientsFor(name("personal/a")).throwIfError())
+        assertEquals(listOf(listOf("KEY1", "KEY2", "KEY3")), store.allRecipientSets().throwIfError())
     }
 
     @Test
@@ -185,7 +192,8 @@ class PasswordStoreTest {
     @Test
     fun `read of an unreadable file is StoreIoFailure`() {
         assumeFalse(isWindows(), "POSIX permissions only")
-        val path = file("personal/locked.gpg")
+        file("personal/locked.gpg")
+        val path = root.resolve("personal/locked.gpg")
         Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("-w-------"))
         assumeFalse(Files.isReadable(path), "permissions are not enforced (running as root?)")
 
@@ -256,5 +264,159 @@ class PasswordStoreTest {
     @Test
     fun `publicKeyFiles is empty without a gpg-identities directory`() {
         assertEquals(emptyList<Path>(), store.publicKeyFiles().throwIfError())
+    }
+
+    private fun assertIoFailure(result: Outcome<*, *>) =
+        assertTrue(result is Outcome.Err && result.error is StoreIoFailure, "got $result")
+
+    /** The files and directories under [outside], with the files' content. */
+    private fun outsideContent(): Map<String, String?> = outside.toFile().walkTopDown()
+        .associate { it.relativeTo(outside.toFile()).path to if (it.isFile) it.readText() else null }
+
+    /** `<root>/link` pointing to the directory `outside`, which holds one entry. */
+    private fun linkOutside() {
+        outside.resolve("entry.gpg").writeText("untouched")
+        Files.createSymbolicLink(root.resolve("link"), outside)
+    }
+
+    @Test
+    fun `read through a symlinked directory that leads outside is refused`() {
+        linkOutside()
+
+        assertIoFailure(store.read(name("link/entry")))
+        assertIoFailure(store.read(name("link/missing")))
+    }
+
+    @Test
+    fun `write through a symlinked directory that leads outside is refused`() {
+        linkOutside()
+        val before = outsideContent()
+
+        assertIoFailure(store.write(name("link/entry"), byteArrayOf(1)))
+        assertIoFailure(store.write(name("link/new"), byteArrayOf(1)))
+        assertIoFailure(store.write(name("link/deeper/new"), byteArrayOf(1)))
+
+        assertEquals(before, outsideContent())
+    }
+
+    @Test
+    fun `delete through a symlinked directory that leads outside is refused`() {
+        linkOutside()
+        val before = outsideContent()
+
+        assertIoFailure(store.delete(name("link/entry")))
+
+        assertEquals(before, outsideContent())
+        assertTrue(Files.isSymbolicLink(root.resolve("link")))
+    }
+
+    @Test
+    fun `exists is false through a symlinked directory that leads outside`() {
+        linkOutside()
+
+        assertFalse(store.exists(name("link/entry")))
+    }
+
+    @Test
+    fun `move through a symlinked directory that leads outside is refused in both directions`() {
+        linkOutside()
+        store.write(name("inside"), byteArrayOf(1)).throwIfError()
+        val before = outsideContent()
+
+        assertIoFailure(store.move(name("link/entry"), name("stolen")))
+        assertIoFailure(store.move(name("inside"), name("link/moved")))
+
+        assertEquals(before, outsideContent())
+        assertTrue(store.exists(name("inside")))
+        assertFalse(store.exists(name("stolen")))
+    }
+
+    @Test
+    fun `a dangling symlinked directory is refused`() {
+        Files.createSymbolicLink(root.resolve("link"), outside.resolve("absent"))
+
+        assertIoFailure(store.write(name("link/new"), byteArrayOf(1)))
+
+        assertFalse(outside.resolve("absent").exists())
+    }
+
+    @Test
+    fun `a symlinked directory that stays inside the store works`() {
+        store.write(name("work/a"), byteArrayOf(1)).throwIfError()
+        Files.createSymbolicLink(root.resolve("link"), root.resolve("work"))
+
+        assertContentEquals(byteArrayOf(1), store.read(name("link/a")).throwIfError())
+        store.write(name("link/b"), byteArrayOf(2)).throwIfError()
+
+        assertContentEquals(byteArrayOf(2), store.read(name("work/b")).throwIfError())
+    }
+
+    @Test
+    fun `a symlinked entry file pointing outside is not read, and writing replaces only the link`() {
+        val target = outside.resolve("secret.gpg")
+        target.writeText("untouched")
+        Files.createSymbolicLink(root.resolve("evil.gpg"), target)
+
+        assertFalse(store.exists(name("evil")))
+        assertIoFailure(store.read(name("evil")))
+
+        store.write(name("evil"), byteArrayOf(7)).throwIfError()
+        assertContentEquals(byteArrayOf(7), store.read(name("evil")).throwIfError())
+        assertEquals("untouched", target.toFile().readText())
+    }
+
+    @Test
+    fun `a symlinked store root can be written, read, moved in and deleted from`() {
+        val link = outside.resolve("store-link")
+        Files.createSymbolicLink(link, root)
+        val linked = PasswordStore(link)
+
+        linked.write(name("top"), byteArrayOf(1)).throwIfError()
+        linked.write(name("a/b"), byteArrayOf(2)).throwIfError()
+        assertContentEquals(byteArrayOf(1), linked.read(name("top")).throwIfError())
+        assertTrue(linked.exists(name("a/b")))
+        linked.move(name("a/b"), name("c/d")).throwIfError()
+        linked.delete(name("c/d")).throwIfError()
+
+        assertEquals(listOf("top"), store.list().throwIfError().map { it.path })
+    }
+
+    @Test
+    fun `a store root that does not exist yet is created by the first write`() {
+        val fresh = PasswordStore(root.resolve("fresh"))
+
+        assertEquals(Outcome.Err(EntryNotFound("a/b")), fresh.read(name("a/b")))
+        fresh.write(name("a/b"), byteArrayOf(1)).throwIfError()
+
+        assertContentEquals(byteArrayOf(1), fresh.read(name("a/b")).throwIfError())
+    }
+
+    private fun permissions(relative: String): String =
+        PosixFilePermissions.toString(Files.getPosixFilePermissions(root.resolve(relative)))
+
+    @Test
+    fun `new entries and directories are private to the owner`() {
+        assumeTrue("posix" in root.fileSystem.supportedFileAttributeViews(), "POSIX permissions only")
+
+        store.write(name("a/b/c"), byteArrayOf(1)).throwIfError()
+        store.move(name("a/b/c"), name("x/y/z")).throwIfError()
+        store.write(name("a/b/c"), byteArrayOf(1)).throwIfError()
+
+        for (dir in listOf("a", "a/b", "x", "x/y")) assertEquals("rwx------", permissions(dir), dir)
+        for (entry in listOf("a/b/c.gpg", "x/y/z.gpg")) assertEquals("rw-------", permissions(entry), entry)
+    }
+
+    @Test
+    fun `overwriting makes an entry private but leaves existing directories alone`() {
+        assumeTrue("posix" in root.fileSystem.supportedFileAttributeViews(), "POSIX permissions only")
+        file("personal/example.com.gpg")
+        val entry = root.resolve("personal/example.com.gpg")
+        Files.setPosixFilePermissions(entry, PosixFilePermissions.fromString("rw-r--r--"))
+        Files.setPosixFilePermissions(entry.parent, PosixFilePermissions.fromString("rwxr-xr-x"))
+
+        store.write(name("personal/example.com"), byteArrayOf(1)).throwIfError()
+
+        assertEquals("rw-------", permissions("personal/example.com.gpg"))
+        assertEquals("rwxr-xr-x", permissions("personal"))
     }
 }
