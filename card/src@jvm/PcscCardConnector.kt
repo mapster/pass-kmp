@@ -1,0 +1,98 @@
+package no.rosbach.pass.card
+
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.CardStatusError
+import no.rosbach.pass.core.errors.CardUnavailable
+import no.rosbach.pass.core.errors.CardUnavailableReason
+import no.rosbach.pass.core.errors.MalformedCardData
+import no.rosbach.pass.core.ifError
+import no.rosbach.pass.core.ok
+import no.rosbach.pass.crypto.card.CardConnector
+import no.rosbach.pass.crypto.card.CardTransport
+import no.rosbach.pass.crypto.card.OpenPgpCard
+import no.rosbach.pass.crypto.card.ResponseApdu
+import javax.smartcardio.Card
+import javax.smartcardio.CardException
+import javax.smartcardio.CardTerminal
+import javax.smartcardio.CommandAPDU
+import javax.smartcardio.TerminalFactory
+
+/**
+ * Connects to the first OpenPGP card in a PC/SC reader. The connection is shared, so other programs that also share
+ * the card can keep using it.
+ */
+class PcscCardConnector(
+    private val factory: () -> TerminalFactory = { TerminalFactory.getDefault() },
+) : CardConnector {
+
+    /**
+     * When no card can be opened, a failure to reach one (such as `HELD_BY_OTHER_PROCESS`) is returned rather than
+     * `NOT_OPENPGP`, since that card may be the right one.
+     */
+    override fun open(): Outcome<CardTransport, CardUnavailable> {
+        val occupied = occupiedTerminals().ifError { return it.err() }
+        var failure: CardUnavailable? = null
+        for (terminal in occupied) {
+            val error = when (val opened = openTerminal(terminal)) {
+                is Outcome.Ok -> return opened
+                is Outcome.Err -> opened.error
+            }
+            if (failure == null && error.reason != CardUnavailableReason.NOT_OPENPGP) failure = error
+        }
+        return (failure ?: CardUnavailable(CardUnavailableReason.NOT_OPENPGP)).err()
+    }
+
+    /** The terminals with a card present; never empty. */
+    private fun occupiedTerminals(): Outcome<List<CardTerminal>, CardUnavailable> {
+        val factory = factory()
+        // The JDK hides a PC/SC startup failure behind a factory of this type, which never has terminals.
+        if (factory.type == "None") return CardUnavailable(CardUnavailableReason.NO_SERVICE).err()
+        return try {
+            val terminals = factory.terminals().list()
+            val occupied = terminals.filter { it.isCardPresent }
+            when {
+                terminals.isEmpty() -> CardUnavailable(CardUnavailableReason.NO_READER).err()
+                occupied.isEmpty() -> CardUnavailable(CardUnavailableReason.NO_CARD).err()
+                else -> occupied.ok()
+            }
+        } catch (e: CardException) {
+            mapPcscFailure(e).err()
+        }
+    }
+
+    /** Connects to the card in [terminal] if it has the OpenPGP application, and releases it otherwise. */
+    private fun openTerminal(terminal: CardTerminal): Outcome<CardTransport, CardUnavailable> {
+        val card = try {
+            terminal.connect("*")
+        } catch (e: CardException) {
+            return mapPcscFailure(e).err()
+        }
+        val transport = PcscCardTransport(card)
+        OpenPgpCard(transport).select().ifError { error ->
+            transport.close()
+            return when (error) {
+                is CardUnavailable -> error
+                is CardStatusError, is MalformedCardData -> CardUnavailable(CardUnavailableReason.NOT_OPENPGP)
+            }.err()
+        }
+        return transport.ok()
+    }
+}
+
+private class PcscCardTransport(private val card: Card) : CardTransport {
+    override fun transmit(apdu: ByteArray): Outcome<ResponseApdu, CardUnavailable> = try {
+        val response = card.basicChannel.transmit(CommandAPDU(apdu))
+        ResponseApdu(response.data, response.sw).ok()
+    } catch (e: CardException) {
+        mapPcscFailure(e).err()
+    }
+
+    override fun close() {
+        try {
+            card.disconnect(false)
+        } catch (_: CardException) {
+            // The card or reader is already gone, so there is nothing left to release.
+        }
+    }
+}
