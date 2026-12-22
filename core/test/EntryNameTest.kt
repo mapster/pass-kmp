@@ -26,7 +26,7 @@ class EntryNameTest {
 
     @Test
     fun `invalid names are rejected with a reason`() {
-        for (raw in listOf("", "/a", "a/", "a//b", "a/../b", ".", "a/.hidden")) {
+        for (raw in listOf("", "/a", "a/", "a//b", "a/../b", ".", "a/.hidden", "a\\b", "a\u0000b", "d:x", "a/c:b")) {
             when (val result = EntryName.parse(raw)) {
                 is Outcome.Ok -> fail("expected '$raw' to be rejected, got ${result.value}")
                 is Outcome.Err -> {

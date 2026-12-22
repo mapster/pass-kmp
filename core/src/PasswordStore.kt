@@ -9,7 +9,6 @@ import no.rosbach.pass.core.errors.StoreIoFailure
 import no.rosbach.pass.core.errors.StoreMoveError
 import java.io.IOException
 import java.nio.file.DirectoryIteratorException
-import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -30,8 +29,7 @@ class PasswordStore(val root: Path) {
     /** All entries, sorted. Dot-leading paths, non-`.gpg` files, symlinks and invalid names are skipped. */
     fun list(): Outcome<List<EntryName>, StoreIoFailure> = io("list") {
         val names = mutableListOf<EntryName>()
-        walk { file ->
-            val relative = root.relativize(file).joinToString("/") { it.toString() }
+        walk { _, relative ->
             if (relative.endsWith(ENTRY_SUFFIX)) {
                 when (val parsed = EntryName.parse(relative.removeSuffix(ENTRY_SUFFIX))) {
                     is Outcome.Ok -> names.add(parsed.value)
@@ -62,10 +60,8 @@ class PasswordStore(val root: Path) {
 
     /** Deletes the entry, then any parent directories left empty (never [root]). */
     fun delete(name: EntryName): Outcome<Unit, StoreAccessError> = io("delete", notFoundAs(name)) {
-        val path = pathOf(name)
-        Files.delete(path)
-        removeEmptyParents(path)
-    }
+        Files.delete(pathOf(name))
+    }.map { removeEmptyParents(pathOf(name)) }
 
     /** Renames [from] to [to], refusing to overwrite. Parents of [from] left empty are removed. */
     fun move(from: EntryName, to: EntryName): Outcome<Unit, StoreMoveError> {
@@ -81,10 +77,10 @@ class PasswordStore(val root: Path) {
             }
         }) {
             Files.createDirectories(target.parent)
-            // No REPLACE_EXISTING: a target created since the check above fails with FileAlreadyExistsException.
+            // No REPLACE_EXISTING. This narrows, but does not close, the race with a target created since the check
+            // above: on POSIX the JDK checks and then calls rename(2), which overwrites.
             Files.move(source, target)
-            removeEmptyParents(source)
-        }
+        }.map { removeEmptyParents(source) }
     }
 
     /** Recipients from the nearest `.gpg-id` at or above the entry's directory. */
@@ -106,7 +102,7 @@ class PasswordStore(val root: Path) {
     fun allRecipientSets(): Outcome<List<List<String>>, StoreIoFailure> = io("recipients") {
         val files = mutableListOf<Path>()
         val isGpgId = { file: Path -> file.fileName.toString() == GPG_ID }
-        walk(includeDotFile = isGpgId) { file -> if (isGpgId(file)) files.add(file) }
+        walk(includeDotFile = isGpgId) { file, _ -> if (isGpgId(file)) files.add(file) }
         files.sorted().map(::parseGpgId).filter { it.isNotEmpty() }.distinct()
     }
 
@@ -122,34 +118,50 @@ class PasswordStore(val root: Path) {
         }.sortedBy { it.fileName.toString() }
     }
 
-    private fun pathOf(name: EntryName): Path = root.resolve(name.path + ENTRY_SUFFIX)
+    private val normalizedRoot: Path = root.toAbsolutePath().normalize()
+
+    /** The entry's file. `EntryName` validation should make escaping [root] impossible; this guard makes it certain. */
+    private fun pathOf(name: EntryName): Path {
+        val path = root.resolve(name.path + ENTRY_SUFFIX)
+        check(path.toAbsolutePath().normalize().startsWith(normalizedRoot)) { "entry name resolves outside the store root" }
+        return path
+    }
 
     /**
-     * Visits regular files under [root] without following symlinks. Dot-leading directories are pruned; dot-leading
-     * files are skipped unless [includeDotFile] accepts them.
+     * Visits regular files under [root] without following symlinks below it; [root] itself is resolved to its real
+     * path first, so a symlinked store root works. Dot-leading directories are pruned; dot-leading files are skipped
+     * unless [includeDotFile] accepts them. [onFile] gets the file and its `/`-separated path relative to the root.
+     * Throws `IOException`; only call inside [io].
      */
-    private fun walk(includeDotFile: (Path) -> Boolean = { false }, onFile: (Path) -> Unit) {
-        Files.walkFileTree(root, object : SimpleFileVisitor<Path>() {
+    private fun walk(includeDotFile: (Path) -> Boolean = { false }, onFile: (file: Path, relative: String) -> Unit) {
+        val start = root.toRealPath()
+        Files.walkFileTree(start, object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult =
-                if (dir != root && dir.fileName.toString().startsWith('.')) FileVisitResult.SKIP_SUBTREE
+                if (dir != start && dir.fileName.toString().startsWith('.')) FileVisitResult.SKIP_SUBTREE
                 else FileVisitResult.CONTINUE
 
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                 val hidden = file.fileName.toString().startsWith('.')
-                if (attrs.isRegularFile && (!hidden || includeDotFile(file))) onFile(file)
+                if (attrs.isRegularFile && (!hidden || includeDotFile(file))) {
+                    onFile(file, start.relativize(file).joinToString("/") { it.toString() })
+                }
                 return FileVisitResult.CONTINUE
             }
         })
     }
 
-    /** Throws `IOException`; only call inside [io]. */
+    /**
+     * Best-effort: deletes directories left empty above [path], stopping at the first non-empty one or [root]. Runs
+     * after the primary operation has succeeded, so an `IOException` here just stops the cleanup and never turns that
+     * success into a failure.
+     */
     private fun removeEmptyParents(path: Path) {
         var dir = path.parent
         while (dir != null && dir != root && dir.startsWith(root)) {
             try {
                 Files.delete(dir)
-            } catch (_: DirectoryNotEmptyException) {
-                return
+            } catch (_: IOException) {
+                return // not empty (DirectoryNotEmptyException), already gone, or not permitted: leave it
             }
             dir = dir.parent
         }

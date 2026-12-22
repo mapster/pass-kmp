@@ -18,6 +18,7 @@ import kotlin.io.path.readBytes
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 import kotlin.io.path.ExperimentalPathApi
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -41,6 +42,8 @@ class PasswordStoreTest {
     private fun java.io.File.setReadableRecursively() {
         walkTopDown().forEach { it.setReadable(true) }
     }
+
+    private fun isWindows() = System.getProperty("os.name").lowercase().startsWith("windows")
 
     private fun name(path: String) = EntryName.parse(path).throwIfError()
 
@@ -177,14 +180,50 @@ class PasswordStoreTest {
 
     @Test
     fun `read of an unreadable file is StoreIoFailure`() {
-        if (System.getProperty("os.name").lowercase().startsWith("windows")) return
+        assumeFalse(isWindows(), "POSIX permissions only")
         val path = file("personal/locked.gpg")
         Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("-w-------"))
-        if (Files.isReadable(path)) return // running as root: permissions are not enforced
+        assumeFalse(Files.isReadable(path), "permissions are not enforced (running as root?)")
 
         val result = store.read(name("personal/locked"))
 
         assertTrue(result is Outcome.Err && result.error is StoreIoFailure, "got $result")
+    }
+
+    @Test
+    fun `a symlinked store root lists its entries and recipient sets`() {
+        file(".gpg-id", "ROOT\n")
+        file("personal/example.com.gpg")
+        file("work/.gpg-id", "SUB\n")
+        file("work/mail.gpg")
+        val link = outside.resolve("store-link")
+        Files.createSymbolicLink(link, root)
+        val linked = PasswordStore(link)
+
+        assertEquals(listOf("personal/example.com", "work/mail"), linked.list().throwIfError().map { it.path })
+        assertEquals(listOf(listOf("ROOT"), listOf("SUB")), linked.allRecipientSets().throwIfError())
+    }
+
+    @Test
+    fun `delete and move succeed when empty-parent cleanup is not permitted`() {
+        assumeFalse(isWindows(), "POSIX permissions only")
+        store.write(name("a/b/c"), byteArrayOf(1)).throwIfError()
+        store.write(name("a/b/d"), byteArrayOf(2)).throwIfError()
+        val a = root.resolve("a")
+        Files.setPosixFilePermissions(a, PosixFilePermissions.fromString("r-x------"))
+        try {
+            assumeFalse(Files.isWritable(a), "permissions are not enforced (running as root?)")
+
+            assertEquals(Outcome.Ok(Unit), store.delete(name("a/b/c")))
+            assertFalse(store.exists(name("a/b/c")))
+
+            assertEquals(Outcome.Ok(Unit), store.move(name("a/b/d"), name("moved")))
+            assertFalse(store.exists(name("a/b/d")))
+            assertContentEquals(byteArrayOf(2), store.read(name("moved")).throwIfError())
+            assertTrue(root.resolve("a/b").isDirectory()) // cleanup was refused, and that's fine
+        } finally {
+            Files.setPosixFilePermissions(a, PosixFilePermissions.fromString("rwx------"))
+        }
     }
 
     @Test
