@@ -12,6 +12,9 @@ import kotlin.test.assertNotSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Instant
 import kotlin.time.TestTimeSource
 
 class CachingPinProviderTest {
@@ -35,10 +38,15 @@ class CachingPinProviderTest {
     }
 
     private val request = PinRequest(PinPurpose.DECRYPT, lastKnownRetriesLeft = 3)
+    private class FakeClock(var now: Instant = Instant.fromEpochSeconds(1_800_000_000)) : Clock {
+        override fun now(): Instant = now
+    }
+
     private val time = TestTimeSource()
+    private val clock = FakeClock()
     private val delegate = CountingDelegate()
 
-    private fun provider(policy: PinCachePolicy) = CachingPinProvider(delegate, policy, time)
+    private fun provider(policy: PinCachePolicy) = CachingPinProvider(delegate, policy, time, clock)
 
     /** Requests a PIN and reports it accepted, as a card session would after a 9000. */
     private fun CachingPinProvider.unlock(): CharArray {
@@ -152,6 +160,30 @@ class CachingPinProviderTest {
         time += 15.minutes
         assertFalse(p.isCached)
         assertTrue(internal.all { it == '\u0000' })
+    }
+
+    @Test
+    fun `wall-clock jump expires the idle timeout though monotonic time barely moved`() {
+        val p = provider(PinCachePolicy.IdleTimeout(15.minutes))
+        p.unlock()
+
+        time += 1.minutes
+        clock.now += 1.hours // the computer was suspended
+        assertFalse(p.isCached)
+        request(p)
+        assertEquals(2, delegate.requests)
+    }
+
+    @Test
+    fun `clear during an in-flight request wins over its pinAccepted`() {
+        val p = provider(PinCachePolicy.UntilCleared)
+        val pin = assertNotNull(request(p))
+        p.clear() // e.g. screen lock while the card is verifying
+        p.pinAccepted(pin)
+
+        assertFalse(p.isCached)
+        request(p)
+        assertEquals(2, delegate.requests)
     }
 
     @Test
