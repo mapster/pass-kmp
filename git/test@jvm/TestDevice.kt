@@ -1,0 +1,112 @@
+package no.rosbach.pass.git
+
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import no.rosbach.pass.cardsim.SimCardConnector
+import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
+import no.rosbach.pass.cardsim.TestKey
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.errors.SyncError
+import no.rosbach.pass.core.map
+import no.rosbach.pass.core.sync.ConflictSide
+import no.rosbach.pass.core.sync.SyncResult
+import no.rosbach.pass.core.throwIfError
+import no.rosbach.pass.crypto.CardSession
+import no.rosbach.pass.crypto.pin.Pin
+import no.rosbach.pass.crypto.pin.PinProvider
+import no.rosbach.pass.crypto.pin.PinRequest
+import no.rosbach.pass.git.ssh.CardSshIdentity
+import no.rosbach.pass.git.ssh.CardSshSigner
+import no.rosbach.pass.git.ssh.KnownHosts
+import no.rosbach.pass.git.ssh.SshPublicKey
+import no.rosbach.pass.git.transport.GitAccess
+import org.eclipse.jgit.api.Git
+import org.eclipse.jgit.lib.ObjectId
+import org.eclipse.jgit.revwalk.RevCommit
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.io.path.createDirectories
+import kotlin.io.path.invariantSeparatorsPathString
+import kotlin.io.path.isRegularFile
+import kotlin.io.path.readText
+import kotlin.io.path.relativeTo
+import kotlin.io.path.writeText
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+
+/** A device with a simulated card that has [key], and a clone of its own of what [server] has, in [directory]. */
+internal class TestDevice(directory: Path, name: String, server: GitTestServer, key: TestKey) {
+    val target: Path = directory.resolve(name)
+    val connector = SimCardConnector(SoftwareOpenPgpCard(key))
+    val pinRequests = AtomicInteger()
+
+    @Volatile
+    var requestPin: suspend () -> Pin? = ::rightPin
+    val session = CardSession(connector, object : PinProvider {
+        override suspend fun requestPin(request: PinRequest): Pin? {
+            pinRequests.incrementAndGet()
+            return this@TestDevice.requestPin()
+        }
+    })
+    val store: GitStoreRepository = runBlocking {
+        val identity = CardSshIdentity.read(session).throwIfError()
+        val credentials = object : GitCredentialProvider {
+            override fun sshSigners(remote: RemoteUrl) = listOf(CardSshSigner(session, identity))
+        }
+        val hosts = KnownHosts(directory.resolve("$name-hosts"))
+        hosts.trust(server.hostKey("ssh-ed25519")).throwIfError()
+        val author = CommitIdentity("pass-kmp test", "test@example.invalid")
+        GitStoreRepository.clone(server.remote, target, author, GitAccess(credentials, hosts)).throwIfError()
+    }
+
+    init {
+        pinRequests.set(0)
+    }
+
+    val head: ObjectId get() = inspect { repository.resolve("HEAD") }
+    val tracked: ObjectId get() = inspect { repository.resolve("refs/remotes/origin/main") }
+    val unpushed: Int get() = store.unpushedCommits().throwIfError()
+    val messages: List<String> get() = inspect { log().call().map(RevCommit::getFullMessage) }
+
+    /** What is on disk. */
+    val files: Map<String, String>
+        get() = Files.walk(target).use { it.toList() }.filter { it.isRegularFile() }
+            .associate { it.relativeTo(target).invariantSeparatorsPathString to it.readText() }
+            .filterKeys { !it.startsWith(".git/") }
+
+    @IgnorableReturnValue
+    fun <T> inspect(block: Git.() -> T): T = Git.open(target.toFile()).use(block)
+
+    /** Changes a file without committing it. */
+    fun write(path: String, content: String) =
+        target.resolve(path).apply { parent.createDirectories() }.writeText(content)
+
+    suspend fun save(path: String, content: String) = store.exclusive {
+        write(path, content)
+        commit("Save $path")
+    }.throwIfError()
+
+    suspend fun sync(): Outcome<SyncResult, SyncError> = withTimeout(20.seconds) { store.sync() }
+
+    suspend fun syncAll(): Unit = sync().map { }.throwIfError()
+
+    suspend fun resolve(vararg choices: Pair<String, ConflictSide>): Outcome<SyncResult, SyncError> =
+        withTimeout(20.seconds) { store.resolve(mapOf(*choices)) }
+
+    fun assertClean() = inspect {
+        val status = status().call()
+        assertTrue(status.isClean, "${status.uncommittedChanges} ${status.untracked}")
+    }
+}
+
+/** What a server is to accept from a device with [key]. */
+internal suspend fun sshPublicKey(key: TestKey): SshPublicKey {
+    val session = CardSession(SimCardConnector(SoftwareOpenPgpCard(key)), object : PinProvider {
+        override suspend fun requestPin(request: PinRequest): Pin? = error("not needed")
+    })
+    return CardSshIdentity.read(session).throwIfError().publicKey
+}
+
+@Suppress("RedundantSuspendModifier")
+internal suspend fun rightPin(): Pin? = Pin("123456".toCharArray())

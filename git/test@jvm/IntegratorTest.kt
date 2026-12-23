@@ -6,6 +6,7 @@ import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.UnrepresentableNames
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.sync.ConflictSide
 import no.rosbach.pass.core.sync.ConflictVersion
 import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.core.throwIfError
@@ -922,6 +923,30 @@ class IntegratorTest {
         assertDone(1, integrate(tip = theirs))
         assertEquals(listOf(ours, theirs), parse(head).parents.map { it.id })
         assertStore("a.gpg" to "left", "b.gpg" to "right", "ours.gpg" to "ours", "theirs.gpg" to "theirs")
+    }
+
+    @Test
+    fun `a conflict is resolved when one of the merge bases has a file for its directory`() {
+        start(file("a.gpg", "a"), file("name.gpg", "file"))
+        val base = head
+        for ([side, kept] in listOf(ConflictSide.LOCAL to "ours", ConflictSide.REMOTE to "theirs")) {
+            val withFile = commit(listOf(base), file("a.gpg", "a2"), file("name.gpg", "file"))
+            val withDirectory = commit(listOf(base), file("a.gpg", "a"), file("name.gpg/x.gpg", "x"))
+            // Both orders, as the merge starts from the first base.
+            for (parents in listOf(listOf(withFile, withDirectory), listOf(withDirectory, withFile))) {
+                val ours = commit(parents, file("a.gpg", "a2"), file("name.gpg/x.gpg", "ours"))
+                val theirs = commit(parents.reversed(), file("a.gpg", "a2"), file("name.gpg/x.gpg", "theirs"))
+                val _ = git.reset().setMode(ResetCommand.ResetType.HARD).setRef(ours.name).call()
+                val conflict = assertIs<Integration.Conflicted>(integrate(tip = theirs).throwIfError())
+                assertEquals(listOf("name.gpg/x.gpg"), conflict.files.map { it.path })
+
+                val resolution = Resolution(mapOf("name.gpg/x.gpg" to side), seen = conflict.versions)
+                assertDone(1, Integrator(repository, identity, caseInsensitive = false).integrate(theirs, resolution))
+
+                assertEquals(listOf(ours, theirs), parse(head).parents.map { it.id })
+                assertStore("a.gpg" to "a2", "name.gpg/x.gpg" to kept)
+            }
+        }
     }
 
     @Test

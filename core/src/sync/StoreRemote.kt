@@ -1,6 +1,7 @@
 package no.rosbach.pass.core.sync
 
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.SyncError
 
@@ -14,6 +15,24 @@ interface StoreRemote {
      * On an error, the changes of this device are kept, and the next sync has them.
      */
     suspend fun sync(): Outcome<SyncResult, SyncError>
+
+    /**
+     * Syncs as [sync] does, and settles a conflict with [choices]: whose version to keep of each file, by
+     * [ConflictedFile.path]. The other version stays in the history.
+     *
+     * The choices are between the versions that the last [SyncResult.Conflicted] was about. When a file in conflict has
+     * no choice, or either side has changed it since, the result is [SyncResult.Conflicted] again, with what is in
+     * conflict now, and nothing is changed. The same goes for different choices for a file and for what is in a
+     * directory of that name. A choice for a file that isn't in conflict any more is ignored.
+     */
+    suspend fun resolve(choices: Map<String, ConflictSide>): Outcome<SyncResult, SyncError>
+
+    /**
+     * What [side] has in the file at [path], a [ConflictedFile.path] of the last [SyncResult.Conflicted], or null if it
+     * deleted the file. A commit made since makes no difference. A file that isn't in conflict, or is too large for an
+     * entry, is an error. This doesn't ask the remote.
+     */
+    fun conflictVersion(path: String, side: ConflictSide): Outcome<Ciphertext?, GitIoFailure>
 
     /** The commits that aren't known to be on the remote. This doesn't ask the remote. */
     fun unpushedCommits(): Outcome<Int, GitIoFailure>

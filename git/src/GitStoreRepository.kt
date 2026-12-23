@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.andThen
+import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.CloneError
 import no.rosbach.pass.core.errors.CloneTargetNotEmpty
@@ -18,6 +19,7 @@ import no.rosbach.pass.core.errors.SyncError
 import no.rosbach.pass.core.errors.UnrepresentableNames
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.sync.ConflictSide
 import no.rosbach.pass.core.sync.StoreHistory
 import no.rosbach.pass.core.sync.StoreRemote
 import no.rosbach.pass.core.sync.SyncResult
@@ -88,6 +90,13 @@ class GitStoreRepository private constructor(
      * PIN or a touch, so entries can be saved then. They are in this sync or the next.
      */
     override suspend fun sync(): Outcome<SyncResult, SyncError> = sync.run()
+
+    /** As [sync]. The choice is kept as a merge commit, which the next sync pushes when this one can't. */
+    override suspend fun resolve(choices: Map<String, ConflictSide>): Outcome<SyncResult, SyncError> =
+        sync.resolve(choices)
+
+    override fun conflictVersion(path: String, side: ConflictSide): Outcome<Ciphertext?, GitIoFailure> =
+        sync.conflictVersion(path, side)
 
     override fun unpushedCommits(): Outcome<Int, GitIoFailure> = git("unpushed commits") {
         countCommits(repository, repository.resolve(Constants.HEAD), repository.resolve(trackingRef(branch)))

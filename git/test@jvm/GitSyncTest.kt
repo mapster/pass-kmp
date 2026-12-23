@@ -7,8 +7,6 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import no.rosbach.pass.cardsim.SimCardConnector
-import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKeys
 import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.EntryName
@@ -24,7 +22,6 @@ import no.rosbach.pass.core.errors.CardUnavailableReason
 import no.rosbach.pass.core.errors.RemoteHistoryRewritten
 import no.rosbach.pass.core.errors.RemoteRejected
 import no.rosbach.pass.core.errors.RemoteUnreachable
-import no.rosbach.pass.core.errors.SyncError
 import no.rosbach.pass.core.errors.UnrepresentableNames
 import no.rosbach.pass.core.map
 import no.rosbach.pass.core.ok
@@ -32,7 +29,6 @@ import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.core.sync.SyncResult.Synced
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.CardSession
-import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinProvider
 import no.rosbach.pass.crypto.pin.PinRequest
 import no.rosbach.pass.git.ssh.CardSshIdentity
@@ -41,14 +37,12 @@ import no.rosbach.pass.git.ssh.KnownHosts
 import no.rosbach.pass.git.transport.GitAccess
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.lib.ObjectId
-import org.eclipse.jgit.revwalk.RevCommit
 import org.eclipse.jgit.transport.PostReceiveHook
 import org.eclipse.jgit.transport.PreReceiveHook
 import org.eclipse.jgit.transport.ReceiveCommand
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.CountDownLatch
@@ -56,10 +50,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
-import kotlin.io.path.invariantSeparatorsPathString
-import kotlin.io.path.isRegularFile
-import kotlin.io.path.readText
-import kotlin.io.path.relativeTo
 import kotlin.io.path.setPosixFilePermissions
 import kotlin.io.path.writeText
 import kotlin.test.Test
@@ -77,17 +67,15 @@ class GitSyncTest {
     lateinit var directory: Path
 
     private lateinit var server: GitTestServer
-    private lateinit var first: Device
-    private lateinit var second: Device
+    private lateinit var first: TestDevice
+    private lateinit var second: TestDevice
 
     @BeforeEach
     fun startServer(): Unit = runBlocking {
-        val publicKey = CardSshIdentity.read(CardSession(SimCardConnector(SoftwareOpenPgpCard(testKey)), NoPin))
-            .throwIfError().publicKey
-        server = GitTestServer(directory.resolve("remote.git"), publicKey)
+        server = GitTestServer(directory.resolve("remote.git"), sshPublicKey(testKey))
         server.repository.commitFiles("main", *BASE)
-        first = Device("first")
-        second = Device("second")
+        first = TestDevice(directory, "first", server, testKey)
+        second = TestDevice(directory, "second", server, testKey)
         server.commands.clear()
     }
 
@@ -96,72 +84,6 @@ class GitSyncTest {
         if (::first.isInitialized) first.store.close()
         if (::second.isInitialized) second.store.close()
         server.close()
-    }
-
-    private object NoPin : PinProvider {
-        override suspend fun requestPin(request: PinRequest): Pin? = error("not needed")
-    }
-
-    /** A device with a card and a clone of its own. */
-    private inner class Device(name: String) {
-        val target: Path = directory.resolve(name)
-        val connector = SimCardConnector(SoftwareOpenPgpCard(testKey))
-        val pinRequests = AtomicInteger()
-
-        @Volatile
-        var requestPin: suspend () -> Pin? = ::rightPin
-        private val session = CardSession(connector, object : PinProvider {
-            override suspend fun requestPin(request: PinRequest): Pin? {
-                pinRequests.incrementAndGet()
-                return this@Device.requestPin()
-            }
-        })
-        val store: GitStoreRepository = runBlocking {
-            val identity = CardSshIdentity.read(session).throwIfError()
-            val credentials = object : GitCredentialProvider {
-                override fun sshSigners(remote: RemoteUrl) = listOf(CardSshSigner(session, identity))
-            }
-            val hosts = KnownHosts(directory.resolve("$name-hosts"))
-            hosts.trust(server.hostKey("ssh-ed25519")).throwIfError()
-            val author = CommitIdentity("pass-kmp test", "test@example.invalid")
-            GitStoreRepository.clone(server.remote, target, author, GitAccess(credentials, hosts)).throwIfError()
-        }
-
-        init {
-            pinRequests.set(0)
-        }
-
-        val head: ObjectId get() = inspect { repository.resolve("HEAD") }
-        val tracked: ObjectId get() = inspect { repository.resolve("refs/remotes/origin/main") }
-        val unpushed: Int get() = store.unpushedCommits().throwIfError()
-        val messages: List<String> get() = inspect { log().call().map(RevCommit::getFullMessage) }
-
-        /** What is on disk. */
-        val files: Map<String, String>
-            get() = Files.walk(target).use { it.toList() }.filter { it.isRegularFile() }
-                .associate { it.relativeTo(target).invariantSeparatorsPathString to it.readText() }
-                .filterKeys { !it.startsWith(".git/") }
-
-        @IgnorableReturnValue
-        fun <T> inspect(block: Git.() -> T): T = Git.open(target.toFile()).use(block)
-
-        /** Changes a file without committing it. */
-        fun write(path: String, content: String) =
-            target.resolve(path).apply { parent.createDirectories() }.writeText(content)
-
-        suspend fun save(path: String, content: String) = store.exclusive {
-            write(path, content)
-            commit("Save $path")
-        }.throwIfError()
-
-        suspend fun sync(): Outcome<SyncResult, SyncError> = withTimeout(20.seconds) { store.sync() }
-
-        suspend fun syncAll(): Unit = sync().map { }.throwIfError()
-
-        fun assertClean() = inspect {
-            val status = status().call()
-            assertTrue(status.isClean, "${status.uncommittedChanges} ${status.untracked}")
-        }
     }
 
     private val serverTip: ObjectId get() = server.repository.resolve("refs/heads/main")
@@ -606,8 +528,5 @@ class GitSyncTest {
         val BASE = arrayOf(file(".gpg-id", "test@example.invalid\n"), file("example.com.gpg", "entry"))
         val baseFiles = BASE.associate { it.path to it.content.decodeToString() }
         val baseNames = baseFiles.keys
-
-        @Suppress("RedundantSuspendModifier")
-        suspend fun rightPin(): Pin? = Pin("123456".toCharArray())
     }
 }

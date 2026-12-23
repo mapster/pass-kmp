@@ -3,6 +3,7 @@ package no.rosbach.pass.git
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.IntegrateError
@@ -12,6 +13,7 @@ import no.rosbach.pass.core.errors.SyncError
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.map
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.sync.ConflictSide
 import no.rosbach.pass.core.sync.StoreHistory
 import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.git.transport.GitAccess
@@ -47,26 +49,63 @@ internal class GitSync(
     /** Held for a whole sync, so that they run one after the other. */
     private val mutex = Mutex()
 
-    suspend fun run(): Outcome<SyncResult, SyncError> = mutex.withLock {
+    /** What the last [SyncResult.Conflicted] was about, until it is settled. */
+    @Volatile
+    private var lastConflict: Integration.Conflicted? = null
+
+    suspend fun run(): Outcome<SyncResult, SyncError> = run(resolution = null)
+
+    /** As [run], but settles a conflict with [choices], if they are for the versions of [lastConflict]. */
+    suspend fun resolve(choices: Map<String, ConflictSide>): Outcome<SyncResult, SyncError> =
+        // Before waiting for another sync, which may find versions that the user hadn't seen when choosing.
+        run(Resolution(choices, seen = lastConflict?.versions.orEmpty()))
+
+    /** What [side] had in the file at [path] at the time of [lastConflict], or null if it was deleted. */
+    fun conflictVersion(path: String, side: ConflictSide): Outcome<Ciphertext?, GitIoFailure> =
+        git("read conflict") {
+            val versions = lastConflict?.versions?.get(path)
+                ?: return GitIoFailure("read conflict", "the file is not in conflict").err()
+            val id = versions[side] ?: return null.ok()
+            val blob = repository.open(id, Constants.OBJ_BLOB)
+            if (blob.size > MAX_VERSION_BYTES) return GitIoFailure("read conflict", "the file is too large").err()
+            Ciphertext(blob.getCachedBytes(MAX_VERSION_BYTES))
+        }
+
+    private suspend fun run(resolution: Resolution?): Outcome<SyncResult, SyncError> = mutex.withLock {
         // Before anything that can fail without a network or a card.
         history.exclusive { commit(LEFTOVERS_MESSAGE) }.ifError { return it.err() }
-        withSshConnection(remote, access) { exchange(it) }.ifError { return it.err() }
+        val [integration, pushed] = withSshConnection(remote, access) { exchange(it, resolution) }
+            .ifError { return it.err() }
+            .ifError { return it.err() }
+        when (integration) {
+            is Integration.Conflicted -> {
+                // Only now, as the caller never gets to see it when this is cancelled.
+                lastConflict = integration
+                SyncResult.Conflicted(integration.files)
+            }
+            is Integration.Done -> SyncResult.Synced(integration.pulled, pushed)
+        }.ok()
     }
 
-    private suspend fun exchange(connection: TransportConfigCallback): Outcome<SyncResult, SyncError> {
+    /** Returns what came of integrating, in all rounds, and how many commits were pushed. */
+    private suspend fun exchange(
+        connection: TransportConfigCallback,
+        resolution: Resolution?,
+    ): Outcome<Pair<Integration, Int>, SyncError> {
         var pulled = 0
         repeat(MAX_ROUNDS) {
             val remoteTip = fetch(connection).ifError { return it.err() }
-            val [integration, tip] = integrate(remoteTip).ifError { return it.err() }
+            val [integration, tip] = integrate(remoteTip, resolution).ifError { return it.err() }
             when (integration) {
-                is Integration.Conflicted -> return SyncResult.Conflicted(integration.files).ok()
+                is Integration.Conflicted -> return (integration to 0).ok()
                 is Integration.Done -> pulled += integration.pulled
             }
-            if (tip == remoteTip) return SyncResult.Synced(pulled, pushed = 0).ok()
+            lastConflict = null // It is settled here, also when the push fails.
+            if (tip == remoteTip) return (Integration.Done(pulled) to 0).ok()
 
             val unpushed = git("sync") { countCommits(repository, tip, notIn = remoteTip) }.ifError { return it.err() }
             val isPushed = push(connection, remoteTip, tip).ifError { return it.err() }
-            if (isPushed) return SyncResult.Synced(pulled, pushed = unpushed).ok()
+            if (isPushed) return (Integration.Done(pulled) to unpushed).ok()
         }
         return RemoteRejected("The remote changed during each of $MAX_ROUNDS attempts").err()
     }
@@ -89,11 +128,14 @@ internal class GitSync(
         }
 
     /** Integrates [remoteTip], and returns what came of it with the tip of the branch after that. */
-    private suspend fun integrate(remoteTip: ObjectId): Outcome<Pair<Integration, ObjectId>, IntegrateError> =
+    private suspend fun integrate(
+        remoteTip: ObjectId,
+        resolution: Resolution?,
+    ): Outcome<Pair<Integration, ObjectId>, IntegrateError> =
         history.exclusive {
             // Again, since a save whose commit failed may have come in between.
             commit(LEFTOVERS_MESSAGE).ifError { return@exclusive it.err() }
-            val integration = integrator.integrate(remoteTip).ifError { return@exclusive it.err() }
+            val integration = integrator.integrate(remoteTip, resolution).ifError { return@exclusive it.err() }
             git("sync") { repository.resolve(Constants.HEAD) }.map { integration to it }
         }
 
@@ -136,6 +178,9 @@ internal class GitSync(
 
         /** How often to fetch, integrate and push, when others push at the same time. */
         const val MAX_ROUNDS = 3
+
+        /** What `PassDecryptor` takes by default. A version can come from anyone who can push. */
+        const val MAX_VERSION_BYTES = 16 * 1024 * 1024
 
         /** A ref is where it should be. */
         val MOVED = setOf(RefUpdate.Result.NEW, RefUpdate.Result.FAST_FORWARD, RefUpdate.Result.NO_CHANGE)
