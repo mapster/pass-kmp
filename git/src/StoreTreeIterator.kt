@@ -1,6 +1,7 @@
 package no.rosbach.pass.git
 
 import org.eclipse.jgit.dircache.DirCacheIterator
+import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.lib.FileMode
 import org.eclipse.jgit.lib.Repository
 import org.eclipse.jgit.treewalk.AbstractTreeIterator
@@ -9,10 +10,14 @@ import org.eclipse.jgit.util.FS
 import java.io.File
 import java.io.IOException
 import java.nio.file.DirectoryIteratorException
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
+import kotlin.io.path.name
 
 /**
  * The files of a store's working tree, for staging them. No ignore rule applies to what the store is made of: entries
@@ -21,7 +26,8 @@ import java.nio.file.attribute.BasicFileAttributes
  * a rule says so.
  *
  * A directory with a git repository of its own is like any other, but for its `.git`. JGit would make a submodule of
- * it, and leave out the entries in it. A submodule that is committed already stays as it is.
+ * it, and leave out the entries in it. A submodule that is committed already stays as it is, without what
+ * is in its directory: see [submoduleWithEntry].
  *
  * Creating one, and entering a directory, throws `IOException` when the directory can't be read completely. JGit's own
  * iterator would find it empty, which stages the deletion of everything in it.
@@ -31,9 +37,7 @@ internal class StoreTreeIterator : FileTreeIterator {
     private val submodules: Set<File>
 
     constructor(repository: Repository) : super(repository) {
-        val index = repository.readDirCache()
-        submodules = (0 until index.entryCount).map(index::getEntry).filter { it.fileMode == FileMode.GITLINK }
-            .mapTo(HashSet()) { directory.resolve(it.pathString) }
+        submodules = submodules(repository).mapTo(HashSet()) { directory.resolve(it) }
         this.init(readEntries())
         // Again, as it adds the repository's own ignore rules to those that init found.
         initRootIterator(repository)
@@ -108,4 +112,38 @@ internal class StoreTreeIterator : FileTreeIterator {
         val CHECKOUT_TEMP_FILE = Regex("\\._.*[0-9]\\.tmp", RegexOption.DOT_MATCHES_ALL)
         val APP_DIRECTORIES = listOf(".gpg-identities/", ".passkmp/")
     }
+}
+
+/** The paths that the index has as submodules. */
+private fun submodules(repository: Repository): List<String> {
+    val index = repository.readDirCache()
+    return (0 until index.entryCount).map(index::getEntry).filter { it.fileMode == FileMode.GITLINK }
+        .map { it.pathString }
+}
+
+/**
+ * The path of a submodule that has an entry or a `.gpg-id` file somewhere in its directory, or null. A clone makes an
+ * ordinary directory of a submodule, so they can be saved there. But git can't have both the submodule and files in it,
+ * so they would never be committed. What is in a `.git` doesn't count.
+ *
+ * Throws `IOException` when a directory can't be read completely, as an entry in it could be missed.
+ */
+internal fun submoduleWithEntry(repository: Repository): String? =
+    submodules(repository).firstOrNull { path ->
+        val directory = repository.workTree.toPath().resolve(path)
+        Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) && hasEntry(directory)
+    }
+
+private fun hasEntry(directory: Path): Boolean {
+    var found = false
+    val _ = Files.walkFileTree(directory, object : SimpleFileVisitor<Path>() {
+        override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult =
+            if (dir.name == Constants.DOT_GIT) FileVisitResult.SKIP_SUBTREE else FileVisitResult.CONTINUE
+
+        override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+            found = file.name.endsWith(".gpg") || file.name == ".gpg-id"
+            return if (found) FileVisitResult.TERMINATE else FileVisitResult.CONTINUE
+        }
+    })
+    return found
 }

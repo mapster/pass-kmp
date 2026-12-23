@@ -8,6 +8,7 @@ import kotlinx.coroutines.withTimeout
 import no.rosbach.pass.cardsim.TestKeys
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.RemoteUnreachable
 import no.rosbach.pass.core.errors.SyncError
 import no.rosbach.pass.core.ok
@@ -19,12 +20,17 @@ import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.core.sync.SyncResult.Synced
 import no.rosbach.pass.core.sync.SyncService
 import no.rosbach.pass.core.throwIfError
+import org.eclipse.jgit.lib.ObjectId
+import org.eclipse.jgit.lib.PersonIdent
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.time.Instant
+import java.time.ZoneOffset.UTC
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.seconds
@@ -143,6 +149,50 @@ class SyncServiceConflictTest {
         assertEquals("remote 1", mine.files[ENTRY])
         assertEquals(emptyList(), shown)
         assertNull(service.state.value.lastError)
+    }
+
+    /** A commit with a malformed tree becomes the remote's tip, and the clone has it already. */
+    private fun pushMalformed(): ObjectId {
+        val parent = server.repository.resolve("refs/heads/main")
+        val author = PersonIdent("pass-kmp test", "test@example.invalid", Instant.ofEpochSecond(2_000_000_000), UTC)
+        val [commit, _] = listOf(server.repository, mine.inspect { repository }).map { repository ->
+            val tree = repository.insertMalformedTree()
+            repository.newObjectInserter().use { inserter ->
+                insertCommit(inserter, tree, listOf(parent), "Change files", author, author).also { inserter.flush() }
+            }
+        }
+        val _ = server.repository.updateRef("refs/heads/main").apply { setNewObjectId(commit) }.update()
+        return commit
+    }
+
+    private suspend fun assertSyncFails() {
+        val error = assertIs<Outcome.Err<SyncError>>(service.sync()).error
+        assertIs<GitIoFailure>(error)
+        assertEquals(error, service.state.value.lastError)
+        assertFalse(service.state.value.running)
+        assertEquals("local", mine.files[ENTRY])
+    }
+
+    @Test
+    fun `a malformed tree found while fetching is an error`() = runBlocking<Unit> {
+        val _ = pushMalformed()
+
+        assertSyncFails()
+    }
+
+    @Test
+    fun `the app starts with a malformed tree from the remote`() = runBlocking<Unit> {
+        val malformed = pushMalformed()
+        mine.inspect {
+            val _ = repository.updateRef("refs/remotes/origin/main").apply { setNewObjectId(malformed) }.update()
+        }
+        mine.reopen()
+
+        assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(mine.store.conflicts()).error)
+        service = SyncService(mine.store)
+
+        assertEquals(1, service.state.value.unpushed)
+        assertSyncFails()
     }
 
     private companion object {

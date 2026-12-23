@@ -25,6 +25,7 @@ import no.rosbach.pass.core.sync.StoreHistory
 import no.rosbach.pass.core.sync.StoreRemote
 import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.git.transport.GitAccess
+import no.rosbach.pass.git.transport.printable
 import no.rosbach.pass.git.transport.withSshConnection
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.dircache.DirCacheCheckout
@@ -112,10 +113,17 @@ class GitStoreRepository private constructor(
      * Stages everything and commits it, unless that gives the tree of the last commit. This makes the commit from its
      * parts, because JGit's `CommitCommand` always runs the `post-commit` hook.
      *
+     * While the directory of a submodule holds an entry, this fails and stages nothing. The entry could never be
+     * committed, and nothing else would tell. It is an error until the entry is deleted or moved elsewhere.
+     *
      * When this returns, the commit is on disk. JGit syncs the objects and the ref, as [writeSettings] tells it to.
      */
     private fun commitAll(message: String): Outcome<Unit, GitIoFailure> {
         val result = git("commit") {
+            submoduleWithEntry(repository)?.let { path ->
+                val reason = "because it belongs to another repository"
+                return GitIoFailure("commit", "entries can't be saved in ${printable(path)}, $reason").err()
+            }
             val index = Git(repository).add().setAll(true).setWorkingTreeIterator(StoreTreeIterator(repository)).call()
             force(repository.indexFile.toPath())
             val head = repository.resolve(Constants.HEAD)

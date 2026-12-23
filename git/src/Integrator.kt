@@ -216,7 +216,7 @@ internal class Integrator(
     private fun merge(base: ObjectId, ours: ObjectId, theirs: ObjectId): ObjectId {
         val merger = MergeStrategy.RESOLVE.newMerger(repository, true) as ThreeWayMerger
         merger.setBase(base)
-        if (!merger.merge(ours, theirs)) throw IOException("The changes could not be merged")
+        if (!readingTrees { merger.merge(ours, theirs) }) throw IOException("The changes could not be merged")
         return merger.resultTreeId
     }
 
@@ -228,45 +228,51 @@ internal class Integrator(
     private class Clash(val path: String, val changed: String, val local: ObjectId?, val remote: ObjectId?)
 
     /** The files that both [ours] and [theirs] changed since [bases], and that aren't the same in both now. */
-    private fun clashes(bases: List<ObjectId>, ours: ObjectId, theirs: ObjectId): List<Clash> = buildList {
-        NameConflictTreeWalk(repository).use { walk ->
-            for (tree in listOf(ours, theirs) + bases) {
-                val _ = walk.addTree(tree)
-            }
-            val baseIndices = 2 until walk.treeCount
-            fun isFile(index: Int) = walk.getRawMode(index).let { it != 0 && it != FileMode.TREE.bits }
-            fun isSame(a: Int, b: Int) = walk.getRawMode(a) == walk.getRawMode(b) && walk.idEqual(a, b)
-            fun hasChanged(index: Int) = baseIndices.any { !isSame(index, it) }
-            fun hasNewMode(index: Int) = baseIndices.any { walk.getRawMode(index) != walk.getRawMode(it) }
+    private fun clashes(bases: List<ObjectId>, ours: ObjectId, theirs: ObjectId): List<Clash> =
+        readingTrees { NameConflictTreeWalk(repository).use { walk -> clashes(walk, bases, ours, theirs) } }
 
-            fun clash(changed: String) = Clash(
-                walk.pathString,
-                changed,
-                local = if (isFile(OURS)) walk.getObjectId(OURS) else null,
-                remote = if (isFile(THEIRS)) walk.getObjectId(THEIRS) else null,
-            )
+    private fun clashes(
+        walk: NameConflictTreeWalk,
+        bases: List<ObjectId>,
+        ours: ObjectId,
+        theirs: ObjectId,
+    ): List<Clash> = buildList {
+        for (tree in listOf(ours, theirs) + bases) {
+            val _ = walk.addTree(tree)
+        }
+        val baseIndices = 2 until walk.treeCount
+        fun isFile(index: Int) = walk.getRawMode(index).let { it != 0 && it != FileMode.TREE.bits }
+        fun isSame(a: Int, b: Int) = walk.getRawMode(a) == walk.getRawMode(b) && walk.idEqual(a, b)
+        fun hasChanged(index: Int) = baseIndices.any { !isSame(index, it) }
+        fun hasNewMode(index: Int) = baseIndices.any { walk.getRawMode(index) != walk.getRawMode(it) }
 
-            var directory: String? = null // on one side, and a file on the other
-            while (walk.next()) {
-                val path = walk.pathString
-                val top = directory?.takeIf { path.startsWith("$it/") }
-                val [inOurs, inTheirs] = isFile(OURS) to isFile(THEIRS)
-                when {
-                    top != null -> if (inOurs || inTheirs) add(clash(changed = top))
-                    isSame(OURS, THEIRS) || !hasChanged(OURS) || !hasChanged(THEIRS) -> continue
-                    inOurs && inTheirs -> {
-                        val onlyModesDiffer = walk.idEqual(OURS, THEIRS)
-                        if (!onlyModesDiffer || hasNewMode(OURS) && hasNewMode(THEIRS)) {
-                            add(clash(changed = path))
-                        }
-                    }
-                    inOurs || inTheirs -> {
+        fun clash(changed: String) = Clash(
+            walk.pathString,
+            changed,
+            local = if (isFile(OURS)) walk.getObjectId(OURS) else null,
+            remote = if (isFile(THEIRS)) walk.getObjectId(THEIRS) else null,
+        )
+
+        var directory: String? = null // on one side, and a file on the other
+        while (walk.next()) {
+            val path = walk.pathString
+            val top = directory?.takeIf { path.startsWith("$it/") }
+            val [inOurs, inTheirs] = isFile(OURS) to isFile(THEIRS)
+            when {
+                top != null -> if (inOurs || inTheirs) add(clash(changed = top))
+                isSame(OURS, THEIRS) || !hasChanged(OURS) || !hasChanged(THEIRS) -> continue
+                inOurs && inTheirs -> {
+                    val onlyModesDiffer = walk.idEqual(OURS, THEIRS)
+                    if (!onlyModesDiffer || hasNewMode(OURS) && hasNewMode(THEIRS)) {
                         add(clash(changed = path))
-                        directory = path
                     }
                 }
-                if (walk.isSubtree) walk.enterSubtree()
+                inOurs || inTheirs -> {
+                    add(clash(changed = path))
+                    directory = path
+                }
             }
+            if (walk.isSubtree) walk.enterSubtree()
         }
     }
 
@@ -293,8 +299,10 @@ internal class Integrator(
                 builder.add(entry)
             }
         }
-        addFrom(tree) { source(it) == null && it !in directories }
-        for (from in chosen.values.toSet()) addFrom(from) { source(it) == from }
+        readingTrees {
+            addFrom(tree) { source(it) == null && it !in directories }
+            for (from in chosen.values.toSet()) addFrom(from) { source(it) == from }
+        }
         builder.finish()
         return repository.newObjectInserter().use { inserter -> index.writeTree(inserter).also { inserter.flush() } }
     }
@@ -339,7 +347,9 @@ internal class Integrator(
     }
 
     private fun version(path: String, commit: RevCommit): Pair<Int, ObjectId>? =
-        TreeWalk.forPath(repository, path, commit.tree)?.use { it.getRawMode(0) to it.getObjectId(0) }
+        readingTrees {
+            TreeWalk.forPath(repository, path, commit.tree)?.use { it.getRawMode(0) to it.getObjectId(0) }
+        }
 
     /**
      * Whether checking out [new] would replace something that isn't in [old], the tree that is checked out. JGit looks

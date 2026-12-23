@@ -119,7 +119,9 @@ internal class GitSync(
         openTransport(connection).use { transport ->
             transport.tagOpt = TagOpt.NO_TAGS
             // Without a leading `+`, which would let it replace the tracking ref.
-            val result = transport.fetch(NullProgressMonitor.INSTANCE, listOf(RefSpec("$remoteRef:$trackingRef")))
+            val refSpec = RefSpec("$remoteRef:$trackingRef")
+            // It reads the trees of what the clone has already, to see whether anything is missing.
+            val result = readingTrees { transport.fetch(NullProgressMonitor.INSTANCE, listOf(refSpec)) }
             // Null when the remote has what it had. JGit doesn't throw when it refuses.
             when (val update = result.getTrackingRefUpdate(trackingRef)?.result) {
                 null, in MOVED -> result.getAdvertisedRef(remoteRef).objectId.ok()

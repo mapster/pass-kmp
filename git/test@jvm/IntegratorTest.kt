@@ -22,6 +22,7 @@ import org.eclipse.jgit.lib.ObjectId
 import org.eclipse.jgit.lib.ObjectInserter
 import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.Repository
+import org.eclipse.jgit.lib.TreeFormatter
 import org.eclipse.jgit.revwalk.RevCommit
 import org.eclipse.jgit.revwalk.RevWalk
 import org.eclipse.jgit.treewalk.TreeWalk
@@ -1077,6 +1078,57 @@ class IntegratorTest {
         }
     }
 
+    private fun insert(tree: ObjectId, vararg parents: ObjectId): ObjectId =
+        repository.newObjectInserter().use { inserter ->
+            val author = person(at = 2_000_000_000)
+            insertCommit(inserter, tree, parents.toList(), "Change files", author, author).also { inserter.flush() }
+        }
+
+    @Test
+    fun `a malformed tree in a commit of the remote is an error`() {
+        start(file("a.gpg", "a"))
+        val base = head
+        val malformed = insert(repository.insertMalformedTree(), base)
+        local("a.gpg" to "mine")
+        val tip = insert(tree(remote("a.gpg" to "theirs")), malformed)
+
+        // The tip itself, and one that is only read to find out when a file was changed.
+        for (remoteTip in listOf(malformed, tip)) {
+            val conflicts = Integrator(repository, identity, caseInsensitive = false).conflicts(remoteTip)
+            assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(conflicts).error)
+            assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(integrate(tip = remoteTip)).error)
+        }
+
+        assertEquals("mine", target.resolve("a.gpg").readText())
+        assertClean()
+    }
+
+    @Test
+    fun `a malformed tree that both sides have deleted since is an error`() {
+        start(file("a.gpg", "a"))
+        val base = repository.newObjectInserter().use { inserter ->
+            val tree = TreeFormatter()
+            tree.append("a.gpg", FileMode.REGULAR_FILE, files(repository, tree(head)).single().id)
+            tree.append("old", FileMode.TREE, repository.insertMalformedTree())
+            inserter.insert(tree).also { inserter.flush() }
+        }.let { insert(it, head) }
+        val theirs = insert(tree(remote("a.gpg" to "theirs")), base)
+        val other = insert(tree(remote("a.gpg" to "a", "b.gpg" to "b")), base)
+        val mine = insert(tree(local("a.gpg" to "mine")), base)
+        val _ = repository.updateRef("HEAD").apply { setNewObjectId(mine) }.forceUpdate()
+        val integrator = Integrator(repository, identity, caseInsensitive = false)
+
+        assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(integrator.integrate(other)).error)
+        val conflicts = integrator.conflicts(theirs).throwIfError()
+        assertEquals(listOf("a.gpg"), conflicts.map { it.path })
+        val resolution = Resolution(conflicts.associateWith { ConflictSide.REMOTE })
+        assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(integrator.integrate(theirs, resolution)).error)
+
+        assertEquals(mine, head)
+        assertEquals("mine", target.resolve("a.gpg").readText())
+        assertClean()
+    }
+
     @Test
     fun `hooks are not run`() {
         start(file("a.gpg", "a"), file("b.gpg", "b"))
@@ -1093,4 +1145,9 @@ class IntegratorTest {
         assertTrue(Files.notExists(marker))
         assertNull(target.toFile().list()!!.find { it.endsWith(".tmp") })
     }
+}
+
+/** Adds a tree that ends in the middle of an entry. */
+internal fun Repository.insertMalformedTree(): ObjectId = newObjectInserter().use { inserter ->
+    inserter.insert(Constants.OBJ_TREE, "100644 a".encodeToByteArray()).also { inserter.flush() }
 }

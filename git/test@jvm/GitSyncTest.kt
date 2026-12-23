@@ -19,6 +19,7 @@ import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason
+import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.RemoteHistoryRewritten
 import no.rosbach.pass.core.errors.RemoteRejected
 import no.rosbach.pass.core.errors.RemoteUnreachable
@@ -36,6 +37,7 @@ import no.rosbach.pass.git.ssh.CardSshSigner
 import no.rosbach.pass.git.ssh.KnownHosts
 import no.rosbach.pass.git.transport.GitAccess
 import org.eclipse.jgit.api.Git
+import org.eclipse.jgit.lib.FileMode
 import org.eclipse.jgit.lib.ObjectId
 import org.eclipse.jgit.transport.PostReceiveHook
 import org.eclipse.jgit.transport.PreReceiveHook
@@ -51,6 +53,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.readBytes
 import kotlin.io.path.setPosixFilePermissions
 import kotlin.io.path.writeText
 import kotlin.test.Test
@@ -531,6 +534,103 @@ class GitSyncTest {
         assertEquals(Synced(0, 1).ok(), first.sync())
 
         assertFalse(marker.exists())
+    }
+
+    /**
+     * Runs [block] on a device whose store has the submodules [links], from the remote. A clone makes an ordinary empty
+     * directory of each.
+     */
+    private fun withSubmodules(vararg links: String, block: suspend SubmoduleDevice.() -> Unit) = runBlocking {
+        val submodules = links.map { RemoteFile(it, "any".encodeToByteArray(), FileMode.GITLINK) }
+        server.repository.commitFiles("main", *BASE, *submodules.toTypedArray())
+        val device = TestDevice(directory, "third", server, testKey)
+        try {
+            SubmoduleDevice(device).block()
+        } finally {
+            device.store.close()
+        }
+    }
+
+    private class SubmoduleDevice(val device: TestDevice) {
+        val service get() = PassService(PasswordStore(device.target), FakeCrypto, device.store)
+
+        suspend fun write(name: String): Outcome<Unit, Any> =
+            service.write(name(name), Entry.parse(Plaintext("secret\n".encodeToByteArray())))
+
+        suspend fun commit(): Outcome<Unit, GitIoFailure> = device.store.exclusive { commit("Change files") }
+
+        fun name(name: String) = EntryName.parse(name).throwIfError()
+
+        val index: List<Byte> get() = device.target.resolve(".git/index").readBytes().toList()
+
+        /** The last commit's files, with the ID and mode of each. */
+        val committed: Map<String, TreeFile>
+            get() = device.inspect { files(repository, repository.resolve("HEAD^{tree}")).associateBy { it.path } }
+    }
+
+    private fun inSubmodule(directory: String) =
+        GitIoFailure("commit", "entries can't be saved in $directory, because it belongs to another repository").err()
+
+    @Test
+    fun `an entry saved in the directory of a submodule is an error until it is gone`() {
+        val ways = listOf<suspend SubmoduleDevice.() -> Outcome<Unit, Any>>(
+            { service.delete(name("team/new")) },
+            { service.move(name("team/new"), name("personal/moved")) },
+        )
+        for ([i, leave] in ways.withIndex()) withSubmodules("team") {
+            val [head, index, link] = Triple(device.head, index, committed.getValue("team"))
+            assertEquals(FileMode.GITLINK, link.mode)
+
+            assertEquals(inSubmodule("team"), write("team/new"))
+            assertEquals(inSubmodule("team"), write("personal/other$i"))
+            assertEquals(inSubmodule("team"), device.sync())
+
+            assertEquals("secret\n", device.files["team/new.gpg"])
+            assertEquals("secret\n", device.files["personal/other$i.gpg"])
+            assertEquals(Triple(head, index, 0), Triple(device.head, this.index, device.unpushed))
+            device.reopen()
+            assertEquals(inSubmodule("team"), device.sync())
+
+            assertEquals(Unit.ok(), leave())
+
+            val moved = if (i == 0) emptySet() else setOf("personal/moved.gpg")
+            assertEquals(baseNames + "team" + "personal/other$i.gpg" + moved, committed.keys)
+            assertEquals(link, committed["team"])
+            assertEquals(Synced(0, 1).ok(), device.sync())
+            assertEquals(device.head, serverTip)
+        }.also { directory.resolve("third").toFile().deleteRecursively() }
+    }
+
+    @Test
+    fun `an entry anywhere in a submodule is an error, whatever its name is`() = withSubmodules("a\u0007b", "x/team") {
+        for ([path, shown] in listOf(
+            "x/team/deep/er/new.gpg" to "x/team",
+            "x/team/.gpg-id" to "x/team",
+            "x/team/.hidden/new.gpg" to "x/team",
+            "a\u0007b/new.gpg" to "a b",
+        )) {
+            device.write(path, "new")
+            assertEquals(inSubmodule(shown), commit(), path)
+            device.target.resolve(path).deleteExisting()
+            assertEquals(Unit.ok(), commit(), path)
+        }
+        assertEquals(0, device.unpushed)
+    }
+
+    @Test
+    fun `other files in a submodule are no error`() = withSubmodules("team") {
+        val before = committed
+        assertEquals(Unit.ok(), commit())
+        for (path in listOf("README", "dir/notes.txt", ".git/objects/x.gpg", "nested/.git/.gpg-id")) {
+            device.write("team/$path", "other")
+        }
+        assertEquals(Unit.ok(), commit())
+        assertEquals(0, device.unpushed)
+
+        assertEquals(Unit.ok(), write("personal/new"))
+
+        assertEquals(before, committed - "personal/new.gpg")
+        assertEquals(Synced(0, 1).ok(), device.sync())
     }
 
     /** Doesn't encrypt, as this is not about that. */

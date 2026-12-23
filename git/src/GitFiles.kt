@@ -9,6 +9,7 @@ import org.eclipse.jgit.api.errors.GitAPIException
 import org.eclipse.jgit.api.errors.JGitInternalException
 import org.eclipse.jgit.dircache.DirCache
 import org.eclipse.jgit.dircache.InvalidPathException
+import org.eclipse.jgit.errors.CorruptObjectException
 import org.eclipse.jgit.errors.LargeObjectException
 import org.eclipse.jgit.errors.RevWalkException
 import org.eclipse.jgit.lib.CommitBuilder
@@ -59,6 +60,19 @@ internal inline fun <T> git(operation: String, block: () -> T): Outcome<T, GitIo
     }
     val cause = e.cause?.takeIf { e is JGitInternalException } ?: e
     return GitIoFailure(operation, printable("${cause::class.simpleName}: ${cause.message}")).err()
+}
+
+/**
+ * Runs [block], in which JGit reads trees, and makes a malformed one an `IOException`, as other corrupt objects are.
+ *
+ * JGit doesn't check a tree that it fetches or parses. It reads past the end of one that is cut short, which throws
+ * `ArrayIndexOutOfBoundsException`. A mistake of our own can throw the same, so this is only for the calls that read
+ * trees, and [git] doesn't catch it.
+ */
+internal inline fun <T> readingTrees(block: () -> T): T = try {
+    block()
+} catch (e: ArrayIndexOutOfBoundsException) {
+    throw CorruptObjectException("A tree is malformed", e)
 }
 
 /** Adds a commit to [inserter], which the caller flushes. JGit's own commands would run hooks. */
@@ -131,10 +145,12 @@ internal data class TreeFile(val path: String, val id: ObjectId, val mode: FileM
 
 /** Every file in [tree]. */
 internal fun files(repository: Repository, tree: ObjectId): List<TreeFile> = buildList {
-    TreeWalk(repository).use { walk ->
-        val _ = walk.addTree(tree)
-        walk.isRecursive = true
-        while (walk.next()) add(TreeFile(walk.pathString, walk.getObjectId(0), walk.getFileMode(0)))
+    readingTrees {
+        TreeWalk(repository).use { walk ->
+            val _ = walk.addTree(tree)
+            walk.isRecursive = true
+            while (walk.next()) add(TreeFile(walk.pathString, walk.getObjectId(0), walk.getFileMode(0)))
+        }
     }
 }
 
