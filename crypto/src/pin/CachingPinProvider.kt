@@ -30,7 +30,7 @@ class CachingPinProvider(
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val clock: Clock = Clock.System,
 ) : PinProvider {
-    private class Slot(val pin: CharArray, var mark: TimeMark, var at: Instant)
+    private class Slot(val pin: Pin, var mark: TimeMark, var at: Instant)
 
     private val lock = Any()
 
@@ -52,29 +52,29 @@ class CachingPinProvider(
     val isCached: Boolean
         get() = synchronized(lock) { liveSlotLocked() != null }
 
-    /** The cached array itself, for tests that check zeroing. */
-    internal val cachedPinForTest: CharArray?
+    /** The cached PIN itself, not a copy, for tests that check zeroing. */
+    internal val cachedPinForTest: Pin?
         get() = synchronized(lock) { slot?.pin }
 
-    override suspend fun requestPin(request: PinRequest): CharArray? {
+    override suspend fun requestPin(request: PinRequest): Pin? {
         synchronized(lock) {
             requestedGeneration = generation
             val hit = liveSlotLocked()
             if (hit != null) {
                 hit.mark = timeSource.markNow()
                 hit.at = clock.now()
-                return hit.pin.copyOf()
+                return hit.pin.copy()
             }
         }
         return delegate.requestPin(request)
     }
 
-    override fun pinAccepted(pin: CharArray) {
+    override fun pinAccepted(pin: Pin) {
         synchronized(lock) {
             if (policy != PinCachePolicy.Never && requestedGeneration == generation) {
                 val previous = slot
-                slot = Slot(pin.copyOf(), timeSource.markNow(), clock.now())
-                previous?.pin?.fill(ZERO)
+                slot = Slot(pin.copy(), timeSource.markNow(), clock.now())
+                previous?.pin?.close()
             }
         }
         delegate.pinAccepted(pin)
@@ -96,7 +96,7 @@ class CachingPinProvider(
     }
 
     private fun dropSlotLocked() {
-        slot?.pin?.fill(ZERO)
+        slot?.pin?.close()
         slot = null
     }
 
@@ -114,9 +114,5 @@ class CachingPinProvider(
             return null
         }
         return s
-    }
-
-    private companion object {
-        const val ZERO = '\u0000'
     }
 }

@@ -6,6 +6,8 @@ import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKey
 import no.rosbach.pass.cardsim.TestKeys
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.crypto.Ciphertext
+import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason
@@ -20,6 +22,7 @@ import no.rosbach.pass.crypto.card.CardTransport
 import no.rosbach.pass.crypto.keys.PublicKeyring
 import no.rosbach.pass.crypto.keys.TEST_KEY_BITS
 import no.rosbach.pass.crypto.pin.CachingPinProvider
+import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinCachePolicy
 import no.rosbach.pass.crypto.pin.PinProvider
 import no.rosbach.pass.crypto.pin.PinRequest
@@ -55,9 +58,9 @@ class PassDecryptorTest {
     private var pinRequests = 0
     private val pins = CachingPinProvider(
         object : PinProvider {
-            override suspend fun requestPin(request: PinRequest): CharArray {
+            override suspend fun requestPin(request: PinRequest): Pin {
                 pinRequests++
-                return "123456".toCharArray()
+                return Pin("123456".toCharArray())
             }
         },
         PinCachePolicy.UntilCleared,
@@ -69,13 +72,13 @@ class PassDecryptorTest {
         PassEncryptor(
             PublicKeyring.of(*keys.map { it.publicRing }.toTypedArray()),
             keys.map { it.primaryFingerprint }.toSet(),
-        ).encrypt(content, keys.map { it.primaryFingerprint }, allowExpired = false).throwIfError()
+        ).encrypt(Plaintext(content), keys.map { it.recipient }, allowExpired = false).throwIfError().bytes
 
     private fun decrypt(message: ByteArray, allowUnprotected: Boolean = false) =
-        runBlocking { decryptor.decrypt(message, allowUnprotected) }
+        runBlocking { decryptor.decrypt(Ciphertext(message), allowUnprotected) }
 
     private fun assertDecrypts(message: ByteArray, allowUnprotected: Boolean = false, expected: ByteArray = plaintext) =
-        assertContentEquals(expected, decrypt(message, allowUnprotected).throwIfError())
+        assertContentEquals(expected, decrypt(message, allowUnprotected).throwIfError().bytes)
 
     private fun assertCardUntouched() {
         assertEquals(0, pinRequests)
@@ -194,7 +197,7 @@ class PassDecryptorTest {
     fun `an unprotected message is refused before the card is used, unless allowed`() {
         val message = message(integrity = false)
 
-        assertEquals(false.ok(), decryptor.isIntegrityProtected(message))
+        assertEquals(false.ok(), decryptor.isIntegrityProtected(Ciphertext(message)))
         assertEquals(NotIntegrityProtected.err(), decrypt(message))
         assertCardUntouched()
         assertDecrypts(message, allowUnprotected = true)
@@ -202,7 +205,7 @@ class PassDecryptorTest {
 
     @Test
     fun `encrypted entries are integrity protected`() {
-        assertEquals(true.ok(), decryptor.isIntegrityProtected(encrypt(testKey)))
+        assertEquals(true.ok(), decryptor.isIntegrityProtected(Ciphertext(encrypt(testKey))))
         assertCardUntouched()
     }
 
@@ -210,7 +213,8 @@ class PassDecryptorTest {
     fun `garbage is MalformedMessage`() {
         val inputs = listOf(ByteArray(0), "not a message".encodeToByteArray(), ByteArray(64) { -1 }, literal())
         for (input in inputs) {
-            assertIs<MalformedMessage>(assertIs<Outcome.Err<*>>(decryptor.isIntegrityProtected(input)).error)
+            val integrity = decryptor.isIntegrityProtected(Ciphertext(input))
+            assertIs<MalformedMessage>(assertIs<Outcome.Err<*>>(integrity).error)
             assertIs<MalformedMessage>(assertIs<Outcome.Err<*>>(decrypt(input)).error)
         }
         assertCardUntouched()
@@ -228,7 +232,7 @@ class PassDecryptorTest {
             when (val result = decrypt(corrupted)) {
                 is Outcome.Err -> Unit
                 // The byte may be unchanged, or not matter, such as the algorithm RSA encrypt-only.
-                is Outcome.Ok -> assertContentEquals(plaintext, result.value)
+                is Outcome.Ok -> assertContentEquals(plaintext, result.value.bytes)
             }
         }
     }
@@ -294,7 +298,7 @@ class PassDecryptorTest {
             }
         }, pins)
 
-        val result = runBlocking { PassDecryptor(session).decrypt(encrypt(testKey)) }
+        val result = runBlocking { PassDecryptor(session).decrypt(Ciphertext(encrypt(testKey))) }
 
         assertEquals(CardUnavailable(CardUnavailableReason.REMOVED).err(), result)
         assertTrue(card.closed)

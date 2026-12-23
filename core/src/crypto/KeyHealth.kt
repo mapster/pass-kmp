@@ -4,11 +4,11 @@ import kotlin.time.Instant
 
 /**
  * Key health for one `.gpg-id` [recipient]. [primaryFingerprint] is null when no key matches the recipient.
- * Key IDs and fingerprints are uppercase hex without spaces or `0x`.
+ * Key IDs are uppercase hex without spaces or `0x`.
  */
 data class KeyHealth(
     val recipient: String,
-    val primaryFingerprint: String?,
+    val primaryFingerprint: Fingerprint?,
     val encryption: SubkeyState,
     val authentication: SubkeyState,
 )

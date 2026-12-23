@@ -44,7 +44,8 @@ class ErrorsReflectionTest {
         val valueMembers = declares(c, "equals", Any::class.java) &&
             declares(c, "hashCode") && declares(c, "toString")
         val isObject = c.declaredFields.any { it.name == "INSTANCE" && Modifier.isStatic(it.modifiers) }
-        val isDataClass = c.declaredMethods.any { it.name == "copy" } &&
+        // With a value class parameter, such as Fingerprint, the compiler names it `copy-<hash>`.
+        val isDataClass = c.declaredMethods.any { it.name == "copy" || it.name.startsWith("copy-") } &&
             c.declaredMethods.any { it.name == "component1" }
         return valueMembers && (isObject || isDataClass)
     }

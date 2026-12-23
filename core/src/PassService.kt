@@ -27,12 +27,8 @@ class PassService(
      */
     suspend fun read(name: EntryName, allowUnprotected: Boolean = false): Outcome<Entry, ReadEntryError> {
         val ciphertext = store.read(name).ifError { return it.err() }
-        val plaintext = crypto.decrypt(ciphertext, allowUnprotected).ifError { return it.err() }
-        try {
-            return Entry.parse(plaintext).ok()
-        } finally {
-            plaintext.fill(0)
-        }
+        return crypto.decrypt(ciphertext, allowUnprotected).ifError { return it.err() }
+            .use { plaintext -> Entry.parse(plaintext).ok() }
     }
 
     /**
@@ -67,12 +63,9 @@ class PassService(
         allowExpiredRecipients: Boolean = false,
     ): Outcome<Unit, WriteEntryError> {
         val recipients = store.recipientsFor(name).ifError { return it.err() }
-        val plaintext = entry.toBytes()
-        val ciphertext = try {
-            crypto.encrypt(plaintext, recipients, allowExpiredRecipients)
-        } finally {
-            plaintext.fill(0)
-        }.ifError { return it.err() }
+        val ciphertext = entry.toBytes()
+            .use { plaintext -> crypto.encrypt(plaintext, recipients, allowExpiredRecipients) }
+            .ifError { return it.err() }
         return store.write(name, ciphertext)
     }
 

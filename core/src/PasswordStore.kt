@@ -1,5 +1,6 @@
 package no.rosbach.pass.core
 
+import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.errors.EntryAlreadyExists
 import no.rosbach.pass.core.errors.EntryNotFound
 import no.rosbach.pass.core.errors.NoGpgId
@@ -53,27 +54,27 @@ class PasswordStore(val root: Path) {
         return Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
     }
 
-    fun read(name: EntryName): Outcome<ByteArray, StoreAccessError> {
+    fun read(name: EntryName): Outcome<Ciphertext, StoreAccessError> {
         val path = pathOf(name, "read").ifError { return it.err() }
         return io("read", notFoundAs(name)) {
-            Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { it.readBytes() }
+            Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { Ciphertext(it.readBytes()) }
         }
     }
 
     /** Creates parent directories, writes to a temp file next to the target, then atomically moves it into place. */
-    fun write(name: EntryName, ciphertext: ByteArray): Outcome<Unit, StoreIoFailure> {
+    fun write(name: EntryName, ciphertext: Ciphertext): Outcome<Unit, StoreIoFailure> {
         val target = pathOf(name, "write").ifError { return it.err() }
         return io<Unit>("write") { writeAtomically(target, name, ciphertext) }
     }
 
     /** Throws `IOException`; only call inside [io]. */
-    private fun writeAtomically(target: Path, name: EntryName, ciphertext: ByteArray) {
+    private fun writeAtomically(target: Path, name: EntryName, ciphertext: Ciphertext) {
         createPrivateDirectories(target.parent)
         val temp = target.parent.resolve(".${name.leaf}.tmp-${UUID.randomUUID()}")
         try {
             // Private from the start, and the move keeps it so, also when replacing a more readable entry.
             Files.createFile(temp, *ownerOnly("rw-------"))
-            Files.write(temp, ciphertext)
+            Files.write(temp, ciphertext.bytes)
             Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally {
             Files.deleteIfExists(temp)

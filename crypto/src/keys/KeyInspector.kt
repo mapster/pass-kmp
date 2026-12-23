@@ -1,5 +1,6 @@
 package no.rosbach.pass.crypto.keys
 
+import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.crypto.KeyHealth
 import no.rosbach.pass.core.crypto.SubkeyState
 import org.bouncycastle.bcpg.sig.KeyFlags
@@ -83,7 +84,7 @@ object KeyInspector {
 
         return KeyHealth(
             recipient = spec,
-            primaryFingerprint = ring?.publicKey?.fingerprint?.toHexString(HexFormat.UpperCase),
+            primaryFingerprint = ring?.publicKey?.fingerprint?.let(Fingerprint::of),
             encryption = state(SubkeyUsage.ENCRYPTION),
             authentication = state(SubkeyUsage.AUTHENTICATION),
         )

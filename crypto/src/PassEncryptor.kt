@@ -1,6 +1,9 @@
 package no.rosbach.pass.crypto
 
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.crypto.Ciphertext
+import no.rosbach.pass.core.crypto.Fingerprint
+import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.EncryptError
 import no.rosbach.pass.core.errors.RecipientExpired
@@ -27,11 +30,11 @@ import kotlin.time.Instant
 
 /**
  * Encrypts entries to the recipients of a store. Only keys whose primary fingerprint is in
- * [trustedPrimaryFingerprints] (uppercase hex without spaces or `0x`) are accepted, since key files are untrusted.
+ * [trustedPrimaryFingerprints] are accepted, since key files are untrusted.
  */
 class PassEncryptor(
     private val keyring: PublicKeyring,
-    private val trustedPrimaryFingerprints: Set<String>,
+    private val trustedPrimaryFingerprints: Set<Fingerprint>,
     private val clock: Clock = Clock.System,
 ) {
     /**
@@ -39,10 +42,10 @@ class PassEncryptor(
      * recipient that can't be used decides the error. [allowExpired] permits expired keys, never revoked ones.
      */
     fun encrypt(
-        plaintext: ByteArray,
+        plaintext: Plaintext,
         recipients: List<String>,
         allowExpired: Boolean,
-    ): Outcome<ByteArray, EncryptError> {
+    ): Outcome<Ciphertext, EncryptError> {
         require(recipients.isNotEmpty()) { "At least one recipient is required" }
         val now = clock.now()
         val keys = recipients.map { spec -> encryptionKey(spec, now, allowExpired).ifError { return it.err() } }
@@ -51,7 +54,7 @@ class PassEncryptor(
 
     private fun encryptionKey(spec: String, now: Instant, allowExpired: Boolean): Outcome<PGPPublicKey, EncryptError> {
         val ring = keyring.resolve(spec) ?: return RecipientNotFound(spec).err()
-        val fingerprint = ring.publicKey.fingerprint.toHexString(HexFormat.UpperCase)
+        val fingerprint = Fingerprint.of(ring.publicKey.fingerprint)
         if (fingerprint !in trustedPrimaryFingerprints) return RecipientUntrusted(spec, fingerprint).err()
 
         // A key with nothing to encrypt to is as good as absent.
@@ -65,7 +68,8 @@ class PassEncryptor(
         return best.key.ok()
     }
 
-    private fun encryptTo(keys: List<PGPPublicKey>, plaintext: ByteArray, now: Instant): ByteArray {
+    private fun encryptTo(keys: List<PGPPublicKey>, plaintext: Plaintext, now: Instant): Ciphertext {
+        val content = plaintext.bytes
         val random = SecureRandom()
         val encryption = PGPEncryptedDataGenerator(
             BcPGPDataEncryptorBuilder(SymmetricKeyAlgorithmTags.AES_256)
@@ -79,10 +83,10 @@ class PassEncryptor(
         val message = ByteArrayOutputStream()
         encryption.open(message, ByteArray(BUFFER_SIZE)).use { encrypted ->
             PGPLiteralDataGenerator()
-                .open(encrypted, PGPLiteralData.BINARY, "", plaintext.size.toLong(), Date(now.toEpochMilliseconds()))
-                .use { it.write(plaintext) }
+                .open(encrypted, PGPLiteralData.BINARY, "", content.size.toLong(), Date(now.toEpochMilliseconds()))
+                .use { it.write(content) }
         }
-        return message.toByteArray()
+        return Ciphertext(message.toByteArray())
     }
 
     private companion object {

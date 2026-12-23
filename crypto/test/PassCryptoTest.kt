@@ -6,11 +6,13 @@ import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKeys
 import no.rosbach.pass.core.crypto.EntryCrypto
 import no.rosbach.pass.core.crypto.KeyHealth
+import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.crypto.SubkeyState
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.keys.PublicKeyring
 import no.rosbach.pass.crypto.keys.TEST_KEY_BITS
+import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinProvider
 import no.rosbach.pass.crypto.pin.PinRequest
 import kotlin.test.Test
@@ -22,7 +24,7 @@ import kotlin.time.Clock
 class PassCryptoTest {
     private val key = TestKeys.rsa(bits = TEST_KEY_BITS)
     private val pins = object : PinProvider {
-        override suspend fun requestPin(request: PinRequest) = "123456".toCharArray()
+        override suspend fun requestPin(request: PinRequest) = Pin("123456".toCharArray())
     }
     private val crypto: EntryCrypto = PassCrypto(
         PublicKeyring.of(key.publicRing),
@@ -32,17 +34,17 @@ class PassCryptoTest {
 
     @Test
     fun `an encrypted entry is protected and decrypts to the same bytes`() = runBlocking {
-        val plaintext = "example-password\nlogin: test\n".encodeToByteArray()
+        val plaintext = Plaintext("example-password\nlogin: test\n".encodeToByteArray())
 
-        val message = crypto.encrypt(plaintext, listOf(key.primaryFingerprint), allowExpired = false).throwIfError()
+        val message = crypto.encrypt(plaintext, listOf(key.recipient), allowExpired = false).throwIfError()
 
         assertEquals(true.ok(), crypto.isIntegrityProtected(message))
-        assertContentEquals(plaintext, crypto.decrypt(message).throwIfError())
+        assertContentEquals(plaintext.bytes, crypto.decrypt(message).throwIfError().bytes)
     }
 
     @Test
     fun `the health of a usable key is Valid`() {
-        val health = crypto.keyHealth(listOf(key.primaryFingerprint), Clock.System.now()).single()
+        val health = crypto.keyHealth(listOf(key.recipient), Clock.System.now()).single()
 
         assertEquals(key.primaryFingerprint, health.primaryFingerprint)
         assertIs<SubkeyState.Valid>(health.encryption)

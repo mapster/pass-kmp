@@ -11,7 +11,9 @@ import no.rosbach.pass.core.IntegrityScan
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.PassService
 import no.rosbach.pass.core.PasswordStore
+import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.crypto.EntryCrypto
+import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.crypto.SubkeyState
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.CardStatusError
@@ -39,6 +41,7 @@ import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.keys.PublicKeyring
 import no.rosbach.pass.crypto.keys.TEST_KEY_BITS
 import no.rosbach.pass.crypto.pin.CachingPinProvider
+import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinCachePolicy
 import no.rosbach.pass.crypto.pin.PinProvider
 import no.rosbach.pass.crypto.pin.PinRequest
@@ -76,7 +79,7 @@ class PassServiceEndToEndTest {
 
     /** Makes [key] the recipient of the temp store. */
     private fun setUpStore(key: TestKey = validKey) {
-        Files.writeString(root.resolve(".gpg-id"), "${key.primaryFingerprint}\n")
+        Files.writeString(root.resolve(".gpg-id"), "${key.recipient}\n")
         val identities = Files.createDirectories(root.resolve(".gpg-identities"))
         Files.write(identities.resolve("test.asc"), key.publicArmored())
     }
@@ -86,7 +89,7 @@ class PassServiceEndToEndTest {
         setUpStore(key)
         val pins = CachingPinProvider(
             object : PinProvider {
-                override suspend fun requestPin(request: PinRequest) = "123456".toCharArray()
+                override suspend fun requestPin(request: PinRequest) = Pin("123456".toCharArray())
             },
             PinCachePolicy.UntilCleared,
         )
@@ -171,11 +174,11 @@ class PassServiceEndToEndTest {
         val service = service(expiringKey)
         // Another set with the same recipient.
         val team = Files.createDirectories(root.resolve("team"))
-        Files.writeString(team.resolve(".gpg-id"), "${expiringKey.primaryFingerprint}\nmissing@example.invalid\n")
+        Files.writeString(team.resolve(".gpg-id"), "${expiringKey.recipient}\nmissing@example.invalid\n")
 
         val health = service.keyHealth().throwIfError()
 
-        assertEquals(listOf(expiringKey.primaryFingerprint, "missing@example.invalid"), health.map { it.recipient })
+        assertEquals(listOf(expiringKey.recipient, "missing@example.invalid"), health.map { it.recipient })
         assertIs<SubkeyState.ExpiringSoon>(health.first().encryption)
         assertIs<SubkeyState.Valid>(service.keyHealth(warnWithin = 7.days).throwIfError().first().encryption)
     }
@@ -205,7 +208,7 @@ class PassServiceEndToEndTest {
     fun `a garbage file is malformed in the scan, without hiding other entries`() {
         val service = service()
         val garbage = entryName("personal/broken.example.com")
-        store.write(garbage, "not a message".encodeToByteArray()).throwIfError()
+        store.write(garbage, Ciphertext("not a message".encodeToByteArray())).throwIfError()
         store.write(name, unprotectedMessage(validKey)).throwIfError()
 
         assertEquals(IntegrityScan(listOf(name), listOf(garbage)).ok(), service.scanIntegrity())
@@ -216,20 +219,20 @@ class PassServiceEndToEndTest {
         val decrypted = entry().toBytes()
         val real = service()
         val service = PassService(store, object : EntryCrypto by unusedCrypto {
-            override suspend fun decrypt(ciphertext: ByteArray, allowUnprotected: Boolean) = decrypted.ok()
+            override suspend fun decrypt(ciphertext: Ciphertext, allowUnprotected: Boolean) = decrypted.ok()
         })
         real.write(name, entry()).throwIfError()
 
         assertExampleEntry(service.readNow(name).throwIfError())
-        assertContentEquals(ByteArray(decrypted.size), decrypted)
+        assertContentEquals(ByteArray(decrypted.bytes.size), decrypted.bytes)
     }
 
     @Test
     fun `plaintext is zeroed after writing, also when encryption fails or throws`() {
         setUpStore()
-        val expected = entry().toBytes()
-        val outcomes = listOf<() -> Outcome<ByteArray, EncryptError>>(
-            { byteArrayOf(1).ok() },
+        val expected = entry().toBytes().bytes
+        val outcomes = listOf<() -> Outcome<Ciphertext, EncryptError>>(
+            { Ciphertext(byteArrayOf(1)).ok() },
             { RecipientNotFound("missing@example.invalid").err() },
             { error("bug") },
         )
@@ -237,12 +240,12 @@ class PassServiceEndToEndTest {
             lateinit var captured: ByteArray
             val service = PassService(store, object : EntryCrypto by unusedCrypto {
                 override fun encrypt(
-                    plaintext: ByteArray,
+                    plaintext: Plaintext,
                     recipients: List<String>,
                     allowExpired: Boolean,
-                ): Outcome<ByteArray, EncryptError> {
-                    assertContentEquals(expected, plaintext)
-                    captured = plaintext
+                ): Outcome<Ciphertext, EncryptError> {
+                    assertContentEquals(expected, plaintext.bytes)
+                    captured = plaintext.bytes
                     return outcome()
                 }
             })
@@ -257,8 +260,8 @@ class PassServiceEndToEndTest {
     }
 
     /** The example entry, encrypted to [key] without an MDC. */
-    private fun unprotectedMessage(key: TestKey): ByteArray {
-        val content = entry().toBytes()
+    private fun unprotectedMessage(key: TestKey): Ciphertext {
+        val content = entry().toBytes().bytes
         val literal = ByteArrayOutputStream()
         PGPLiteralDataGenerator().open(literal, PGPLiteralData.BINARY, "", content.size.toLong(), Date())
             .use { it.write(content) }
@@ -269,7 +272,7 @@ class PassServiceEndToEndTest {
         generator.addMethod(BcPublicKeyKeyEncryptionMethodGenerator(key.publicRing.getPublicKey(key.encryptionKeyId)))
         val out = ByteArrayOutputStream()
         generator.open(out, packets.size.toLong()).use { it.write(packets) }
-        return out.toByteArray()
+        return Ciphertext(out.toByteArray())
     }
 
     private companion object {
@@ -287,9 +290,10 @@ class PassServiceEndToEndTest {
 
         /** Delegate for fakes that override only what they use. */
         val unusedCrypto: EntryCrypto = object : EntryCrypto {
-            override suspend fun decrypt(ciphertext: ByteArray, allowUnprotected: Boolean) = error("unused")
-            override fun isIntegrityProtected(ciphertext: ByteArray) = error("unused")
-            override fun encrypt(plaintext: ByteArray, recipients: List<String>, allowExpired: Boolean) = error("unused")
+            override suspend fun decrypt(ciphertext: Ciphertext, allowUnprotected: Boolean) = error("unused")
+            override fun isIntegrityProtected(ciphertext: Ciphertext) = error("unused")
+            override fun encrypt(plaintext: Plaintext, recipients: List<String>, allowExpired: Boolean) =
+                error("unused")
             override fun keyHealth(
                 recipients: List<String>,
                 now: Instant,

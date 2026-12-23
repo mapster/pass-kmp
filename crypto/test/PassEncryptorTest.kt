@@ -2,6 +2,8 @@ package no.rosbach.pass.crypto
 
 import no.rosbach.pass.cardsim.TestKey
 import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.core.crypto.Ciphertext
+import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.crypto.SubkeyState
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.RecipientExpired
@@ -49,7 +51,7 @@ class PassEncryptorTest {
     private val fixedClock = object : Clock {
         override fun now() = now
     }
-    private val plaintext = "example-password\nlogin: test\n".encodeToByteArray()
+    private val plaintext = Plaintext("example-password\nlogin: test\n".encodeToByteArray())
 
     /** [expiresIn] is relative to [now]; null means never. */
     private fun key(
@@ -72,20 +74,21 @@ class PassEncryptorTest {
     private fun keyringOf(vararg keys: TestKey) = PublicKeyring.of(*keys.map { it.publicRing }.toTypedArray())
 
     private fun TestKey.encryptToSelf(allowExpired: Boolean = false) =
-        encryptor(this).encrypt(plaintext, listOf(primaryFingerprint), allowExpired)
+        encryptor(this).encrypt(plaintext, listOf(recipient), allowExpired)
 
-    private fun encryptedData(message: ByteArray): List<PGPPublicKeyEncryptedData> {
-        val list = assertIs<PGPEncryptedDataList>(PGPObjectFactory(message, BcKeyFingerprintCalculator()).nextObject())
+    private fun encryptedData(message: Ciphertext): List<PGPPublicKeyEncryptedData> {
+        val objects = PGPObjectFactory(message.bytes, BcKeyFingerprintCalculator())
+        val list = assertIs<PGPEncryptedDataList>(objects.nextObject())
         return list.asSequence().map { assertIs<PGPPublicKeyEncryptedData>(it) }.toList()
     }
 
-    private fun recipientKeyIds(message: ByteArray): List<Long> = encryptedData(message).map { it.keyIdentifier.keyId }
+    private fun recipientKeyIds(message: Ciphertext): List<Long> = encryptedData(message).map { it.keyIdentifier.keyId }
 
     @Test
     fun `the output is binary`() {
         val message = key().encryptToSelf().throwIfError()
 
-        assertTrue(message[0] < 0, "bit 7 of the first byte must be set")
+        assertTrue(message.bytes[0] < 0, "bit 7 of the first byte must be set")
     }
 
     @Test
@@ -94,7 +97,7 @@ class PassEncryptorTest {
         val bob = key()
 
         val message = encryptor(alice, bob)
-            .encrypt(plaintext, listOf(alice.primaryFingerprint, bob.primaryFingerprint), allowExpired = false)
+            .encrypt(plaintext, listOf(alice.recipient, bob.recipient), allowExpired = false)
             .throwIfError()
 
         assertEquals(listOf(alice.encryptionKeyId, bob.encryptionKeyId), recipientKeyIds(message))
@@ -105,7 +108,7 @@ class PassEncryptorTest {
         val message = key().encryptToSelf().throwIfError()
 
         assertTrue(encryptedData(message).single().isIntegrityProtected)
-        val packets = BCPGInputStream(message.inputStream())
+        val packets = BCPGInputStream(message.bytes.inputStream())
         assertIs<PublicKeyEncSessionPacket>(packets.readPacket())
         assertEquals(1, assertIs<SymmetricEncIntegrityPacket>(packets.readPacket()).version)
     }
@@ -115,7 +118,7 @@ class PassEncryptorTest {
         val alice = key()
         val bob = key()
         val message = encryptor(alice, bob)
-            .encrypt(plaintext, listOf(alice.primaryFingerprint, bob.primaryFingerprint), allowExpired = false)
+            .encrypt(plaintext, listOf(alice.recipient, bob.recipient), allowExpired = false)
             .throwIfError()
 
         for ((index, recipient) in listOf(alice, bob).withIndex()) {
@@ -128,7 +131,7 @@ class PassEncryptorTest {
             val literal = assertIs<PGPLiteralData>(content.nextObject())
             assertEquals(PGPLiteralData.BINARY.code, literal.format)
             assertEquals("", literal.fileName)
-            assertContentEquals(plaintext, literal.inputStream.readBytes())
+            assertContentEquals(plaintext.bytes, literal.inputStream.readBytes())
             assertTrue(data.verify())
         }
     }
@@ -158,9 +161,9 @@ class PassEncryptorTest {
         val primaryOnly = PublicKeyring.of(PGPPublicKeyRing(listOf(key.publicRing.publicKey)))
 
         assertEquals(
-            RecipientNotFound(key.primaryFingerprint).err(),
+            RecipientNotFound(key.recipient).err(),
             PassEncryptor(primaryOnly, setOf(key.primaryFingerprint), fixedClock)
-                .encrypt(plaintext, listOf(key.primaryFingerprint), allowExpired = true),
+                .encrypt(plaintext, listOf(key.recipient), allowExpired = true),
         )
     }
 
@@ -168,10 +171,10 @@ class PassEncryptorTest {
     fun `the first failing recipient decides the error`() {
         val valid = key()
         val expired = key(expiresIn = (-10).days)
-        val recipients = listOf(valid.primaryFingerprint, expired.primaryFingerprint, "nobody@example.invalid")
+        val recipients = listOf(valid.recipient, expired.recipient, "nobody@example.invalid")
 
         assertEquals(
-            RecipientExpired(expired.primaryFingerprint, expired.encryptionHexId, now - 10.days).err(),
+            RecipientExpired(expired.recipient, expired.encryptionHexId, now - 10.days).err(),
             encryptor(valid, expired).encrypt(plaintext, recipients, allowExpired = false),
         )
     }
@@ -181,7 +184,7 @@ class PassEncryptorTest {
         val key = key(expiresIn = (-10).days)
 
         assertEquals(
-            RecipientExpired(key.primaryFingerprint, key.encryptionHexId, now - 10.days).err(),
+            RecipientExpired(key.recipient, key.encryptionHexId, now - 10.days).err(),
             key.encryptToSelf(),
         )
     }
@@ -190,7 +193,7 @@ class PassEncryptorTest {
     fun `a subkey expiring exactly now is RecipientExpired`() {
         val key = key(expiresIn = 0.days)
 
-        assertEquals(RecipientExpired(key.primaryFingerprint, key.encryptionHexId, now).err(), key.encryptToSelf())
+        assertEquals(RecipientExpired(key.recipient, key.encryptionHexId, now).err(), key.encryptToSelf())
     }
 
     @Test
@@ -198,7 +201,7 @@ class PassEncryptorTest {
         val key = key(primaryExpiresIn = (-5).days)
 
         assertEquals(
-            RecipientExpired(key.primaryFingerprint, key.encryptionHexId, now - 5.days).err(),
+            RecipientExpired(key.recipient, key.encryptionHexId, now - 5.days).err(),
             key.encryptToSelf(),
         )
     }
@@ -217,7 +220,7 @@ class PassEncryptorTest {
         val key = key(revoked = true)
 
         assertEquals(
-            RecipientRevoked(key.primaryFingerprint, key.encryptionHexId).err(),
+            RecipientRevoked(key.recipient, key.encryptionHexId).err(),
             key.encryptToSelf(allowExpired = true),
         )
     }
@@ -258,7 +261,7 @@ class PassEncryptorTest {
             .withSecondEncryptionSubkey(expiresIn = (-20).days, age = 50.days)
 
         assertEquals(
-            RecipientExpired(key.primaryFingerprint, newerId.toHexString(HexFormat.UpperCase), now - 20.days).err(),
+            RecipientExpired(key.recipient, newerId.toHexString(HexFormat.UpperCase), now - 20.days).err(),
             key.encryptToSelf(),
         )
         assertEquals(listOf(newerId), recipientKeyIds(key.encryptToSelf(allowExpired = true).throwIfError()))
@@ -275,7 +278,7 @@ class PassEncryptorTest {
 
             for (allowExpired in listOf(false, true)) {
                 assertEquals(
-                    RecipientRevoked(key.primaryFingerprint, key.encryptionHexId).err(),
+                    RecipientRevoked(key.recipient, key.encryptionHexId).err(),
                     revoked.encryptToSelf(allowExpired),
                     name,
                 )
@@ -288,7 +291,7 @@ class PassEncryptorTest {
         val (key, expiredId) = key(revoked = true).withSecondEncryptionSubkey(expiresIn = (-10).days)
 
         assertEquals(
-            RecipientExpired(key.primaryFingerprint, expiredId.toHexString(HexFormat.UpperCase), now - 10.days).err(),
+            RecipientExpired(key.recipient, expiredId.toHexString(HexFormat.UpperCase), now - 10.days).err(),
             key.encryptToSelf(),
         )
         assertEquals(listOf(expiredId), recipientKeyIds(key.encryptToSelf(allowExpired = true).throwIfError()))
@@ -311,7 +314,7 @@ class PassEncryptorTest {
     }
 
     private fun encryptionHealth(key: TestKey): SubkeyState =
-        KeyInspector.health(key.primaryFingerprint, key.publicRing, now, warnWithin = 60.days).encryption
+        KeyInspector.health(key.recipient, key.publicRing, now, warnWithin = 60.days).encryption
 
     @Test
     fun `no recipients is a programmer error`() {

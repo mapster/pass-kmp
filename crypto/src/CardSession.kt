@@ -22,6 +22,7 @@ import no.rosbach.pass.crypto.card.CardInfo
 import no.rosbach.pass.crypto.card.OpenPgpCard
 import no.rosbach.pass.crypto.card.PinReference
 import no.rosbach.pass.crypto.card.utf8Size
+import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinProvider
 import no.rosbach.pass.crypto.pin.PinPurpose
 import no.rosbach.pass.crypto.pin.PinRequest
@@ -55,17 +56,15 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
         block: (OpenPgpCard, CardInfo) -> Outcome<T, DecryptError>,
     ): Outcome<T, DecryptError> = mutex.withLock {
         val pin = pinProvider.requestPin(PinRequest(purpose, lastKnownRetriesLeft)) ?: return PinEntryCancelled.err()
-        try {
-            if (pin.isEmpty()) return PinEntryCancelled.err()
-            if (pin.utf8Size() > OpenPgpCard.MAX_PIN_BYTES) return PinTooLong.err()
+        pin.use {
+            if (pin.chars.isEmpty()) return PinEntryCancelled.err()
+            if (pin.chars.utf8Size() > OpenPgpCard.MAX_PIN_BYTES) return PinTooLong.err()
             withContext(Dispatchers.IO) { unlockAndRun(pin, acceptKeyIds, block) }
-        } finally {
-            pin.fill('\u0000')
         }
     }
 
     private fun <T> unlockAndRun(
-        pin: CharArray,
+        pin: Pin,
         acceptKeyIds: Set<Long>,
         block: (OpenPgpCard, CardInfo) -> Outcome<T, DecryptError>,
     ): Outcome<T, DecryptError> = connector.open().ifError { return it.err() }.use { transport ->

@@ -1,6 +1,7 @@
 package no.rosbach.pass.crypto.card
 
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.CardFailure
 import no.rosbach.pass.core.errors.CardIoError
@@ -13,6 +14,7 @@ import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.map
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.crypto.pin.Pin
 
 /** The password a VERIFY command checks: PW1 in mode 81 (signing) or 82 (decryption and other operations). */
 enum class PinReference(val p2: Byte) { SIGN(0x81.toByte()), USER(0x82.toByte()) }
@@ -20,33 +22,14 @@ enum class PinReference(val p2: Byte) { SIGN(0x81.toByte()), USER(0x82.toByte())
 /** What the card reports in its Application Related Data (`6E`). Fingerprints are 20-byte v4 fingerprints. */
 data class CardInfo(
     val serial: String,
-    val decryptionFingerprint: ByteArray?,
-    val authenticationFingerprint: ByteArray?,
+    val decryptionFingerprint: Fingerprint?,
+    val authenticationFingerprint: Fingerprint?,
     val decryptionRsaModulusBits: Int?,
     val userPinRetriesLeft: Int,
 ) {
     /** The decryption key's ID: the last 8 bytes of its v4 fingerprint. */
     val decryptionKeyId: Long?
-        get() = decryptionFingerprint?.let { fp ->
-            (fp.size - 8 until fp.size).fold(0L) { acc, i -> (acc shl 8) or (fp[i].toLong() and 0xFF) }
-        }
-
-    override fun equals(other: Any?): Boolean =
-        other is CardInfo &&
-            serial == other.serial &&
-            decryptionFingerprint.contentEquals(other.decryptionFingerprint) &&
-            authenticationFingerprint.contentEquals(other.authenticationFingerprint) &&
-            decryptionRsaModulusBits == other.decryptionRsaModulusBits &&
-            userPinRetriesLeft == other.userPinRetriesLeft
-
-    override fun hashCode(): Int {
-        var result = serial.hashCode()
-        result = 31 * result + decryptionFingerprint.contentHashCode()
-        result = 31 * result + authenticationFingerprint.contentHashCode()
-        result = 31 * result + (decryptionRsaModulusBits ?: 0)
-        result = 31 * result + userPinRetriesLeft
-        return result
-    }
+        get() = decryptionFingerprint?.hex?.takeLast(16)?.hexToLong()
 }
 
 /**
@@ -98,10 +81,10 @@ class OpenPgpCard(private val transport: CardTransport) {
      * For `6982` the retries are read from the card; if that fails, the result is [CardStatusError], since the PIN was
      * rejected all the same. `6983` is [PinBlocked].
      *
-     * The UTF-8 encoding of the PIN is zeroed before returning; the caller owns and zeroes [pin].
+     * The UTF-8 encoding of the PIN is zeroed before returning; the caller owns and closes [pin].
      */
-    fun verifyPin(pin: CharArray, ref: PinReference): Outcome<Unit, CardFailure> {
-        val pinBytes = pin.toUtf8ByteArray()
+    fun verifyPin(pin: Pin, ref: PinReference): Outcome<Unit, CardFailure> {
+        val pinBytes = pin.chars.toUtf8ByteArray()
         var apdu = ByteArray(0)
         try {
             require(pinBytes.size in 1..MAX_PIN_BYTES) { "PIN must be 1 to $MAX_PIN_BYTES bytes in UTF-8" }
@@ -200,8 +183,9 @@ class OpenPgpCard(private val transport: CardTransport) {
         ).ok()
     }
 
-    private fun ByteArray.fingerprintAt(offset: Int): ByteArray? =
-        copyOfRange(offset, offset + 20).takeUnless { fp -> fp.all { it == 0.toByte() } }
+    /** A key slot without a key has an all-zero fingerprint, which is null here. */
+    private fun ByteArray.fingerprintAt(offset: Int): Fingerprint? =
+        copyOfRange(offset, offset + 20).takeUnless { fp -> fp.all { it == 0.toByte() } }?.let(Fingerprint::of)
 
     companion object {
         /** The longest PIN, in UTF-8, that the one-byte length of a VERIFY command allows. */

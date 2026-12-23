@@ -1,5 +1,6 @@
 package no.rosbach.pass.core
 
+import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.errors.EntryAlreadyExists
 import no.rosbach.pass.core.errors.EntryNotFound
 import no.rosbach.pass.core.errors.NoGpgId
@@ -80,11 +81,11 @@ class PasswordStoreTest {
     @Test
     fun `unicode and space names round-trip through write, list and read`() {
         val names = listOf(name("personal/ærøy.no"), name("personal/my bank #2"), name("personal/example.com:8080"))
-        names.forEachIndexed { i, n -> store.write(n, byteArrayOf(i.toByte(), 42)).throwIfError() }
+        names.forEachIndexed { i, n -> store.write(n, Ciphertext(byteArrayOf(i.toByte(), 42))).throwIfError() }
 
         assertEquals(names.sorted(), store.list().throwIfError())
         names.forEachIndexed { i, n ->
-            assertContentEquals(byteArrayOf(i.toByte(), 42), store.read(n).throwIfError())
+            assertContentEquals(byteArrayOf(i.toByte(), 42), store.read(n).throwIfError().bytes)
             assertTrue(store.exists(n))
         }
     }
@@ -92,8 +93,8 @@ class PasswordStoreTest {
     @Test
     fun `write replaces existing content`() {
         val n = name("personal/example.com")
-        store.write(n, byteArrayOf(1)).throwIfError()
-        store.write(n, byteArrayOf(2, 3)).throwIfError()
+        store.write(n, Ciphertext(byteArrayOf(1))).throwIfError()
+        store.write(n, Ciphertext(byteArrayOf(2, 3))).throwIfError()
         assertContentEquals(byteArrayOf(2, 3), root.resolve("personal/example.com.gpg").readBytes())
     }
 
@@ -138,15 +139,15 @@ class PasswordStoreTest {
 
     @Test
     fun `write leaves no temp files behind`() {
-        store.write(name("personal/example.com"), byteArrayOf(1)).throwIfError()
-        store.write(name("personal/example.com"), byteArrayOf(2)).throwIfError()
+        store.write(name("personal/example.com"), Ciphertext(byteArrayOf(1))).throwIfError()
+        store.write(name("personal/example.com"), Ciphertext(byteArrayOf(2))).throwIfError()
         assertEquals(listOf("example.com.gpg"), root.resolve("personal").listDirectoryEntries().map { it.name })
     }
 
     @Test
     fun `delete removes now-empty parents but never the root`() {
-        store.write(name("a/b/c"), byteArrayOf(1)).throwIfError()
-        store.write(name("a/keep"), byteArrayOf(1)).throwIfError()
+        store.write(name("a/b/c"), Ciphertext(byteArrayOf(1))).throwIfError()
+        store.write(name("a/keep"), Ciphertext(byteArrayOf(1))).throwIfError()
 
         store.delete(name("a/b/c")).throwIfError()
         assertFalse(root.resolve("a/b").exists())
@@ -155,7 +156,7 @@ class PasswordStoreTest {
         store.delete(name("a/keep")).throwIfError()
         assertFalse(root.resolve("a").exists())
 
-        store.write(name("solo"), byteArrayOf(1)).throwIfError()
+        store.write(name("solo"), Ciphertext(byteArrayOf(1))).throwIfError()
         store.delete(name("solo")).throwIfError()
         assertTrue(root.isDirectory())
         assertFalse(store.exists(name("solo")))
@@ -163,21 +164,21 @@ class PasswordStoreTest {
 
     @Test
     fun `move renames an entry`() {
-        store.write(name("personal/example.com"), byteArrayOf(7)).throwIfError()
+        store.write(name("personal/example.com"), Ciphertext(byteArrayOf(7))).throwIfError()
         store.move(name("personal/example.com"), name("work/example.com")).throwIfError()
 
         assertFalse(store.exists(name("personal/example.com")))
-        assertContentEquals(byteArrayOf(7), store.read(name("work/example.com")).throwIfError())
+        assertContentEquals(byteArrayOf(7), store.read(name("work/example.com")).throwIfError().bytes)
     }
 
     @Test
     fun `move onto an existing name is EntryAlreadyExists`() {
-        store.write(name("a"), byteArrayOf(1)).throwIfError()
-        store.write(name("b"), byteArrayOf(2)).throwIfError()
+        store.write(name("a"), Ciphertext(byteArrayOf(1))).throwIfError()
+        store.write(name("b"), Ciphertext(byteArrayOf(2))).throwIfError()
 
         assertEquals(Outcome.Err(EntryAlreadyExists("b")), store.move(name("a"), name("b")))
-        assertContentEquals(byteArrayOf(1), store.read(name("a")).throwIfError())
-        assertContentEquals(byteArrayOf(2), store.read(name("b")).throwIfError())
+        assertContentEquals(byteArrayOf(1), store.read(name("a")).throwIfError().bytes)
+        assertContentEquals(byteArrayOf(2), store.read(name("b")).throwIfError().bytes)
     }
 
     @Test
@@ -219,8 +220,8 @@ class PasswordStoreTest {
     @Test
     fun `delete and move succeed when empty-parent cleanup is not permitted`() {
         assumeFalse(isWindows(), "POSIX permissions only")
-        store.write(name("a/b/c"), byteArrayOf(1)).throwIfError()
-        store.write(name("a/b/d"), byteArrayOf(2)).throwIfError()
+        store.write(name("a/b/c"), Ciphertext(byteArrayOf(1))).throwIfError()
+        store.write(name("a/b/d"), Ciphertext(byteArrayOf(2))).throwIfError()
         val a = root.resolve("a")
         Files.setPosixFilePermissions(a, PosixFilePermissions.fromString("r-x------"))
         try {
@@ -231,7 +232,7 @@ class PasswordStoreTest {
 
             assertEquals(Outcome.Ok(Unit), store.move(name("a/b/d"), name("moved")))
             assertFalse(store.exists(name("a/b/d")))
-            assertContentEquals(byteArrayOf(2), store.read(name("moved")).throwIfError())
+            assertContentEquals(byteArrayOf(2), store.read(name("moved")).throwIfError().bytes)
             assertTrue(root.resolve("a/b").isDirectory()) // cleanup was refused, and that's fine
         } finally {
             Files.setPosixFilePermissions(a, PosixFilePermissions.fromString("rwx------"))
@@ -292,9 +293,9 @@ class PasswordStoreTest {
         linkOutside()
         val before = outsideContent()
 
-        assertIoFailure(store.write(name("link/entry"), byteArrayOf(1)))
-        assertIoFailure(store.write(name("link/new"), byteArrayOf(1)))
-        assertIoFailure(store.write(name("link/deeper/new"), byteArrayOf(1)))
+        assertIoFailure(store.write(name("link/entry"), Ciphertext(byteArrayOf(1))))
+        assertIoFailure(store.write(name("link/new"), Ciphertext(byteArrayOf(1))))
+        assertIoFailure(store.write(name("link/deeper/new"), Ciphertext(byteArrayOf(1))))
 
         assertEquals(before, outsideContent())
     }
@@ -320,7 +321,7 @@ class PasswordStoreTest {
     @Test
     fun `move through a symlinked directory that leads outside is refused in both directions`() {
         linkOutside()
-        store.write(name("inside"), byteArrayOf(1)).throwIfError()
+        store.write(name("inside"), Ciphertext(byteArrayOf(1))).throwIfError()
         val before = outsideContent()
 
         assertIoFailure(store.move(name("link/entry"), name("stolen")))
@@ -335,20 +336,20 @@ class PasswordStoreTest {
     fun `a dangling symlinked directory is refused`() {
         Files.createSymbolicLink(root.resolve("link"), outside.resolve("absent"))
 
-        assertIoFailure(store.write(name("link/new"), byteArrayOf(1)))
+        assertIoFailure(store.write(name("link/new"), Ciphertext(byteArrayOf(1))))
 
         assertFalse(outside.resolve("absent").exists())
     }
 
     @Test
     fun `a symlinked directory that stays inside the store works`() {
-        store.write(name("work/a"), byteArrayOf(1)).throwIfError()
+        store.write(name("work/a"), Ciphertext(byteArrayOf(1))).throwIfError()
         Files.createSymbolicLink(root.resolve("link"), root.resolve("work"))
 
-        assertContentEquals(byteArrayOf(1), store.read(name("link/a")).throwIfError())
-        store.write(name("link/b"), byteArrayOf(2)).throwIfError()
+        assertContentEquals(byteArrayOf(1), store.read(name("link/a")).throwIfError().bytes)
+        store.write(name("link/b"), Ciphertext(byteArrayOf(2))).throwIfError()
 
-        assertContentEquals(byteArrayOf(2), store.read(name("work/b")).throwIfError())
+        assertContentEquals(byteArrayOf(2), store.read(name("work/b")).throwIfError().bytes)
     }
 
     @Test
@@ -357,11 +358,11 @@ class PasswordStoreTest {
         val link = root.resolve("link")
         Files.createSymbolicLink(link, root.resolve("work"))
 
-        store.write(name("link/a"), byteArrayOf(1)).throwIfError()
+        store.write(name("link/a"), Ciphertext(byteArrayOf(1))).throwIfError()
         store.delete(name("link/a")).throwIfError()
         assertTrue(Files.isSymbolicLink(link), "after delete")
 
-        store.write(name("link/sub/b"), byteArrayOf(2)).throwIfError()
+        store.write(name("link/sub/b"), Ciphertext(byteArrayOf(2))).throwIfError()
         store.move(name("link/sub/b"), name("moved")).throwIfError()
         assertTrue(Files.isSymbolicLink(link), "after move")
         assertFalse(root.resolve("work/sub").exists())
@@ -377,8 +378,8 @@ class PasswordStoreTest {
         assertFalse(store.exists(name("evil")))
         assertIoFailure(store.read(name("evil")))
 
-        store.write(name("evil"), byteArrayOf(7)).throwIfError()
-        assertContentEquals(byteArrayOf(7), store.read(name("evil")).throwIfError())
+        store.write(name("evil"), Ciphertext(byteArrayOf(7))).throwIfError()
+        assertContentEquals(byteArrayOf(7), store.read(name("evil")).throwIfError().bytes)
         assertEquals("untouched", target.toFile().readText())
     }
 
@@ -388,9 +389,9 @@ class PasswordStoreTest {
         Files.createSymbolicLink(link, root)
         val linked = PasswordStore(link)
 
-        linked.write(name("top"), byteArrayOf(1)).throwIfError()
-        linked.write(name("a/b"), byteArrayOf(2)).throwIfError()
-        assertContentEquals(byteArrayOf(1), linked.read(name("top")).throwIfError())
+        linked.write(name("top"), Ciphertext(byteArrayOf(1))).throwIfError()
+        linked.write(name("a/b"), Ciphertext(byteArrayOf(2))).throwIfError()
+        assertContentEquals(byteArrayOf(1), linked.read(name("top")).throwIfError().bytes)
         assertTrue(linked.exists(name("a/b")))
         linked.move(name("a/b"), name("c/d")).throwIfError()
         linked.delete(name("c/d")).throwIfError()
@@ -403,9 +404,9 @@ class PasswordStoreTest {
         val fresh = PasswordStore(root.resolve("fresh"))
 
         assertEquals(Outcome.Err(EntryNotFound("a/b")), fresh.read(name("a/b")))
-        fresh.write(name("a/b"), byteArrayOf(1)).throwIfError()
+        fresh.write(name("a/b"), Ciphertext(byteArrayOf(1))).throwIfError()
 
-        assertContentEquals(byteArrayOf(1), fresh.read(name("a/b")).throwIfError())
+        assertContentEquals(byteArrayOf(1), fresh.read(name("a/b")).throwIfError().bytes)
     }
 
     private fun permissions(relative: String): String =
@@ -415,9 +416,9 @@ class PasswordStoreTest {
     fun `new entries and directories are private to the owner`() {
         assumeTrue("posix" in root.fileSystem.supportedFileAttributeViews(), "POSIX permissions only")
 
-        store.write(name("a/b/c"), byteArrayOf(1)).throwIfError()
+        store.write(name("a/b/c"), Ciphertext(byteArrayOf(1))).throwIfError()
         store.move(name("a/b/c"), name("x/y/z")).throwIfError()
-        store.write(name("a/b/c"), byteArrayOf(1)).throwIfError()
+        store.write(name("a/b/c"), Ciphertext(byteArrayOf(1))).throwIfError()
 
         for (dir in listOf("a", "a/b", "x", "x/y")) assertEquals("rwx------", permissions(dir), dir)
         for (entry in listOf("a/b/c.gpg", "x/y/z.gpg")) assertEquals("rw-------", permissions(entry), entry)
@@ -431,7 +432,7 @@ class PasswordStoreTest {
         Files.setPosixFilePermissions(entry, PosixFilePermissions.fromString("rw-r--r--"))
         Files.setPosixFilePermissions(entry.parent, PosixFilePermissions.fromString("rwxr-xr-x"))
 
-        store.write(name("personal/example.com"), byteArrayOf(1)).throwIfError()
+        store.write(name("personal/example.com"), Ciphertext(byteArrayOf(1))).throwIfError()
 
         assertEquals("rw-------", permissions("personal/example.com.gpg"))
         assertEquals("rwxr-xr-x", permissions("personal"))

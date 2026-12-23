@@ -27,6 +27,7 @@ import no.rosbach.pass.crypto.card.CardTransport
 import no.rosbach.pass.crypto.card.ResponseApdu
 import no.rosbach.pass.crypto.keys.TEST_KEY_BITS
 import no.rosbach.pass.crypto.pin.CachingPinProvider
+import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinCachePolicy
 import no.rosbach.pass.crypto.pin.PinProvider
 import no.rosbach.pass.crypto.pin.PinPurpose
@@ -60,15 +61,15 @@ class CardSessionTest {
 
     private inner class RecordingPinProvider(private val pin: String?) : PinProvider {
         val requests = mutableListOf<PinRequest>()
-        val handedOut = mutableListOf<CharArray>()
+        val handedOut = mutableListOf<Pin>()
         var rejections = 0
 
-        override suspend fun requestPin(request: PinRequest): CharArray? {
+        override suspend fun requestPin(request: PinRequest): Pin? {
             events += "pin"
             requests += request
             // Gives a concurrent session the chance to interleave.
             delay(20)
-            return pin?.toCharArray()?.also { handedOut += it }
+            return pin?.let { Pin(it.toCharArray()) }?.also { handedOut += it }
         }
 
         override fun pinRejected() {
@@ -77,7 +78,7 @@ class CardSessionTest {
 
         fun assertZeroed() {
             assertTrue(handedOut.isNotEmpty(), "no PIN was handed out")
-            assertTrue(handedOut.all { pin -> pin.all { it == '\u0000' } }, "the PIN must be zeroed")
+            assertTrue(handedOut.all { pin -> pin.chars.all { it == '\u0000' } }, "the PIN must be zeroed")
         }
     }
 
@@ -203,9 +204,9 @@ class CardSessionTest {
             var pin = "123456"
             val requests = mutableListOf<PinRequest>()
             val user = object : PinProvider {
-                override suspend fun requestPin(request: PinRequest): CharArray {
+                override suspend fun requestPin(request: PinRequest): Pin {
                     requests += request
-                    return pin.toCharArray()
+                    return Pin(pin.toCharArray())
                 }
             }
             val cache = CachingPinProvider(user, PinCachePolicy.UntilCleared)

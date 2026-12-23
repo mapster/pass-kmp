@@ -1,5 +1,6 @@
 package no.rosbach.pass.cardsim
 
+import no.rosbach.pass.core.crypto.Fingerprint
 import org.bouncycastle.bcpg.ArmoredOutputStream
 import org.bouncycastle.bcpg.HashAlgorithmTags
 import org.bouncycastle.bcpg.PublicKeyAlgorithmTags
@@ -34,8 +35,10 @@ import kotlin.time.Instant
 
 /** A throwaway OpenPGP key without a passphrase. [publicRing] is the public half of [secretRing]. */
 class TestKey(val secretRing: PGPSecretKeyRing, val publicRing: PGPPublicKeyRing) {
-    /** Uppercase hex, without spaces. */
-    val primaryFingerprint: String = publicRing.publicKey.fingerprint.toHexString(HexFormat.UpperCase)
+    val primaryFingerprint: Fingerprint = Fingerprint.of(publicRing.publicKey.fingerprint)
+
+    /** This key as a `.gpg-id` line: its primary fingerprint. */
+    val recipient: String get() = primaryFingerprint.hex
 
     /** Key ID of the first subkey bound with an encryption flag. */
     val encryptionKeyId: Long =

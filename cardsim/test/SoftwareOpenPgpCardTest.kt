@@ -1,5 +1,6 @@
 package no.rosbach.pass.cardsim
 
+import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.CardStatusError
 import no.rosbach.pass.core.errors.CardUnavailable
@@ -10,6 +11,7 @@ import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.card.OpenPgpCard
 import no.rosbach.pass.crypto.card.PinReference
+import no.rosbach.pass.crypto.pin.Pin
 import org.bouncycastle.crypto.encodings.PKCS1Encoding
 import org.bouncycastle.crypto.engines.RSAEngine
 import org.bouncycastle.crypto.params.ParametersWithRandom
@@ -34,7 +36,7 @@ class SoftwareOpenPgpCardTest {
     private val sim = SoftwareOpenPgpCard(sharedKey)
     private val card = OpenPgpCard(sim)
 
-    private fun verify(pin: String) = card.verifyPin(pin.toCharArray(), PinReference.USER)
+    private fun verify(pin: String) = card.verifyPin(Pin(pin.toCharArray()), PinReference.USER)
 
     @Test
     fun `info reports the key and the PIN retries`() {
@@ -42,7 +44,7 @@ class SoftwareOpenPgpCardTest {
         val info = card.info().throwIfError()
 
         assertEquals("0000ABCD", info.serial)
-        assertContentEquals(sharedKey.encryptionKey().fingerprint, info.decryptionFingerprint)
+        assertEquals(Fingerprint.of(sharedKey.encryptionKey().fingerprint), info.decryptionFingerprint)
         assertEquals(sharedKey.encryptionKeyId, info.decryptionKeyId)
         assertNotNull(info.authenticationFingerprint)
         assertEquals(2048, info.decryptionRsaModulusBits)

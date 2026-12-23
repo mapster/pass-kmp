@@ -1,6 +1,8 @@
 package no.rosbach.pass.crypto
 
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.crypto.Ciphertext
+import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.CardStatusError
 import no.rosbach.pass.core.errors.DecryptError
@@ -34,9 +36,9 @@ class PassDecryptor(private val session: CardSession) {
     /**
      * Decrypts [ciphertext], armored or binary. Whatever can be judged from the packets is checked before asking for
      * the PIN. A message without integrity protection is [NotIntegrityProtected] unless [allowUnprotected]; a failed
-     * integrity check is always [IntegrityCheckFailed]. The caller owns the returned bytes and zeroes them when done.
+     * integrity check is always [IntegrityCheckFailed]. The caller owns the result and closes it when done.
      */
-    suspend fun decrypt(ciphertext: ByteArray, allowUnprotected: Boolean = false): Outcome<ByteArray, DecryptError> {
+    suspend fun decrypt(ciphertext: Ciphertext, allowUnprotected: Boolean = false): Outcome<Plaintext, DecryptError> {
         val message = parse(ciphertext).ifError { return it.err() }
         val recipients = message.filterIsInstance<PGPPublicKeyEncryptedData>()
         if (recipients.isEmpty()) return UnsupportedMessage("Not encrypted to a public key").err()
@@ -56,16 +58,16 @@ class PassDecryptor(private val session: CardSession) {
     }
 
     /** Whether [ciphertext] is integrity protected, by MDC or AEAD, judging by the type of its data packet. */
-    fun isIntegrityProtected(ciphertext: ByteArray): Outcome<Boolean, MalformedMessage> =
+    fun isIntegrityProtected(ciphertext: Ciphertext): Outcome<Boolean, MalformedMessage> =
         parse(ciphertext).map { message ->
             val body = message.encryptedData
             body is SymmetricEncIntegrityPacket || body is AEADEncDataPacket
         }
 
     /** Parses up to the encrypted data packet. Armor is read to its end, so a bad checksum is found here. */
-    private fun parse(ciphertext: ByteArray): Outcome<PGPEncryptedDataList, MalformedMessage> =
+    private fun parse(ciphertext: Ciphertext): Outcome<PGPEncryptedDataList, MalformedMessage> =
         try {
-            val binary = PGPUtil.getDecoderStream(ciphertext.inputStream()).use { it.readBytes() }
+            val binary = PGPUtil.getDecoderStream(ciphertext.bytes.inputStream()).use { it.readBytes() }
             val objects = PGPObjectFactory(binary, BcKeyFingerprintCalculator())
             val first = generateSequence { objects.nextObject() }.firstOrNull { it !is PGPMarker }
             (first as? PGPEncryptedDataList)?.ok() ?: MalformedMessage("Not an encrypted message").err()
@@ -85,7 +87,7 @@ class PassDecryptor(private val session: CardSession) {
         card: OpenPgpCard,
         info: CardInfo,
         recipients: List<PGPPublicKeyEncryptedData>,
-    ): Outcome<ByteArray, DecryptError> {
+    ): Outcome<Plaintext, DecryptError> {
         val candidates = recipients.filter { it.keyId == info.decryptionKeyId }
             .ifEmpty { recipients.filter { it.keyId == WILDCARD_KEY_ID } }
         var result = decryptBody(card, info, candidates.first())
@@ -131,14 +133,14 @@ class PassDecryptor(private val session: CardSession) {
         }
 
     /** Reads the literal data in the decrypted [packets]. Errors must not reveal content, so they have no message. */
-    private fun readContent(packets: ByteArray): Outcome<ByteArray, DecryptError> =
+    private fun readContent(packets: ByteArray): Outcome<Plaintext, DecryptError> =
         try {
             var content = firstPacket(packets.inputStream())
             if (content is PGPCompressedData) content = firstPacket(content.dataStream)
             when (content) {
                 is PGPLiteralData -> SecretBuffer().use { buffer ->
                     buffer.readFrom(content.inputStream)
-                    buffer.toByteArray().ok()
+                    Plaintext(buffer.toByteArray()).ok()
                 }
                 null -> MalformedMessage("No content").err()
                 else -> UnsupportedMessage("Content is ${content::class.java.simpleName}").err()

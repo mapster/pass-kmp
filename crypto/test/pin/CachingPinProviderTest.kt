@@ -23,12 +23,12 @@ class CachingPinProviderTest {
         var accepted = 0
         var rejected = 0
 
-        override suspend fun requestPin(request: PinRequest): CharArray? {
+        override suspend fun requestPin(request: PinRequest): Pin? {
             requests++
-            return pin.toCharArray()
+            return Pin(pin.toCharArray())
         }
 
-        override fun pinAccepted(pin: CharArray) {
+        override fun pinAccepted(pin: Pin) {
             accepted++
         }
 
@@ -51,11 +51,11 @@ class CachingPinProviderTest {
     /** Requests a PIN, checks it and reports it accepted, as a card session would after a 9000. */
     private fun CachingPinProvider.unlock() {
         val pin = assertNotNull(request(this))
-        assertContentEquals("123456".toCharArray(), pin)
+        assertContentEquals("123456".toCharArray(), pin.chars)
         pinAccepted(pin)
     }
 
-    private fun request(provider: PinProvider): CharArray? = runSync { provider.requestPin(request) }
+    private fun request(provider: PinProvider): Pin? = runSync { provider.requestPin(request) }
 
     @Test
     fun `first request asks the delegate, the second after pinAccepted does not`() {
@@ -63,7 +63,7 @@ class CachingPinProviderTest {
         p.unlock()
         assertEquals(1, delegate.requests)
         assertEquals(1, delegate.accepted)
-        assertContentEquals("123456".toCharArray(), request(p))
+        assertContentEquals("123456".toCharArray(), request(p)?.chars)
         assertEquals(1, delegate.requests)
         assertTrue(p.isCached)
     }
@@ -74,16 +74,16 @@ class CachingPinProviderTest {
         p.unlock()
 
         time += 14.minutes
-        assertContentEquals("123456".toCharArray(), request(p))
+        assertContentEquals("123456".toCharArray(), request(p)?.chars)
         assertEquals(1, delegate.requests)
 
         time += 14.minutes // +28 min, 14 min after the refreshing hit
-        assertContentEquals("123456".toCharArray(), request(p))
+        assertContentEquals("123456".toCharArray(), request(p)?.chars)
         assertEquals(1, delegate.requests)
 
         time += 16.minutes // +44 min, 16 min idle
         assertFalse(p.isCached)
-        assertContentEquals("123456".toCharArray(), request(p))
+        assertContentEquals("123456".toCharArray(), request(p)?.chars)
         assertEquals(2, delegate.requests)
     }
 
@@ -94,7 +94,7 @@ class CachingPinProviderTest {
 
         time += 30.days
         assertTrue(p.isCached)
-        assertContentEquals("123456".toCharArray(), request(p))
+        assertContentEquals("123456".toCharArray(), request(p)?.chars)
         assertEquals(1, delegate.requests)
 
         p.clear()
@@ -129,16 +129,16 @@ class CachingPinProviderTest {
         val p = provider(PinCachePolicy.UntilCleared)
         val original = assertNotNull(request(p))
         p.pinAccepted(original)
-        original.fill('\u0000')
+        original.close()
 
         val first = assertNotNull(request(p))
-        assertNotSame(original, first)
-        assertContentEquals("123456".toCharArray(), first)
-        first.fill('\u0000')
+        assertNotSame(original.chars, first.chars)
+        assertContentEquals("123456".toCharArray(), first.chars)
+        first.close()
 
         val second = assertNotNull(request(p))
-        assertNotSame(first, second)
-        assertContentEquals("123456".toCharArray(), second)
+        assertNotSame(first.chars, second.chars)
+        assertContentEquals("123456".toCharArray(), second.chars)
     }
 
     @Test
@@ -148,7 +148,7 @@ class CachingPinProviderTest {
         val internal = assertNotNull(p.cachedPinForTest)
 
         p.clear()
-        assertTrue(internal.all { it == '\u0000' })
+        assertTrue(internal.chars.all { it == '\u0000' })
         assertEquals(null, p.cachedPinForTest)
     }
 
@@ -160,7 +160,7 @@ class CachingPinProviderTest {
 
         time += 15.minutes
         assertFalse(p.isCached)
-        assertTrue(internal.all { it == '\u0000' })
+        assertTrue(internal.chars.all { it == '\u0000' })
     }
 
     @Test

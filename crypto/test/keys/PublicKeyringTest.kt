@@ -1,6 +1,7 @@
 package no.rosbach.pass.crypto.keys
 
 import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.crypto.SubkeyState
 import org.bouncycastle.openpgp.PGPPublicKeyRing
 import java.nio.file.Files
@@ -29,8 +30,8 @@ class PublicKeyringTest {
     private fun file(name: String, content: ByteArray): Path =
         directory.resolve(name).also { it.writeBytes(content) }
 
-    private fun PublicKeyring.fingerprintOf(spec: String): String? =
-        resolve(spec)?.publicKey?.fingerprint?.toHexString(HexFormat.UpperCase)
+    private fun PublicKeyring.fingerprintOf(spec: String): Fingerprint? =
+        resolve(spec)?.publicKey?.fingerprint?.let(Fingerprint::of)
 
     @Test
     fun `loads armored and binary files`() {
@@ -39,16 +40,16 @@ class PublicKeyringTest {
         )
 
         assertEquals(emptyList(), keyring.warnings)
-        assertEquals(alice.primaryFingerprint, keyring.fingerprintOf(alice.primaryFingerprint))
-        assertEquals(bob.primaryFingerprint, keyring.fingerprintOf(bob.primaryFingerprint))
+        assertEquals(alice.primaryFingerprint, keyring.fingerprintOf(alice.recipient))
+        assertEquals(bob.primaryFingerprint, keyring.fingerprintOf(bob.recipient))
     }
 
     @Test
     fun `loads several keys from one binary file`() {
         val keyring = PublicKeyring.load(listOf(file("all.gpg", alice.publicRing.encoded + bob.publicRing.encoded)))
 
-        assertNotNull(keyring.resolve(alice.primaryFingerprint))
-        assertNotNull(keyring.resolve(bob.primaryFingerprint))
+        assertNotNull(keyring.resolve(alice.recipient))
+        assertNotNull(keyring.resolve(bob.recipient))
     }
 
     @Test
@@ -57,23 +58,23 @@ class PublicKeyringTest {
         val keyring = PublicKeyring.load(listOf(file("all.asc", content)))
 
         assertEquals(emptyList(), keyring.warnings)
-        assertNotNull(keyring.resolve(alice.primaryFingerprint))
-        assertNotNull(keyring.resolve(bob.primaryFingerprint))
+        assertNotNull(keyring.resolve(alice.recipient))
+        assertNotNull(keyring.resolve(bob.recipient))
     }
 
     @Test
     fun `resolves a fingerprint with spaces or a prefix`() {
         val keyring = PublicKeyring.of(bob.publicRing, alice.publicRing)
-        val spaced = alice.primaryFingerprint.chunked(4).joinToString(" ")
+        val spaced = alice.recipient.chunked(4).joinToString(" ")
 
         assertEquals(alice.primaryFingerprint, keyring.fingerprintOf(spaced))
-        assertEquals(alice.primaryFingerprint, keyring.fingerprintOf("0x" + alice.primaryFingerprint.lowercase()))
+        assertEquals(alice.primaryFingerprint, keyring.fingerprintOf("0x" + alice.recipient.lowercase()))
     }
 
     @Test
     fun `resolves a long key ID with and without prefix`() {
         val keyring = PublicKeyring.of(bob.publicRing, alice.publicRing)
-        val longId = alice.primaryFingerprint.takeLast(16)
+        val longId = alice.recipient.takeLast(16)
 
         assertEquals(alice.primaryFingerprint, keyring.fingerprintOf("0x$longId"))
         assertEquals(alice.primaryFingerprint, keyring.fingerprintOf(longId))
@@ -117,7 +118,7 @@ class PublicKeyringTest {
             "est@example.invalid",
             "@",
             "pass-kmp test",
-            alice.primaryFingerprint.takeLast(8),
+            alice.recipient.takeLast(8),
             "",
         )
 
@@ -140,8 +141,8 @@ class PublicKeyringTest {
             keyring.warnings.map { it.substringBefore(": ") },
         )
         assertTrue(keyring.warnings.all { it.substringAfter(": ").isNotBlank() && '\n' !in it }, "${keyring.warnings}")
-        assertNotNull(keyring.resolve(alice.primaryFingerprint))
-        assertNull(keyring.resolve(bob.primaryFingerprint))
+        assertNotNull(keyring.resolve(alice.recipient))
+        assertNull(keyring.resolve(bob.recipient))
     }
 
     @Test
@@ -152,7 +153,7 @@ class PublicKeyringTest {
 
         for (files in listOf(listOf(old, new), listOf(new, old))) {
             val keyring = PublicKeyring.load(files)
-            val ring = assertNotNull(keyring.resolve(alice.primaryFingerprint))
+            val ring = assertNotNull(keyring.resolve(alice.recipient))
             val subkey = ring.getPublicKey(alice.encryptionKeyId)
 
             assertEquals(emptyList(), keyring.warnings)

@@ -1,5 +1,6 @@
 package no.rosbach.pass.core.errors
 
+import no.rosbach.pass.core.crypto.Fingerprint
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
@@ -77,7 +78,7 @@ class ErrorsTest {
             NoGpgId("personal/example.com"),
             StoreIoFailure("write", "detail"),
             RecipientNotFound("test@example.invalid"),
-            RecipientUntrusted("test@example.invalid", "0123456789ABCDEF0123456789ABCDEF01234567"),
+            RecipientUntrusted("test@example.invalid", Fingerprint("0123456789ABCDEF0123456789ABCDEF01234567")),
             RecipientExpired("test@example.invalid", "0123456789ABCDEF", Instant.fromEpochSeconds(0)),
             RecipientRevoked("test@example.invalid", "0123456789ABCDEF"),
         )

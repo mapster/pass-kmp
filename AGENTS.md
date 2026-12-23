@@ -69,3 +69,14 @@ See [KEEP-0462: Rich errors](https://github.com/Kotlin/KEEP/blob/main/proposals/
   - **"Absent" is not an error.** Lookups like `PublicKeyring.resolve` return `T?`.
   - `-Xreturn-value-checker=full` is enabled in `core`/`crypto`/`card`, so ignored results are warnings. Don't ignore or
     suppress them.
+
+## Semantic types
+
+Wrap bytes and strings that must not be mixed up in a `value class`:
+
+- `Plaintext`, `Ciphertext` and `Fingerprint` (in `no.rosbach.pass.core.crypto`), and `Pin` (in
+  `no.rosbach.pass.crypto.pin`). Pass these between functions, not the `ByteArray`, `CharArray` or `String` inside.
+- Unwrap (`.bytes`, `.chars`, `.hex`) only where the content is used: calling Bouncy Castle, file and card I/O, parsing.
+- `Plaintext` and `Pin` are secrets that wipe themselves. Their owner closes them, preferably with `use`.
+- `==` on a wrapped array compares identity. Compare `.bytes` or `.chars` with `contentEquals`/`assertContentEquals`.
+- Raw protocol data (APDUs, TLV, OpenPGP packets) stays `ByteArray`.

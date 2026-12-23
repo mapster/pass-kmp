@@ -1,8 +1,11 @@
 package no.rosbach.pass.crypto
 
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.crypto.EntryCrypto
+import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.crypto.KeyHealth
+import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.errors.DecryptError
 import no.rosbach.pass.core.errors.EncryptError
 import no.rosbach.pass.core.errors.MalformedMessage
@@ -15,24 +18,24 @@ import kotlin.time.Instant
 /** [EntryCrypto] with the public keys in [keyring] and the private key on the card behind `session`. */
 class PassCrypto(
     private val keyring: PublicKeyring,
-    trustedPrimaryFingerprints: Set<String>,
+    trustedPrimaryFingerprints: Set<Fingerprint>,
     session: CardSession,
     clock: Clock = Clock.System,
 ) : EntryCrypto {
     private val encryptor = PassEncryptor(keyring, trustedPrimaryFingerprints, clock)
     private val decryptor = PassDecryptor(session)
 
-    override suspend fun decrypt(ciphertext: ByteArray, allowUnprotected: Boolean): Outcome<ByteArray, DecryptError> =
+    override suspend fun decrypt(ciphertext: Ciphertext, allowUnprotected: Boolean): Outcome<Plaintext, DecryptError> =
         decryptor.decrypt(ciphertext, allowUnprotected)
 
-    override fun isIntegrityProtected(ciphertext: ByteArray): Outcome<Boolean, MalformedMessage> =
+    override fun isIntegrityProtected(ciphertext: Ciphertext): Outcome<Boolean, MalformedMessage> =
         decryptor.isIntegrityProtected(ciphertext)
 
     override fun encrypt(
-        plaintext: ByteArray,
+        plaintext: Plaintext,
         recipients: List<String>,
         allowExpired: Boolean,
-    ): Outcome<ByteArray, EncryptError> = encryptor.encrypt(plaintext, recipients, allowExpired)
+    ): Outcome<Ciphertext, EncryptError> = encryptor.encrypt(plaintext, recipients, allowExpired)
 
     override fun keyHealth(recipients: List<String>, now: Instant, warnWithin: Duration): List<KeyHealth> =
         recipients.map { spec -> KeyInspector.health(spec, keyring.resolve(spec), now, warnWithin) }

@@ -36,7 +36,7 @@ class KeyHealthTest {
         val at = Instant.parse("2027-01-01T00:00:00Z")
         fun health(encryptionKeyId: String) = KeyHealth(
             recipient = "test@example.invalid",
-            primaryFingerprint = "0123456789ABCDEF0123456789ABCDEF01234567",
+            primaryFingerprint = Fingerprint("0123456789ABCDEF0123456789ABCDEF01234567"),
             encryption = SubkeyState.Valid(encryptionKeyId, at),
             authentication = SubkeyState.Missing,
         )

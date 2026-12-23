@@ -1,5 +1,6 @@
 package no.rosbach.pass.core
 
+import no.rosbach.pass.core.crypto.Plaintext
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
@@ -24,8 +25,8 @@ import java.nio.charset.StandardCharsets
  *
  * Not wiped, even by [clear]: the `String`s above, the raw bytes of the later lines that the entry keeps, and the
  * buffers used to decode them. Copies made by [withPassword] and [withField] have their own password array, to be
- * cleared separately, but share those lines. The arrays passed to [parse] and returned by [toBytes] belong to the caller, who
- * wipes them.
+ * cleared separately, but share those lines. The [Plaintext]s passed to [parse] and returned by [toBytes] belong to the
+ * caller, who closes them.
  *
  * So keep entries and the `String`s taken from them only as long as needed, and never log them.
  *
@@ -98,8 +99,8 @@ class Entry private constructor(
         }
     }
 
-    /** The entry's bytes, ready to encrypt. The caller owns the array and should zero it when done. */
-    fun toBytes(): ByteArray {
+    /** The entry's bytes, ready to encrypt. The caller owns the result and closes it when done. */
+    fun toBytes(): Plaintext {
         val passwordBytes = encodePassword(password)
         try {
             val eolBytes = eol.encodeToByteArray()
@@ -121,7 +122,7 @@ class Entry private constructor(
                 if (i < raw.lastIndex || trailingEol) put(line.terminator.encodeToByteArray())
             }
             check(pos == size)
-            return out
+            return Plaintext(out)
         } finally {
             passwordBytes.fill(0)
         }
@@ -139,9 +140,10 @@ class Entry private constructor(
 
         /**
          * Parses decrypted entry bytes. Never fails: malformed UTF-8 is replaced in the decoded views but the raw
-         * bytes are kept. The caller still owns [bytes] and may zero it afterwards.
+         * bytes are kept. The caller still owns [plaintext] and may close it afterwards.
          */
-        fun parse(bytes: ByteArray): Entry {
+        fun parse(plaintext: Plaintext): Entry {
+            val bytes = plaintext.bytes
             // Split on LF; each segment is a line's content plus, if a CR precedes the LF, that CR.
             val firstLf = bytes.indexOf(LF)
             if (firstLf < 0) {

@@ -12,13 +12,12 @@ data class PinRequest(val purpose: PinPurpose, val lastKnownRetriesLeft: Int?)
 /** Source of the user PIN, typically a UI prompt. */
 interface PinProvider {
     /**
-     * Returns the PIN, or `null` when the user cancelled. The caller owns the returned array and zeroes it when
-     * done.
+     * Returns the PIN, or `null` when the user cancelled. The caller owns the result and closes it when done.
      */
-    suspend fun requestPin(request: PinRequest): CharArray?
+    suspend fun requestPin(request: PinRequest): Pin?
 
     /** Called only after the card accepted [pin] (status word 9000). The caller still owns [pin]. */
-    fun pinAccepted(pin: CharArray) {}
+    fun pinAccepted(pin: Pin) {}
 
     /**
      * Called when the PIN must not be used again: the card rejected it, answered it with another error, or reports

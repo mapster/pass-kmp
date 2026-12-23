@@ -1,6 +1,7 @@
 package no.rosbach.pass.card
 
 import kotlinx.coroutines.runBlocking
+import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.map
@@ -11,6 +12,7 @@ import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.crypto.card.CardInfo
 import no.rosbach.pass.crypto.card.OpenPgpCard
 import no.rosbach.pass.crypto.keys.PublicKeyring
+import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinProvider
 import no.rosbach.pass.crypto.pin.PinRequest
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -46,7 +48,7 @@ class PcscHardwareTest {
 
         var pin = correctPin
         val pins = object : PinProvider {
-            override suspend fun requestPin(request: PinRequest) = pin.toCharArray()
+            override suspend fun requestPin(request: PinRequest) = Pin(pin.toCharArray())
         }
         val session = CardSession(connector, pins)
         val fingerprint = assertNotNull(
@@ -55,10 +57,10 @@ class PcscHardwareTest {
             "PASSKMP_HW_PUBKEY has no key for $TEST_EMAIL: ${keyring.warnings}",
         )
         val crypto = PassCrypto(keyring, setOf(fingerprint), session)
-        val plaintext = ByteArray(64).also(SecureRandom()::nextBytes)
-        val message = crypto.encrypt(plaintext, listOf(fingerprint), allowExpired = false).throwIfError()
+        val plaintext = Plaintext(ByteArray(64).also(SecureRandom()::nextBytes))
+        val message = crypto.encrypt(plaintext, listOf(fingerprint.hex), allowExpired = false).throwIfError()
 
-        assertContentEquals(plaintext, crypto.decrypt(message).throwIfError())
+        assertContentEquals(plaintext.bytes, crypto.decrypt(message).throwIfError().bytes)
 
         if (System.getenv("PASSKMP_HW_WRONG_PIN_OK") != "1") return@runBlocking
         // The correct PIN above reset the counter, so this is its full value.
@@ -68,7 +70,7 @@ class PcscHardwareTest {
         pin = wrongPin(correctPin)
         assertEquals(WrongPin(retries - 1).err(), crypto.decrypt(message))
         pin = correctPin
-        assertContentEquals(plaintext, crypto.decrypt(message).throwIfError())
+        assertContentEquals(plaintext.bytes, crypto.decrypt(message).throwIfError().bytes)
         assertEquals(retries, readInfo(connector).userPinRetriesLeft)
     }
 

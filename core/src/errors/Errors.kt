@@ -1,9 +1,10 @@
 package no.rosbach.pass.core.errors
 
+import no.rosbach.pass.core.crypto.Fingerprint
 import kotlin.time.Instant
 
 // Error sets. Member-less sealed interfaces; a set extending another set models alias composition.
-// Key IDs and fingerprints in error values are uppercase hex without spaces or `0x`.
+// Key IDs in error values are uppercase hex without spaces or `0x`.
 
 /** Future: typealias StoreAccessError = EntryNotFound | StoreIoFailure */
 sealed interface StoreAccessError : ReadEntryError
@@ -92,7 +93,7 @@ data class MalformedMessage(val detail: String) : DecryptError
 
 data class RecipientNotFound(val spec: String) : EncryptError
 
-data class RecipientUntrusted(val spec: String, val primaryFingerprint: String) : EncryptError
+data class RecipientUntrusted(val spec: String, val primaryFingerprint: Fingerprint) : EncryptError
 
 data class RecipientExpired(val spec: String, val keyId: String, val expiredAt: Instant) : EncryptError
 

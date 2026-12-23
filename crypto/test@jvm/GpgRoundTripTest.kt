@@ -3,6 +3,8 @@ package no.rosbach.pass.crypto
 import no.rosbach.pass.cardsim.TestKey
 import no.rosbach.pass.cardsim.TestKeys
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.crypto.Ciphertext
+import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.errors.RecipientExpired
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.keys.PublicKeyring
@@ -28,7 +30,8 @@ import kotlin.time.Duration.Companion.days
 /** gpg decrypts what [PassEncryptor] writes. Runs gpg in a temporary `GNUPGHOME`, never the user's own. */
 @Tag("gpg")
 class GpgRoundTripTest {
-    private val plaintext = "pässwörd-123\nlogin: alice\nurl: https://example.com\n".encodeToByteArray()
+    private val plaintext =
+        Plaintext("pässwörd-123\nlogin: alice\nurl: https://example.com\n".encodeToByteArray())
     private lateinit var gnupgHome: Path
 
     @BeforeEach
@@ -55,9 +58,9 @@ class GpgRoundTripTest {
         val key = TestKeys.rsa()
         importSecretKey(key)
 
-        val message = encryptor(key).encrypt(plaintext, listOf(key.primaryFingerprint), allowExpired = false)
+        val message = encryptor(key).encrypt(plaintext, listOf(key.recipient), allowExpired = false)
 
-        assertContentEquals(plaintext, gpgDecrypt(message.throwIfError()))
+        assertContentEquals(plaintext.bytes, gpgDecrypt(message.throwIfError()))
     }
 
     @Test
@@ -65,13 +68,13 @@ class GpgRoundTripTest {
         val key = TestKeys.rsa(keyCreated = Clock.System.now() - 100.days, encryptionExpiresAfter = 10.days)
         importSecretKey(key)
         val encryptor = encryptor(key)
-        val recipients = listOf(key.primaryFingerprint)
+        val recipients = listOf(key.recipient)
         val refused = assertIs<Outcome.Err<*>>(encryptor.encrypt(plaintext, recipients, allowExpired = false))
         assertIs<RecipientExpired>(refused.error)
 
         val message = encryptor.encrypt(plaintext, recipients, allowExpired = true).throwIfError()
 
-        assertContentEquals(plaintext, gpgDecrypt(message))
+        assertContentEquals(plaintext.bytes, gpgDecrypt(message))
     }
 
     private fun encryptor(key: TestKey) =
@@ -83,8 +86,8 @@ class GpgRoundTripTest {
         assertTrue("IMPORT_OK" in status, "gpg did not import the key:\n$status")
     }
 
-    private fun gpgDecrypt(message: ByteArray): ByteArray {
-        val file = gnupgHome.resolve("entry.gpg").apply { writeBytes(message) }
+    private fun gpgDecrypt(message: Ciphertext): ByteArray {
+        val file = gnupgHome.resolve("entry.gpg").apply { writeBytes(message.bytes) }
         return gpg("--decrypt", file.toString())
     }
 

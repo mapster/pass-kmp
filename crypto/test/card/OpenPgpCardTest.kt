@@ -1,5 +1,6 @@
 package no.rosbach.pass.crypto.card
 
+import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.CardStatusError
 import no.rosbach.pass.core.errors.CardUnavailable
@@ -10,6 +11,7 @@ import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.throwIfError
+import no.rosbach.pass.crypto.pin.Pin
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -72,7 +74,7 @@ class OpenPgpCardTest {
         val info = card.info().throwIfError()
 
         assertEquals("0000ABCD", info.serial)
-        assertContentEquals(ByteArray(20) { 0x11 }, info.decryptionFingerprint)
+        assertEquals(Fingerprint("11".repeat(20)), info.decryptionFingerprint)
         assertNull(info.authenticationFingerprint)
         assertEquals(4096, info.decryptionRsaModulusBits)
         assertEquals(3, info.userPinRetriesLeft)
@@ -130,7 +132,7 @@ class OpenPgpCardTest {
     @Test
     fun `verifyPin sends UTF-8 PIN to PW1 82`() {
         transport.expect(verify123456, 0x9000)
-        card.verifyPin("123456".toCharArray(), PinReference.USER).throwIfError()
+        card.verifyPin(Pin("123456".toCharArray()), PinReference.USER).throwIfError()
         transport.assertExhausted()
     }
 
@@ -138,27 +140,27 @@ class OpenPgpCardTest {
     fun `verifyPin encodes non-ASCII PIN as UTF-8 and uses the SIGN reference`() {
         val pinBytes = bytes(0xC3, 0xA6, 0xC3, 0xB8, 0xC3, 0xA5, 0xF0, 0x9F, 0x94, 0x91)
         transport.expect(bytes(0x00, 0x20, 0x00, 0x81, 0x0A) + pinBytes, 0x9000)
-        card.verifyPin("æøå\uD83D\uDD11".toCharArray(), PinReference.SIGN).throwIfError()
+        card.verifyPin(Pin("æøå\uD83D\uDD11".toCharArray()), PinReference.SIGN).throwIfError()
         transport.assertExhausted()
     }
 
     @Test
     fun `verifyPin maps 63C2 to WrongPin`() {
         transport.expect(verify123456, 0x63C2)
-        assertEquals(WrongPin(2).err(), card.verifyPin("123456".toCharArray(), PinReference.USER))
+        assertEquals(WrongPin(2).err(), card.verifyPin(Pin("123456".toCharArray()), PinReference.USER))
     }
 
     @Test
     fun `verifyPin maps 6983 to PinBlocked`() {
         transport.expect(verify123456, 0x6983)
-        assertEquals(PinBlocked.err(), card.verifyPin("123456".toCharArray(), PinReference.USER))
+        assertEquals(PinBlocked.err(), card.verifyPin(Pin("123456".toCharArray()), PinReference.USER))
     }
 
     @Test
     fun `verifyPin maps 6982 to WrongPin with the retries read from the card`() {
         transport.expect(verify123456, 0x6982)
         transport.expect(getDataApdu, applicationRelatedData(), 0x9000)
-        assertEquals(WrongPin(3).err(), card.verifyPin("123456".toCharArray(), PinReference.USER))
+        assertEquals(WrongPin(3).err(), card.verifyPin(Pin("123456".toCharArray()), PinReference.USER))
         transport.assertExhausted()
     }
 
@@ -167,20 +169,20 @@ class OpenPgpCardTest {
         val removed = CardUnavailable(CardUnavailableReason.REMOVED).err()
         transport.expect(verify123456, 0x6982)
         transport.expect(getDataApdu, removed)
-        assertEquals(CardStatusError(0x6982).err(), card.verifyPin("123456".toCharArray(), PinReference.USER))
+        assertEquals(CardStatusError(0x6982).err(), card.verifyPin(Pin("123456".toCharArray()), PinReference.USER))
         transport.assertExhausted()
     }
 
     @Test
     fun `verifyPin maps other status words to CardStatusError`() {
         transport.expect(verify123456, 0x6A80)
-        assertEquals(CardStatusError(0x6A80).err(), card.verifyPin("123456".toCharArray(), PinReference.USER))
+        assertEquals(CardStatusError(0x6A80).err(), card.verifyPin(Pin("123456".toCharArray()), PinReference.USER))
     }
 
     @Test
     fun `verifyPin of an empty or too long PIN is a programmer error`() {
         for (pin in listOf(CharArray(0), CharArray(256) { '1' }, CharArray(128) { 'æ' })) {
-            assertFailsWith<IllegalArgumentException> { card.verifyPin(pin, PinReference.USER) }
+            assertFailsWith<IllegalArgumentException> { card.verifyPin(Pin(pin), PinReference.USER) }
         }
     }
 
@@ -233,7 +235,7 @@ class OpenPgpCardTest {
         transport.expect(getDataApdu, removed)
         assertEquals(removed, card.info())
         transport.expect(verify123456, removed)
-        assertEquals(removed, card.verifyPin("123456".toCharArray(), PinReference.USER))
+        assertEquals(removed, card.verifyPin(Pin("123456".toCharArray()), PinReference.USER))
     }
 
     @Test
