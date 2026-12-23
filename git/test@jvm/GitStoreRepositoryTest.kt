@@ -373,6 +373,27 @@ class GitStoreRepositoryTest {
     }
 
     @Test
+    fun `what a crashed checkout leaves behind is never committed`() = runBlocking<Unit> {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        val added = setOf("personal/._example.org.gpg", "personal/._example1.gpg", "personal/._.tmp", "personal/x1.tmp")
+        clone().use { store ->
+            for (directory in listOf("", "personal/", "._example.net1.tmp/", ".passkmp/")) {
+                val path = target.resolve(directory).createDirectories()
+                // As JGit makes them.
+                for (name in listOf("example.com.gpg", ".gpg-id", "a\nb.gpg", "x".repeat(50))) {
+                    Files.createTempFile(path, "._$name", null).writeText("partial")
+                }
+            }
+            for (path in added + "._example.net1.tmp/a.gpg") target.resolve(path).writeText("new")
+            store.commit("Add entries")
+        }
+
+        val expected = added + "._example.net1.tmp/a.gpg" + "example.com.gpg"
+        assertEquals(expected, inspect { repository.files().keys })
+        assertClean()
+    }
+
+    @Test
     fun `entries are committed whatever the ignore rules say`() = runBlocking {
         val rules = listOf("*", "personal/", "*.gpg\n.*", "*\n!.*.tmp-*")
         for ([index, rule] in rules.withIndex()) {
@@ -777,7 +798,7 @@ class GitStoreRepositoryTest {
             )
         }
         assertEquals("*.gpg text\n" + written[1], attributes.readText())
-        assertTrue(".*.tmp-*" in exclude.readText().lines())
+        assertTrue(exclude.readText().lines().containsAll(listOf(".*.tmp-*", "._*[0-9].tmp")))
     }
 
     /** Whether the data survives a power loss can't be tested, only that JGit is told to sync it. */

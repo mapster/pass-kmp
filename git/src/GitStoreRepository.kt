@@ -14,10 +14,13 @@ import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.NotAClone
 import no.rosbach.pass.core.errors.OpenError
 import no.rosbach.pass.core.errors.RemoteHasNoBranch
+import no.rosbach.pass.core.errors.SyncError
 import no.rosbach.pass.core.errors.UnrepresentableNames
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.StoreHistory
+import no.rosbach.pass.core.sync.StoreRemote
+import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.git.transport.GitAccess
 import no.rosbach.pass.git.transport.withSshConnection
 import org.eclipse.jgit.api.Git
@@ -27,7 +30,6 @@ import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.RefUpdate
 import org.eclipse.jgit.lib.Repository
 import org.eclipse.jgit.lib.RepositoryCache
-import org.eclipse.jgit.revwalk.RevWalk
 import org.eclipse.jgit.storage.file.FileRepositoryBuilder
 import org.eclipse.jgit.util.FS
 import java.io.IOException
@@ -57,10 +59,14 @@ class GitStoreRepository private constructor(
     private val repository: Repository,
     private val branch: String,
     private val identity: CommitIdentity,
-    @Suppress("unused") private val access: GitAccess, // for syncing
-) : StoreHistory, AutoCloseable {
+    remote: RemoteUrl,
+    access: GitAccess,
+) : StoreHistory, StoreRemote, AutoCloseable {
     private val mutex = Mutex()
-    private val interrupted = InterruptedIntegration(repository, repository.isWorkTreeCaseInsensitive)
+    private val caseInsensitive = repository.isWorkTreeCaseInsensitive
+    private val interrupted = InterruptedIntegration(repository, caseInsensitive)
+    private val integrator = Integrator(repository, identity, caseInsensitive)
+    private val sync = GitSync(repository, remote, branch, trackingRef(branch), access, history = this, integrator)
 
     /** [recovery] is what came of finishing an interrupted integration before the block. */
     private inner class ExclusiveScope(private val recovery: Outcome<Unit, GitIoFailure>) : StoreHistory.Scope {
@@ -77,13 +83,14 @@ class GitStoreRepository private constructor(
     override suspend fun <T> exclusive(block: StoreHistory.Scope.() -> T): T =
         mutex.withLock { withContext(Dispatchers.IO) { ExclusiveScope(interrupted.finish()).block() } }
 
-    /** Commits that aren't known to be on the remote. */
-    fun unpushedCommits(): Outcome<Int, GitIoFailure> = git("unpushed commits") {
-        RevWalk(repository).use { walk ->
-            repository.resolve(Constants.HEAD)?.let { walk.markStart(walk.parseCommit(it)) }
-            repository.resolve(trackingRef(branch))?.let { walk.markUninteresting(walk.parseCommit(it)) }
-            walk.count()
-        }
+    /**
+     * Commits what wasn't yet, also when this fails later. [exclusive] is free while this waits for the remote, the
+     * PIN or a touch, so entries can be saved then. They are in this sync or the next.
+     */
+    override suspend fun sync(): Outcome<SyncResult, SyncError> = sync.run()
+
+    override fun unpushedCommits(): Outcome<Int, GitIoFailure> = git("unpushed commits") {
+        countCommits(repository, repository.resolve(Constants.HEAD), repository.resolve(trackingRef(branch)))
     }
 
     override fun close() = repository.close()
@@ -146,7 +153,7 @@ class GitStoreRepository private constructor(
 
                 // Not cancellable, or a clone could be left in place without anyone having been given it.
                 return withContext(NonCancellable) {
-                    withContext(Dispatchers.IO) { complete(temp, url, directory, identity, access) }
+                    withContext(Dispatchers.IO) { complete(temp, remote, directory, identity, access) }
                 }
             } finally {
                 withContext(NonCancellable) {
@@ -174,7 +181,7 @@ class GitStoreRepository private constructor(
                     .ifError { return it.err() }
                 val url = repository.config.getString(REMOTE_SECTION, ORIGIN, "url")
                     ?: return NotAClone("There is no remote called origin.").err()
-                val _ = RemoteUrl.parse(url).ifError { return it.err() }
+                val remote = RemoteUrl.parse(url).ifError { return it.err() }
 
                 git("open") {
                     removeLocks(directory)
@@ -187,7 +194,7 @@ class GitStoreRepository private constructor(
                 InterruptedIntegration(repository, repository.isWorkTreeCaseInsensitive).finish()
                     .ifError { return it.err() }
                 opened = true
-                return GitStoreRepository(directory, repository, branch, identity, access).ok()
+                return GitStoreRepository(directory, repository, branch, identity, remote, access).ok()
             } finally {
                 if (!opened) repository.close()
             }
@@ -204,7 +211,7 @@ class GitStoreRepository private constructor(
         /** Checks out what was fetched into [temp], and moves it to [directory]. */
         private fun complete(
             temp: Path,
-            url: String,
+            remote: RemoteUrl,
             directory: Path,
             identity: CommitIdentity,
             access: GitAccess,
@@ -213,7 +220,7 @@ class GitStoreRepository private constructor(
                 build(temp).use { repository ->
                     // Detached when no branch is at the remote's HEAD.
                     val branch = branchOf(repository).ifError { return RemoteHasNoBranch.err() }
-                    repository.config.setString(REMOTE_SECTION, ORIGIN, "url", url)
+                    repository.config.setString(REMOTE_SECTION, ORIGIN, "url", remote.toUrl())
                     repository.config.save()
                     writeSettings(repository, branch)
                     val tree = repository.resolve("${Constants.HEAD}^{tree}")
@@ -238,7 +245,7 @@ class GitStoreRepository private constructor(
                 } catch (_: FileAlreadyExistsException) {
                     return CloneTargetNotEmpty.err()
                 }
-                GitStoreRepository(directory, build(directory), branch, identity, access)
+                GitStoreRepository(directory, build(directory), branch, identity, remote, access)
             }
         }
 
@@ -393,7 +400,7 @@ class GitStoreRepository private constructor(
         /** These take precedence over any `.gitattributes`. Entries are binary, also when armored. */
         private const val ATTRIBUTES = "* -filter\n*.gpg -text -filter\n"
 
-        /** The temp files of `PasswordStore`, for other git tools. [StoreTreeIterator] ignores them here. */
-        private const val EXCLUDE = ".*.tmp-*\n"
+        /** The temp files of `PasswordStore` and JGit, for other git tools. [StoreTreeIterator] ignores them here. */
+        private const val EXCLUDE = ".*.tmp-*\n._*[0-9].tmp\n"
     }
 }

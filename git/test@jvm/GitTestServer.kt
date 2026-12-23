@@ -48,6 +48,10 @@ class GitTestServer(
     @Volatile
     var beforeCommand: (String) -> Unit = {}
 
+    /** Changes how a push is received, such as with a hook. */
+    @Volatile
+    var configureReceive: ReceivePack.() -> Unit = {}
+
     private val connectionCount = AtomicInteger()
     private val authenticationCount = AtomicInteger()
     private val server = SshServer.setUpDefaultServer()
@@ -106,7 +110,8 @@ class GitTestServer(
                 }
                 when (service) {
                     "git-upload-pack" -> UploadPack(repository).upload(inputStream, outputStream, errorStream)
-                    "git-receive-pack" -> ReceivePack(repository).receive(inputStream, outputStream, errorStream)
+                    "git-receive-pack" ->
+                        ReceivePack(repository).apply(configureReceive).receive(inputStream, outputStream, errorStream)
                     else -> return onExit(127)
                 }
                 onExit(0)

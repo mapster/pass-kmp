@@ -18,6 +18,7 @@ import org.eclipse.jgit.lib.ObjectInserter
 import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.RefUpdate
 import org.eclipse.jgit.lib.Repository
+import org.eclipse.jgit.revwalk.RevWalk
 import org.eclipse.jgit.treewalk.TreeWalk
 import java.io.IOException
 import java.io.UncheckedIOException
@@ -112,6 +113,14 @@ internal fun replaceIndex(repository: Repository, tree: ObjectId) {
     }
     force(repository.indexFile.toPath())
 }
+
+/** How many commits [from] has that [notIn] doesn't. */
+internal fun countCommits(repository: Repository, from: ObjectId?, notIn: ObjectId?): Int =
+    RevWalk(repository).use { walk ->
+        if (from != null) walk.markStart(walk.parseCommit(from))
+        if (notIn != null) walk.markUninteresting(walk.parseCommit(notIn))
+        walk.count()
+    }
 
 /** A file in a git tree. */
 internal data class TreeFile(val path: String, val id: ObjectId, val mode: FileMode)

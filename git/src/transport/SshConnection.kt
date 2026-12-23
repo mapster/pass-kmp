@@ -93,7 +93,8 @@ class GitAccess(
 
 /**
  * Runs [block] with a callback that makes JGit's commands use one SSH connection to [remote], so that several commands
- * cost one signature. The connection is opened by the first command that needs it and closed however this ends.
+ * cost one signature. The connection is opened by the first command that needs it and closed however this ends. It
+ * stays open while [block] is suspended between commands.
  *
  * The callback decides where the commands go: [remote] is asked for its own path, whatever URL JGit was given.
  *
@@ -104,7 +105,7 @@ class GitAccess(
 internal suspend fun <T> withSshConnection(
     remote: RemoteUrl,
     access: GitAccess,
-    block: (TransportConfigCallback) -> T,
+    block: suspend (TransportConfigCallback) -> T,
 ): Outcome<T, RemoteError> {
     GitEnvironment.install()
     val signers = access.credentials.sshSigners(remote)
@@ -161,7 +162,7 @@ private class SshConnection(
     private var closed = false
     private var connecting: ConnectFuture? = null
 
-    // Only used by the thread that runs JGit.
+    // Only used by the coroutine that runs JGit.
     private var attempted = false
     private var session: ClientSession? = null
     private var lastChannel: ChannelExec? = null

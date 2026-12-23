@@ -53,7 +53,7 @@ sealed interface SshIdentityError
  *     RemoteUnreachable | UnknownHostKey | HostKeyChanged | AuthenticationRejected | RemoteRejected | GitIoFailure |
  *     CardFailure
  */
-sealed interface RemoteError : CloneError
+sealed interface RemoteError : CloneError, SyncError
 
 /**
  * Future: typealias CloneError =
@@ -65,7 +65,10 @@ sealed interface CloneError
 sealed interface OpenError
 
 /** Future: typealias IntegrateError = GitIoFailure | UnrepresentableNames */
-sealed interface IntegrateError
+sealed interface IntegrateError : SyncError
+
+/** Future: typealias SyncError = RemoteError | IntegrateError | RemoteHistoryRewritten */
+sealed interface SyncError
 
 // Store leaves.
 
@@ -183,6 +186,14 @@ data class UnrepresentableNames(val paths: List<String>) : CloneError, Integrate
 
 /** The directory doesn't hold a clone made by the app. [detail] says what is missing. */
 data class NotAClone(val detail: String) : OpenError
+
+// Sync leaves.
+
+/**
+ * The remote no longer has commits that it had before: its branch was replaced, or set back. Nothing was taken over from
+ * it, and nothing was pushed. Every sync ends like this until the remote has them again, or the user makes a new clone.
+ */
+data object RemoteHistoryRewritten : SyncError
 
 /** Why the card can't be reached, with user-facing copy. Not an error leaf; carried by [CardUnavailable]. */
 enum class CardUnavailableReason(val userMessage: String) {

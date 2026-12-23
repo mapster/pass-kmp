@@ -46,6 +46,7 @@ class ErrorsReflectionTest {
         RemoteHasNoBranch::class.java,
         UnrepresentableNames::class.java,
         NotAClone::class.java,
+        RemoteHistoryRewritten::class.java,
     )
 
     private val errorsPackage = "no.rosbach.pass.core.errors"
