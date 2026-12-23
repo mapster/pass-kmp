@@ -25,12 +25,14 @@ import kotlin.io.encoding.Base64
 
 /**
  * An SSH server in this process, on a free port of 127.0.0.1. It serves one bare repository, created in [directory] with
- * the default branch [branch], to whoever has [acceptedKey]. It has a host key of each type, the same for all servers.
+ * the default branch [branch], to whoever has [acceptedKey]. It has a host key of each of [keyTypes], and servers share
+ * the key of a type.
  */
 class GitTestServer(
     directory: Path,
     @Volatile var acceptedKey: SshPublicKey?,
     branch: String = "main",
+    keyTypes: List<String> = hostKeyTypes,
 ) : AutoCloseable {
     /** The repository, for looking at it and changing it from the server's side. */
     val repository: Repository
@@ -59,7 +61,7 @@ class GitTestServer(
         repository = FileRepositoryBuilder().setGitDir(directory.toFile()).build()
         server.host = "127.0.0.1"
         server.port = 0
-        server.keyPairProvider = KeyPairProvider.wrap(hostKeyPairs)
+        server.keyPairProvider = KeyPairProvider.wrap(hostKeyPairs.filter { it.public.toSsh().type in keyTypes })
         server.setPublickeyAuthenticator { _, key, _ -> key.toSsh() == acceptedKey }
         server.setCommandFactory { _, command -> GitCommand(command) }
         server.addSessionListener(object : SessionListener {
@@ -74,7 +76,7 @@ class GitTestServer(
         server.start()
     }
 
-    /** The server's key of [type], as a client that doesn't know it would be told. */
+    /** The key of [type], as a client that doesn't know this server would be told. */
     fun hostKey(type: String): UnknownHostKey {
         val key = hostKeyPairs.map { it.public.toSsh() }.single { it.type == type }
         return UnknownHostKey(remote.host, remote.port, key.base64, key.fingerprint)
@@ -115,7 +117,7 @@ class GitTestServer(
     }
 
     companion object {
-        /** The types of the host keys. */
+        /** All the types there are host keys of. */
         val hostKeyTypes = listOf("ssh-ed25519", "ecdsa-sha2-nistp256", "ssh-rsa")
 
         private val hostKeyPairs: List<KeyPair> by lazy {

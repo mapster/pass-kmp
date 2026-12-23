@@ -191,12 +191,20 @@ class SshConnectionTest {
     }
 
     @Test
-    fun `a server without a key of the known type is RemoteRejected before the signer is used`() = runBlocking {
-        val otherType = SshPublicKey("AAAAE2VjZHNhLXNoYTItbmlzdHA1MjE=")
-        val key = server.hostKey("ssh-rsa").copy(key = otherType.base64, fingerprint = otherType.fingerprint)
-        knownHosts.trust(key).throwIfError()
+    fun `a host key replaced by one of another type is HostKeyChanged, and the signer is not used`() = runBlocking {
+        for (known in GitTestServer.hostKeyTypes) {
+            for (current in GitTestServer.hostKeyTypes - known) {
+                val directory = directory.resolve("$known-$current.git")
+                GitTestServer(directory, identity.publicKey, keyTypes = listOf(current)).use { other ->
+                    knownHosts.trust(other.hostKey(known)).throwIfError()
 
-        assertIs<RemoteRejected>(assertIs<Outcome.Err<*>>(lsRemote()).error)
+                    val fingerprint = other.hostKey(current).fingerprint
+                    val expected = HostKeyChanged("127.0.0.1", other.remote.port, fingerprint)
+                    assertEquals(expected.err(), lsRemote(other.remote), "$known replaced by $current")
+                    assertEquals(0, other.authentications)
+                }
+            }
+        }
         assertEquals(0, pinRequests)
     }
 

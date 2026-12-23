@@ -186,7 +186,7 @@ private class SshConnection(
     private fun isolatedClient(): SshClient = SshClient.setUpDefaultClient().apply {
         hostConfigEntryResolver = HostConfigEntryResolver.EMPTY
         keyIdentityProvider = KeyIdentityProvider.EMPTY_KEYS_PROVIDER
-        // Its own algorithms, since the client's are limited to the types of the host key.
+        // Its own algorithms, since the client's are for the host key.
         userAuthFactories = listOf(UserAuthPublicKeyFactory(USER_SIGNATURES))
         agentFactory = SignerAgentFactory(agent)
         setServerKeyVerifier { _, _, key -> isTrusted(key) }
@@ -201,7 +201,6 @@ private class SshConnection(
         val start = TimeSource.Monotonic.markNow()
         val knownTypes = access.knownHosts.keyTypes(remote.host, remote.port).ifError { fail(it) }
         client.signatureFactories = hostSignatures(knownTypes)
-        if (client.signatureFactories.isEmpty()) fail(rejected("The trusted host key is of an unsupported type"))
 
         val address = InetSocketAddress(remote.host, remote.port)
         if (address.isUnresolved) fail(RemoteUnreachable(remote.host))
@@ -368,11 +367,12 @@ private class ExecProcess(private val channel: ChannelExec, private val timeout:
 }
 
 /**
- * The algorithms to ask the server's host key in. When the host is known, only those for [knownTypes], so that the
- * server presents a key that can be compared. Never SHA-1, nor certificates, which only a CA could vouch for.
+ * The algorithms to ask for the server's host key in, by preference. Those for [knownTypes] come first, so that a server
+ * that still has a known key presents that one. The others follow, so that a key of another type is seen, and reported
+ * as changed. Never SHA-1, nor certificates, which only a CA could vouch for.
  */
 private fun hostSignatures(knownTypes: Set<String>): List<NamedFactory<Signature>> =
-    HOST_SIGNATURES.filter { knownTypes.isEmpty() || KeyUtils.getCanonicalKeyType(it.name) in knownTypes }
+    HOST_SIGNATURES.sortedByDescending { KeyUtils.getCanonicalKeyType(it.name) in knownTypes }
 
 private val HOST_SIGNATURES: List<NamedFactory<Signature>> = listOf(
     BuiltinSignatures.ed25519,
