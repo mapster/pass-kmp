@@ -79,6 +79,61 @@ class PasswordStoreTest {
     }
 
     @Test
+    fun `list skips names with control characters`() {
+        assumeFalse(isWindows())
+        for (path in listOf("a.gpg", "a\nb.gpg", "a\u2028b.gpg", "\u001B[31m/b.gpg")) file(path)
+
+        assertEquals(listOf(name("a")), store.list().throwIfError())
+    }
+
+    // A power loss can't be tested, only which directories are synced to disk, and that it is after the change.
+
+    private val synced = mutableListOf<String>()
+
+    /** Notes each directory that is synced, relative to the root, with the names in it at the time. */
+    private val syncingStore = PasswordStore(root) { directory ->
+        val names = directory.toFile().list().orEmpty().filterNot { ".tmp-" in it }.sorted()
+        synced += "${root.relativize(directory)}: ${names.joinToString()}"
+    }
+
+    private fun assertSynced(vararg expected: String) {
+        assertEquals(expected.toList(), synced)
+        synced.clear()
+    }
+
+    @Test
+    fun `write syncs the directory, and those that have a new one in them`() {
+        syncingStore.write(name("a/b/x"), Ciphertext(byteArrayOf(1))).throwIfError()
+        assertSynced(": a", "a: b", "a/b: x.gpg")
+
+        syncingStore.write(name("a/b/y"), Ciphertext(byteArrayOf(1))).throwIfError()
+        assertSynced("a/b: x.gpg, y.gpg")
+    }
+
+    @Test
+    fun `delete syncs the directory that is left`() {
+        file("a/b/x.gpg")
+        file("a/b/y.gpg")
+        file("z.gpg")
+
+        syncingStore.delete(name("a/b/x")).throwIfError()
+        assertSynced("a/b: y.gpg")
+        syncingStore.delete(name("a/b/y")).throwIfError()
+        assertSynced(": z.gpg")
+    }
+
+    @Test
+    fun `move syncs both directories`() {
+        file("a/b/x.gpg")
+        file("a/y.gpg")
+
+        syncingStore.move(name("a/b/x"), name("c/x")).throwIfError()
+
+        // The new place first, as the entry should rather be in both than in none.
+        assertSynced(": a, c", "c: x.gpg", "a: y.gpg")
+    }
+
+    @Test
     fun `unicode and space names round-trip through write, list and read`() {
         val names = listOf(name("personal/ærøy.no"), name("personal/my bank #2"), name("personal/example.com:8080"))
         names.forEachIndexed { i, n -> store.write(n, Ciphertext(byteArrayOf(i.toByte(), 42))).throwIfError() }

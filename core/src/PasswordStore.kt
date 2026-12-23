@@ -35,7 +35,12 @@ import java.util.UUID
  * outside the store through symlinks, and never follow an entry file that is a symlink. [root] itself may be a symlink.
  * On POSIX, new entry files are `0600` and new directories `0700`, as with `pass`.
  */
-class PasswordStore(val root: Path) {
+class PasswordStore internal constructor(
+    val root: Path,
+    /** Called with a directory after something in it was created, moved or deleted. Tests replace it. */
+    private val syncDirectory: (Path) -> Unit,
+) {
+    constructor(root: Path) : this(root, ::forceDirectory)
 
     /** All entries, sorted. Dot-leading paths, non-`.gpg` files, symlinks and invalid names are skipped. */
     fun list(): Outcome<List<EntryName>, StoreIoFailure> = io("list") {
@@ -89,22 +94,17 @@ class PasswordStore(val root: Path) {
         } finally {
             Files.deleteIfExists(temp)
         }
-        forceDirectory(target.parent)
-    }
-
-    /** Makes a move into [dir] durable. Best effort: not every system supports it, such as Windows. */
-    private fun forceDirectory(dir: Path) {
-        try {
-            FileChannel.open(dir, StandardOpenOption.READ).use { it.force(true) }
-        } catch (_: IOException) {
-            // The entry is in place; only its survival of a power loss right now is less certain.
-        }
+        syncDirectory(target.parent)
     }
 
     /** Creates the missing ones of [dir] and its parents. Throws `IOException`; only call inside [io]. */
     private fun createPrivateDirectories(dir: Path) {
         // Some JDK versions refuse an existing directory that is a symlink, such as a symlinked root.
-        if (!Files.isDirectory(dir)) Files.createDirectories(dir, *ownerOnly("rwx------"))
+        if (Files.isDirectory(dir)) return
+        val missing = generateSequence(dir) { it.parent }.takeWhile { Files.notExists(it) }.toList()
+        Files.createDirectories(dir, *ownerOnly("rwx------"))
+        // Or a power loss could take a new directory, and the entry in it, which git would see as a deletion.
+        for (created in missing.reversed()) created.parent?.let(syncDirectory)
     }
 
     /** Creation attributes for these POSIX [permissions]; none on a filesystem without them. */
@@ -118,7 +118,8 @@ class PasswordStore(val root: Path) {
     /** Deletes the entry, then any parent directories left empty (never [root]). */
     fun delete(name: EntryName): Outcome<Unit, StoreAccessError> {
         val path = pathOf(name, "delete").ifError { return it.err() }
-        return io("delete", notFoundAs(name)) { Files.delete(path) }.map { removeEmptyParents(path) }
+        return io("delete", notFoundAs(name)) { Files.delete(path) }
+            .map { syncDirectory(removeEmptyParents(path)) }
     }
 
     /** Renames [from] to [to], refusing to overwrite. Parents of [from] left empty are removed. */
@@ -138,7 +139,11 @@ class PasswordStore(val root: Path) {
             // No REPLACE_EXISTING. This narrows, but does not close, the race with a target created since the check
             // above: on POSIX the JDK checks and then calls rename(2), which overwrites.
             Files.move(source, target)
-        }.map { removeEmptyParents(source) }
+        }.map {
+            // The new place first: after a power loss, the entry should rather be in both than in neither.
+            syncDirectory(target.parent)
+            syncDirectory(removeEmptyParents(source))
+        }
     }
 
     /** Recipients from the nearest `.gpg-id` at or above the entry's directory. */
@@ -228,19 +233,20 @@ class PasswordStore(val root: Path) {
     /**
      * Best-effort: deletes directories left empty above [path], stopping at the first non-empty one, a symlink or
      * [root]. Runs after the primary operation has succeeded, so an `IOException` here just stops the cleanup and
-     * never turns that success into a failure.
+     * never turns that success into a failure. Returns the nearest directory that is left.
      */
-    private fun removeEmptyParents(path: Path) {
+    private fun removeEmptyParents(path: Path): Path {
         var dir = path.parent
-        while (dir != null && dir != root && dir.startsWith(root)) {
-            if (Files.isSymbolicLink(dir)) return // deleting it would remove the link, whatever it leads to
+        while (dir != root && dir.startsWith(root)) {
+            if (Files.isSymbolicLink(dir)) return dir // deleting it would remove the link, whatever it leads to
             try {
                 Files.delete(dir)
             } catch (_: IOException) {
-                return // not empty (DirectoryNotEmptyException), already gone, or not permitted: leave it
+                return dir // not empty (DirectoryNotEmptyException), already gone, or not permitted: leave it
             }
             dir = dir.parent
         }
+        return dir
     }
 
     /** The recipients in [file], without comments, as `pass` reads it. Throws `IOException`; only call inside [io]. */
@@ -294,4 +300,16 @@ internal fun resolveInside(root: Path, relative: String): Path? {
     }
     val inside = path.toAbsolutePath().normalize().startsWith(root.toAbsolutePath().normalize())
     return if (inside) path else null
+}
+
+/**
+ * Makes what was created, moved or deleted in [dir] durable. Best effort: not every system supports it, such as
+ * Windows.
+ */
+private fun forceDirectory(dir: Path) {
+    try {
+        FileChannel.open(dir, StandardOpenOption.READ).use { it.force(true) }
+    } catch (_: IOException) {
+        // The change is made; only its survival of a power loss right now is less certain.
+    }
 }

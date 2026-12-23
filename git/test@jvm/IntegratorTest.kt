@@ -475,6 +475,38 @@ class IntegratorTest {
     }
 
     @Test
+    fun `a submodule, or a git repository in a directory, is no uncommitted change`() {
+        val submodule = RemoteFile("sub", "any".encodeToByteArray(), FileMode.GITLINK)
+        start(file("a.gpg", "a"), file("dir/b.gpg", "b"), submodule)
+        Git.init().setDirectory(target.resolve("dir").toFile()).call().close()
+        for (step in 1..2) {
+            repository.commitFiles("remote", file("a.gpg", "a$step"), file("dir/b.gpg", "b$step"), submodule)
+            assertDone(1)
+            assertEquals(remote, head)
+            assertEquals("a$step" to "b$step", disk()["a.gpg"] to disk()["dir/b.gpg"])
+            Git.init().setDirectory(target.resolve("sub").toFile()).call().close()
+        }
+    }
+
+    @Test
+    fun `the remote can add, change and remove a submodule`() {
+        start(file("a.gpg", "a"))
+        fun submodule(id: String) = RemoteFile("sub", id.encodeToByteArray(), FileMode.GITLINK)
+        for (files in listOf(listOf(submodule("1")), listOf(submodule("2")), emptyList())) {
+            repository.commitFiles("remote", file("a.gpg", "a"), *files.toTypedArray())
+
+            assertDone(1)
+
+            assertEquals(remote, head)
+            tryCommit().throwIfError()
+            assertEquals(remote, head, "nothing is left to commit")
+        }
+        // The directory is an ordinary one from now on.
+        local("sub/b.gpg" to "b")
+        assertEquals(mapOf("a.gpg" to "a", "sub/b.gpg" to "b"), files(head))
+    }
+
+    @Test
     fun `names differing only in case`() {
         start(file("a.gpg", "a"))
         remote("Example.com.gpg" to "1", "example.com.gpg" to "2")

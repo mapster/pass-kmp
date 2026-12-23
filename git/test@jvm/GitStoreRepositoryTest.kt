@@ -551,6 +551,81 @@ class GitStoreRepositoryTest {
         assertEquals(1, outside.listDirectoryEntries().size)
     }
 
+    /** The modes of what is in the last commit, by path. */
+    private fun Git.modes(): Map<String, FileMode> =
+        files(repository, repository.resolve("HEAD^{tree}")).associate { it.path to it.mode }
+
+    @Test
+    fun `an entry saved over a symbolic link is committed as a file`() = runBlocking {
+        val links = listOf("changed.gpg", "kept.gpg", "touched.gpg")
+            .map { RemoteFile(it, "elsewhere".encodeToByteArray(), FileMode.SYMLINK) }
+        server.repository.commitFiles("main", *links.toTypedArray())
+
+        clone().use { store ->
+            target.resolve("changed.gpg").writeText("entry")
+            target.resolve("touched.gpg").writeText("elsewhere") // the same content, with a new time
+            store.commit("Edit an entry")
+            assertEquals(1.ok(), store.unpushedCommits())
+            store.commit("Nothing")
+            assertEquals(1.ok(), store.unpushedCommits())
+        }
+
+        val expected = mapOf(
+            "changed.gpg" to FileMode.REGULAR_FILE, "kept.gpg" to FileMode.SYMLINK, "touched.gpg" to FileMode.SYMLINK,
+        )
+        assertEquals(expected, inspect { modes() })
+        assertEquals("entry", inspect { repository.blob("changed.gpg").decodeToString() })
+        assertClean()
+    }
+
+    @Test
+    fun `entries in a directory with a git repository of its own are committed`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        clone().use { store ->
+            Git.init().setDirectory(target.resolve("team").toFile()).call().close()
+            target.resolve("empty/.git").createDirectories()
+            target.resolve("worktree").createDirectory().resolve(".git").writeText("gitdir: elsewhere\n")
+            val added = listOf("team/a.gpg", "team/deep/b.gpg", "empty/c.gpg", "worktree/d.gpg")
+            for (path in added) target.resolve(path).apply { parent.createDirectories() }.writeText("entry")
+
+            store.commit("Add entries")
+
+            val expected = (added + "example.com.gpg").associateWith { FileMode.REGULAR_FILE }
+            assertEquals(expected, inspect { modes() })
+            store.commit("Nothing")
+            assertEquals(1.ok(), store.unpushedCommits())
+            target.resolve("team/a.gpg").deleteExisting()
+            store.commit("Remove an entry")
+            assertEquals(expected - "team/a.gpg", inspect { modes() })
+        }
+    }
+
+    @Test
+    fun `a submodule from the remote stays as it is`() = runBlocking {
+        val submodule = RemoteFile("sub", "any".encodeToByteArray(), FileMode.GITLINK)
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"), submodule)
+        fun link() = inspect { files(repository, repository.resolve("HEAD^{tree}")).single { it.path == "sub" } }
+
+        clone().use { store ->
+            val original = link()
+            assertEquals(FileMode.GITLINK, original.mode)
+            store.commit("Nothing")
+            assertEquals(0.ok(), store.unpushedCommits())
+
+            target.resolve("a.gpg").writeText("new")
+            store.commit("Add an entry")
+            assertEquals(original, link())
+
+            // As when another git program has checked it out.
+            Git.init().setDirectory(target.resolve("sub").toFile()).call().close()
+            store.commit("Nothing")
+            assertEquals(1.ok(), store.unpushedCommits())
+            target.resolve("b.gpg").writeText("new")
+            store.commit("Add an entry")
+            assertEquals(original, link())
+        }
+    }
+
     @Test
     fun `hooks in the clone are not run`() = runBlocking {
         server.repository.commitFiles("main", file("example.com.gpg", "entry"))

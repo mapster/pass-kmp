@@ -39,6 +39,20 @@ class EntryNameTest {
     }
 
     @Test
+    fun `control characters and line separators are rejected, and not repeated in the reason`() {
+        for (char in listOf('\u0000', '\n', '\r', '\t', '\u001B', '\u007F', '\u0085', '\u009F', '\u2028', '\u2029')) {
+            for (raw in listOf("a${char}b", "$char/a", "a/b$char", ".a$char", "a\\$char")) {
+                val code = char.code.toString(16)
+                val error = (EntryName.parse(raw) as? Outcome.Err)?.error ?: fail("accepted U+$code")
+                assertEquals(raw, error.raw)
+                assertTrue(char !in error.reason, "U+$code is in the reason")
+            }
+        }
+        // Others that can't be seen are for whoever shows the name.
+        assertEquals("a\u202Eb\u00A0c", EntryName.parse("a\u202Eb\u00A0c").throwIfError().path)
+    }
+
+    @Test
     fun `spaces, punctuation and unicode are accepted`() {
         assertEquals("personal/my bank #2", EntryName.parse("personal/my bank #2").throwIfError().path)
         assertEquals("personal/ærøy.no", EntryName.parse("personal/ærøy.no").throwIfError().path)

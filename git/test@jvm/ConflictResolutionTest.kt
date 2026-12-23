@@ -235,7 +235,7 @@ class ConflictResolutionTest {
 
         assertEquals(Synced(1, 2).ok(), mine.resolve(path to REMOTE))
 
-        assertEquals("Resolve sync conflict.\n\nKeep remote bad Keep local [31mx.", commit().fullMessage)
+        assertEquals("Resolve sync conflict.\n\nKeep remote bad Keep local [31mx .gpg.", commit().fullMessage)
         assertEquals("remote", mine.files[path])
     }
 
