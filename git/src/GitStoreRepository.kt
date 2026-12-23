@@ -22,6 +22,7 @@ import no.rosbach.pass.git.transport.withSshConnection
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.api.errors.GitAPIException
 import org.eclipse.jgit.api.errors.JGitInternalException
+import org.eclipse.jgit.dircache.DirCache
 import org.eclipse.jgit.dircache.DirCacheCheckout
 import org.eclipse.jgit.dircache.InvalidPathException
 import org.eclipse.jgit.lib.CommitBuilder
@@ -35,7 +36,9 @@ import org.eclipse.jgit.revwalk.RevWalk
 import org.eclipse.jgit.storage.file.FileRepositoryBuilder
 import org.eclipse.jgit.util.FS
 import java.io.IOException
+import java.io.UncheckedIOException
 import java.nio.channels.FileChannel
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
@@ -45,6 +48,7 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.FileAttribute
 import java.nio.file.attribute.PosixFilePermissions
+import java.security.MessageDigest
 import java.util.UUID
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
@@ -171,8 +175,9 @@ class GitStoreRepository private constructor(
         }
 
         /**
-         * Opens the clone in [directory]. Settings that are missing are written again, and locks left by a crash are
-         * removed. What isn't a clone made by [clone] is an error, and left alone.
+         * Opens the clone in [directory]. Settings that are missing are written again, locks left by a crash are
+         * removed, and a damaged index is replaced. The files of the store are left as they are. What isn't a clone
+         * made by [clone] is an error, and left alone.
          */
         fun open(
             directory: Path,
@@ -193,6 +198,7 @@ class GitStoreRepository private constructor(
                 git("open") {
                     removeLocks(directory)
                     writeSettings(repository, branch)
+                    if (!isIndexReadable(repository)) rebuildIndex(repository)
                 }.ifError { return it.err() }
                 opened = true
                 return GitStoreRepository(directory, repository, branch, identity, access).ok()
@@ -330,6 +336,48 @@ class GitStoreRepository private constructor(
         }
 
         /**
+         * Whether git can use the index, however out of date. The checksum comes first, since JGit trusts the number of
+         * entries in a damaged index, and could run out of memory. Git may leave the checksum out, as zeros.
+         */
+        private fun isIndexReadable(repository: Repository): Boolean = try {
+            val content = Files.readAllBytes(repository.indexFile.toPath())
+            val checksumAt = content.size - Constants.OBJECT_ID_LENGTH
+            if (checksumAt < 0) {
+                false
+            } else {
+                val checksum = content.copyOfRange(checksumAt, content.size)
+                val expected = MessageDigest.getInstance("SHA-1").apply { update(content, 0, checksumAt) }.digest()
+                val isIntact = checksum.contentEquals(expected) || checksum.all { it == 0.toByte() }
+                if (isIntact) {
+                    val _ = repository.readDirCache()
+                }
+                isIntact
+            }
+        } catch (_: IOException) {
+            false
+        }
+
+        /**
+         * Replaces the index with what the last commit has, without touching or looking at the working tree. What was
+         * staged is in the working tree too, so the next commit finds it.
+         */
+        private fun rebuildIndex(repository: Repository) {
+            val index = DirCache(repository.indexFile, repository.fs)
+            // Unlike Repository.lockDirCache, this doesn't read the old one.
+            if (!index.lock()) throw IOException("The index is locked")
+            try {
+                val builder = index.builder()
+                repository.newObjectReader().use { reader ->
+                    builder.addTree(ByteArray(0), 0, reader, repository.resolve("${Constants.HEAD}^{tree}"))
+                }
+                if (!builder.commit()) throw IOException("The index could not be replaced")
+            } finally {
+                index.unlock()
+            }
+            force(repository.indexFile.toPath())
+        }
+
+        /**
          * Syncs what JGit wrote into [gitDirectory] before the settings told it to. The objects are left out, as they
          * came in a pack, which JGit always syncs.
          */
@@ -377,6 +425,11 @@ class GitStoreRepository private constructor(
                 return block().ok()
             } catch (e: IOException) {
                 e
+            } catch (e: UncheckedIOException) {
+                // From iterating over Files.walk and Files.list.
+                e.cause ?: e
+            } catch (e: DirectoryIteratorException) {
+                e.cause ?: e
             } catch (e: GitAPIException) {
                 e
             } catch (e: JGitInternalException) {

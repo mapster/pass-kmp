@@ -37,6 +37,8 @@ import org.eclipse.jgit.lib.TreeFormatter
 import org.eclipse.jgit.revwalk.RevCommit
 import org.eclipse.jgit.treewalk.TreeWalk
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assumptions.assumeFalse
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -63,6 +65,7 @@ import kotlin.io.path.readText
 import kotlin.io.path.setPosixFilePermissions
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -590,6 +593,130 @@ class GitStoreRepositoryTest {
         assertClean()
     }
 
+    /**
+     * Runs [block] while [path] has only these POSIX [permissions]. Skips the test where they don't keep us out, as
+     * for root.
+     */
+    private fun withPermissions(path: Path, permissions: String, block: () -> Unit) {
+        assumeTrue("posix" in path.fileSystem.supportedFileAttributeViews())
+        val original = path.getPosixFilePermissions()
+        path.setPosixFilePermissions(PosixFilePermissions.fromString(permissions))
+        try {
+            assumeFalse(Files.isReadable(path) && Files.isExecutable(path))
+            block()
+        } finally {
+            path.setPosixFilePermissions(original)
+        }
+    }
+
+    @Test
+    fun `a directory that can't be read fails the commit, and nothing is staged`() = runBlocking {
+        val tip = server.repository.commitFiles(
+            "main", file("a.gpg", "a"), file("personal/b.gpg", "b"), file("personal/deep/c.gpg", "c"),
+        )
+        clone().use { store ->
+            target.resolve("a.gpg").writeText("edited")
+            val index = target.resolve(".git/index").readBytes()
+            val cases = listOf(
+                "" to "-wx------", // .git can still be reached by its name
+                "personal" to "---------",
+                "personal" to "r--------", // names, but nothing about the files
+                "personal/deep" to "---------",
+            )
+            for ([directory, permissions] in cases) {
+                withPermissions(target.resolve(directory), permissions) {
+                    val result = runBlocking { store.exclusive { commit("Edit an entry") } }
+
+                    val what = "'$directory' $permissions"
+                    assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(result, what).error, what)
+                    assertEquals(tip, inspect { repository.resolve("HEAD") }, what)
+                    assertContentEquals(index, target.resolve(".git/index").readBytes(), what)
+                }
+            }
+
+            store.commit("Edit an entry")
+            assertEquals(1.ok(), store.unpushedCommits())
+        }
+        val expected = mapOf("a.gpg" to "edited", "personal/b.gpg" to "b", "personal/deep/c.gpg" to "c")
+        assertEquals(expected, inspect { repository.files().mapValues { it.value.decodeToString() } })
+    }
+
+    @Test
+    fun `a git directory that can't be read is GitIoFailure`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        clone().close()
+
+        withPermissions(target.resolve(".git/refs/remotes"), "---------") {
+            assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(open()).error)
+        }
+        open().throwIfError().close()
+    }
+
+    @Test
+    fun `open rebuilds a damaged index, and the next commit has what changed`() = runBlocking {
+        val link = RemoteFile("link.gpg", "elsewhere".encodeToByteArray(), FileMode.SYMLINK)
+        server.repository.commitFiles("main", file("a.gpg", "a"), file("b.gpg", "b"), file("kept.gpg", "kept"), link)
+        clone().close()
+        val indexFile = target.resolve(".git/index")
+        val valid = indexFile.readBytes()
+        val random = Random(1)
+        val damages = mapOf<String, () -> Unit>(
+            "empty" to { indexFile.writeBytes(ByteArray(0)) },
+            "garbage" to { indexFile.writeBytes(random.nextBytes(500)) },
+            "zeros" to { indexFile.writeBytes(ByteArray(valid.size)) },
+            "cut short" to { indexFile.writeBytes(valid.copyOf(valid.size / 2)) },
+            // JGit would make room for as many entries as the header says.
+            "garbage after the header" to {
+                indexFile.writeBytes(valid.copyOf(8) + byteArrayOf(0x7F, -1, -1, -1) + random.nextBytes(500))
+            },
+            "one flipped bit" to {
+                indexFile.writeBytes(valid.copyOf().also { it[it.size / 2] = (it[it.size / 2].toInt() xor 1).toByte() })
+            },
+            "missing" to { indexFile.deleteExisting() },
+        )
+        for ([what, damage] in damages) {
+            val tip = inspect { repository.resolve("HEAD") }
+            target.resolve("a.gpg").writeText("edited, $what")
+            target.resolve("new $what.gpg").writeText("new")
+            damage()
+
+            open().throwIfError().use { store ->
+                assertEquals(tip, inspect { repository.resolve("HEAD") }, what)
+                assertEquals("edited, $what", target.resolve("a.gpg").readText())
+                val status = inspect { status().call() }
+                assertEquals(setOf("a.gpg"), status.modified, what)
+                assertEquals(setOf("new $what.gpg"), status.untracked, what)
+                assertEquals(emptySet(), status.added + status.changed + status.removed + status.missing, what)
+
+                store.commit("Edit an entry")
+            }
+
+            assertClean()
+            inspect {
+                assertEquals("edited, $what", repository.blob("a.gpg").decodeToString())
+                assertEquals("new", repository.blob("new $what.gpg").decodeToString())
+                TreeWalk.forPath(repository, link.path, repository.resolve("HEAD^{tree}")).use {
+                    assertEquals(FileMode.SYMLINK, it.getFileMode(0), what)
+                }
+            }
+        }
+        assertEquals(damages.size, inspect { commits().size } - 1)
+    }
+
+    @Test
+    fun `open keeps an index that is only out of date`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        clone().close()
+        target.resolve("example.com.gpg").writeText("edited")
+        target.resolve("staged.gpg").writeText("new")
+        inspect { add().addFilepattern("staged.gpg").call() }
+        val index = target.resolve(".git/index").readBytes()
+
+        open().throwIfError().close()
+
+        assertContentEquals(index, target.resolve(".git/index").readBytes())
+    }
+
     @Test
     fun `open continues with an existing clone`() = runBlocking {
         server.repository.commitFiles("main", file("example.com.gpg", "entry"))
@@ -715,7 +842,7 @@ class GitStoreRepositoryTest {
     }
 
     @Test
-    fun `open refuses an origin that isn't SSH`() = runBlocking {
+    fun `open refuses an origin that isn't SSH`() = runBlocking<Unit> {
         server.repository.commitFiles("main", file("example.com.gpg", "entry"))
         clone().close()
         inspect {
