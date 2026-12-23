@@ -44,6 +44,8 @@ Default test run: `./kotlin test -p jvm`.
 
 See [KEEP-0462: Rich errors](https://github.com/Kotlin/KEEP/blob/main/proposals/KEEP-0462-rich-errors.md).
 
+- **Positional destructuring uses square brackets**: `val [key, value] = pair`, `for ([i, line] in lines.withIndex())`,
+  `{ [name, ring] -> … }`. Not parentheses.
 - **Kotlin style: idiomatic Kotlin, with expected errors as values, shaped for KEEP-0462 rich errors**
   (`T | E` unions). Every rule below exists so the later migration is mechanical:
   - Expected, recoverable failures are **returned** as `Outcome<T, E>`, never thrown. Value type first, as in
