@@ -12,6 +12,7 @@ import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.pin.Pin
+import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -37,13 +38,14 @@ class OpenPgpCardTest {
         return tagBytes + len + value
     }
 
-    /** Application Related Data: serial 0000ABCD, dec fp 11…11, auth fp zero, RSA 4096 decryption key, 3 retries. */
-    private fun applicationRelatedData(): ByteArray {
+    /** Application Related Data: serial 0000ABCD, dec fp 11…11, RSA 4096 decryption, RSA 3072 authentication, 3 retries. */
+    private fun applicationRelatedData(authenticationFingerprint: ByteArray = ByteArray(20)): ByteArray {
         val aid = bytes(0xD2, 0x76, 0x00, 0x01, 0x24, 0x01, 0x03, 0x04, 0x00, 0x06, 0x00, 0x00, 0xAB, 0xCD, 0x00, 0x00)
-        val fingerprints = ByteArray(20) { 0x22 } + ByteArray(20) { 0x11 } + ByteArray(20)
+        val fingerprints = ByteArray(20) { 0x22 } + ByteArray(20) { 0x11 } + authenticationFingerprint
         val discretionary =
             tlv(0xC1, bytes(0x01, 0x08, 0x00, 0x00, 0x20, 0x00)) +
                 tlv(0xC2, bytes(0x01, 0x10, 0x00, 0x00, 0x20, 0x00)) +
+                tlv(0xC3, bytes(0x01, 0x0C, 0x00, 0x00, 0x20, 0x00)) +
                 tlv(0xC4, bytes(0x00, 0x7F, 0x7F, 0x7F, 0x03, 0x00, 0x03)) +
                 tlv(0xC5, fingerprints)
         return tlv(0x6E, tlv(0x4F, aid) + tlv(0x5F52, bytes(0x00, 0x73, 0x00, 0x00, 0xE0, 0x05, 0x90, 0x00)) + tlv(0x73, discretionary))
@@ -79,19 +81,42 @@ class OpenPgpCardTest {
         assertEquals(4096, info.decryptionRsaModulusBits)
         assertEquals(3, info.userPinRetriesLeft)
         assertEquals(0x1111111111111111L, info.decryptionKeyId)
+        assertNull(info.authenticationKeyId)
         transport.assertExhausted()
+    }
+
+    @Test
+    fun `info reports the authentication key apart from the decryption key`() {
+        transport.expect(getDataApdu, applicationRelatedData(ByteArray(20) { 0x33 }), 0x9000)
+        val info = card.info().throwIfError()
+
+        assertEquals(Fingerprint("33".repeat(20)), info.authenticationFingerprint)
+        assertEquals(0x3333333333333333L, info.authenticationKeyId)
+        assertEquals(3072, info.authenticationRsaModulusBits)
+        assertEquals(0x1111111111111111L, info.decryptionKeyId)
+        assertEquals(4096, info.decryptionRsaModulusBits)
+    }
+
+    @Test
+    fun `info with truncated RSA attributes is MalformedCardData`() {
+        for (tag in listOf(0xC2, 0xC3)) {
+            val discretionary = tlv(tag, bytes(0x01, 0x08)) + tlv(0xC4, ByteArray(7)) + tlv(0xC5, ByteArray(60))
+            transport.expect(getDataApdu, tlv(0x6E, tlv(0x4F, ByteArray(16)) + tlv(0x73, discretionary)), 0x9000)
+            assertIs<MalformedCardData>(assertIs<Outcome.Err<*>>(card.info()).error)
+        }
     }
 
     @Test
     fun `info reports non-RSA decryption key as null modulus and zero fingerprint as null key id`() {
         val aid = ByteArray(16).also { it[13] = 1 }
         val c5 = ByteArray(60)
-        val blob = tlv(0x6E, tlv(0x4F, aid) + tlv(0x73, tlv(0xC2, bytes(0x12, 0x2B, 0x06)) + tlv(0xC4, bytes(0, 0, 0, 0, 0, 0, 0)) + tlv(0xC5, c5)))
+        val blob = tlv(0x6E, tlv(0x4F, aid) + tlv(0x73, tlv(0xC2, bytes(0x12, 0x2B, 0x06)) + tlv(0xC3, bytes(0x16, 0x2B, 0x06)) + tlv(0xC4, bytes(0, 0, 0, 0, 0, 0, 0)) + tlv(0xC5, c5)))
         transport.expect(getDataApdu, blob, 0x9000)
         val info = card.info().throwIfError()
 
         assertEquals("00000001", info.serial)
         assertNull(info.decryptionRsaModulusBits)
+        assertNull(info.authenticationRsaModulusBits)
         assertNull(info.decryptionFingerprint)
         assertNull(info.decryptionKeyId)
         assertEquals(0, info.userPinRetriesLeft)
@@ -251,5 +276,69 @@ class OpenPgpCardTest {
     fun `decipher maps a failing status word to CardStatusError`() {
         transport.expect(bytes(0x00, 0x2A, 0x80, 0x86, 0x00, 0x00, 0x01, 0xAA, 0x00, 0x00), 0x6982)
         assertEquals(CardStatusError(0x6982).err(), card.decipher(bytes(0xAA)))
+    }
+
+    /** GENERATE ASYMMETRIC KEY PAIR for the authentication key. */
+    private val readAuthenticationKeyApdu =
+        bytes(0x00, 0x47, 0x81, 0x00, 0x00, 0x00, 0x02, 0xA4, 0x00, 0x00, 0x00)
+
+    @Test
+    fun `readAuthenticationKey parses modulus and exponent`() {
+        // P1 = 81 reads the public key. 80 would replace the key on the card with a new one.
+        assertEquals(0x81.toByte(), readAuthenticationKeyApdu[2])
+        // The top bit is set, so this also checks that the modulus is read as unsigned.
+        val modulus = ByteArray(256) { (it + 0x80).toByte() }
+        val response = tlv(0x7F49, tlv(0x81, modulus) + tlv(0x82, bytes(0x01, 0x00, 0x01)))
+        val first = response.copyOfRange(0, 200)
+        val rest = response.copyOfRange(200, response.size)
+        transport.expect(readAuthenticationKeyApdu, first, 0x6100 or rest.size)
+        transport.expect(bytes(0x00, 0xC0, 0x00, 0x00, rest.size), rest, 0x9000)
+
+        assertEquals(
+            RsaPublicKey(BigInteger(1, modulus), BigInteger.valueOf(65537)).ok(),
+            card.readAuthenticationKey(),
+        )
+        transport.assertExhausted()
+    }
+
+    @Test
+    fun `readAuthenticationKey without a modulus is MalformedCardData`() {
+        val exponent = tlv(0x82, bytes(0x01, 0x00, 0x01))
+        val incomplete = listOf(
+            tlv(0x7F49, exponent),
+            tlv(0x7F49, tlv(0x81, ByteArray(0)) + exponent),
+            tlv(0x7F49, tlv(0x81, ByteArray(256) { 1 })),
+            // An elliptic curve key.
+            tlv(0x7F49, tlv(0x86, ByteArray(32) { 1 })),
+            ByteArray(0),
+        )
+        for (response in incomplete) {
+            transport.expect(readAuthenticationKeyApdu, response, 0x9000)
+            assertIs<MalformedCardData>(assertIs<Outcome.Err<*>>(card.readAuthenticationKey()).error, response.hex())
+        }
+        transport.assertExhausted()
+    }
+
+    @Test
+    fun `readAuthenticationKey maps a failing status word to CardStatusError`() {
+        transport.expect(readAuthenticationKeyApdu, 0x6A88)
+        assertEquals(CardStatusError(0x6A88).err(), card.readAuthenticationKey())
+    }
+
+    @Test
+    fun `internalAuthenticate sends the DigestInfo and returns the signature`() {
+        // The size of a SHA-512 DigestInfo.
+        val digestInfo = ByteArray(83) { (it * 7).toByte() }
+        val signature = ByteArray(256) { it.toByte() }
+        val expected = bytes(0x00, 0x88, 0x00, 0x00, 0x00, 0x00, 0x53) + digestInfo + bytes(0x00, 0x00)
+        transport.expect(expected, signature, 0x9000)
+        assertContentEquals(signature, card.internalAuthenticate(digestInfo).throwIfError())
+        transport.assertExhausted()
+    }
+
+    @Test
+    fun `internalAuthenticate maps a failing status word to CardStatusError`() {
+        transport.expect(bytes(0x00, 0x88, 0x00, 0x00, 0x00, 0x00, 0x01, 0xAA, 0x00, 0x00), 0x6982)
+        assertEquals(CardStatusError(0x6982).err(), card.internalAuthenticate(bytes(0xAA)))
     }
 }

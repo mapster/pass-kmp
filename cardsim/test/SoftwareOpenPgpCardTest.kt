@@ -11,20 +11,25 @@ import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.card.OpenPgpCard
 import no.rosbach.pass.crypto.card.PinReference
+import no.rosbach.pass.crypto.card.RsaPublicKey
 import no.rosbach.pass.crypto.pin.Pin
 import org.bouncycastle.crypto.encodings.PKCS1Encoding
 import org.bouncycastle.crypto.engines.RSAEngine
 import org.bouncycastle.crypto.params.ParametersWithRandom
+import org.bouncycastle.crypto.params.RSAKeyParameters
 import org.bouncycastle.openpgp.PGPPublicKey
 import org.bouncycastle.openpgp.PGPSignature
 import org.bouncycastle.openpgp.operator.bc.BcPGPContentVerifierBuilderProvider
 import org.bouncycastle.openpgp.operator.bc.BcPGPKeyConverter
+import java.security.KeyFactory
+import java.security.MessageDigest
 import java.security.SecureRandom
+import java.security.Signature
+import java.security.spec.RSAPublicKeySpec
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -46,8 +51,10 @@ class SoftwareOpenPgpCardTest {
         assertEquals("0000ABCD", info.serial)
         assertEquals(Fingerprint.of(sharedKey.encryptionKey().fingerprint), info.decryptionFingerprint)
         assertEquals(sharedKey.encryptionKeyId, info.decryptionKeyId)
-        assertNotNull(info.authenticationFingerprint)
+        assertEquals(Fingerprint.of(sharedKey.authenticationKey().fingerprint), info.authenticationFingerprint)
+        assertEquals(sharedKey.authenticationKey().keyID, info.authenticationKeyId)
         assertEquals(2048, info.decryptionRsaModulusBits)
+        assertEquals(2048, info.authenticationRsaModulusBits)
         assertEquals(3, info.userPinRetriesLeft)
     }
 
@@ -106,6 +113,55 @@ class SoftwareOpenPgpCardTest {
         assertEquals(CardStatusError(0x6A80).err(), card.decipher(ByteArray(10)))
         assertEquals(CardStatusError(0x6A80).err(), card.decipher(ByteArray(257)))
         assertEquals(CardStatusError(0x6A80).err(), card.decipher(byteArrayOf(0) + ByteArray(256) { -1 }))
+    }
+
+    @Test
+    fun `the authentication key is readable without a PIN`() {
+        val public = BcPGPKeyConverter().getPublicKey(sharedKey.authenticationKey()) as RSAKeyParameters
+
+        assertEquals(RsaPublicKey(public.modulus, public.exponent).ok(), card.readAuthenticationKey())
+        // 81 reads the public key; 80 would generate a new key.
+        assertEquals("00478100", sim.transmitted.single().copyOf(4).toHexString())
+    }
+
+    @Test
+    fun `INTERNAL AUTHENTICATE without VERIFY is refused`() {
+        assertEquals(CardStatusError(0x6982).err(), card.internalAuthenticate(sha512DigestInfo(byteArrayOf(1))))
+    }
+
+    @Test
+    fun `INTERNAL AUTHENTICATE after VERIFY makes a PKCS 1 signature`() {
+        val message = "example".encodeToByteArray()
+        verify("123456").throwIfError()
+
+        val signature = card.internalAuthenticate(sha512DigestInfo(message)).throwIfError()
+
+        val public = BcPGPKeyConverter().getPublicKey(sharedKey.authenticationKey()) as RSAKeyParameters
+        val verifier = Signature.getInstance("SHA512withRSA")
+        verifier.initVerify(
+            KeyFactory.getInstance("RSA").generatePublic(RSAPublicKeySpec(public.modulus, public.exponent)),
+        )
+        verifier.update(message)
+        assertTrue(verifier.verify(signature))
+    }
+
+    @Test
+    fun `INTERNAL AUTHENTICATE of more than 40 percent of the modulus is refused`() {
+        verify("123456").throwIfError()
+        // 40 % of 256 bytes is 102.4.
+        assertEquals(256, card.internalAuthenticate(ByteArray(102)).throwIfError().size)
+        assertEquals(CardStatusError(0x6A80).err(), card.internalAuthenticate(ByteArray(103)))
+    }
+
+    @Test
+    fun `a card without an authentication key answers 6A88`() {
+        val key = TestKeys.rsa(bits = 1024, withAuthenticationSubkey = false)
+        val card = OpenPgpCard(SoftwareOpenPgpCard(key))
+        card.verifyPin(Pin("123456".toCharArray()), PinReference.USER).throwIfError()
+
+        assertNull(card.info().throwIfError().authenticationKeyId)
+        assertEquals(CardStatusError(0x6A88).err(), card.readAuthenticationKey())
+        assertEquals(CardStatusError(0x6A88).err(), card.internalAuthenticate(sha512DigestInfo(byteArrayOf(1))))
     }
 
     @Test
@@ -193,6 +249,14 @@ class SoftwareOpenPgpCardTest {
     }
 
     private fun TestKey.encryptionKey(): PGPPublicKey = publicRing.getPublicKey(encryptionKeyId)
+
+    /** The ring holds the primary key, the encryption subkey and the authentication subkey, in that order. */
+    private fun TestKey.authenticationKey(): PGPPublicKey = publicRing.publicKeys.asSequence().last()
+
+    /** The DER prefix of a SHA-512 `DigestInfo` (RFC 8017, section 9.2), and the hash of [message]. */
+    private fun sha512DigestInfo(message: ByteArray): ByteArray =
+        "3051300d060960864801650304020305000440".hexToByteArray() +
+            MessageDigest.getInstance("SHA-512").digest(message)
 
     private fun TestKey.bindings(): List<PGPSignature> = verified(PGPSignature.SUBKEY_BINDING)
 

@@ -62,7 +62,7 @@ class PassDecryptor(
 
         return session.withUnlockedCard(recipients.map { it.keyId }.toSet(), PinPurpose.DECRYPT) { card, info ->
             decryptWith(card, info, recipients)
-        }
+        }.ifError { return it.err() }
     }
 
     /** Whether [ciphertext] is integrity protected, by MDC or AEAD, judging by the type of its data packet. */

@@ -11,6 +11,7 @@ import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKeys
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.CardFailure
 import no.rosbach.pass.core.errors.CardStatusError
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason
@@ -22,6 +23,7 @@ import no.rosbach.pass.core.errors.PinTooLong
 import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.map
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.crypto.card.CardTransport
 import no.rosbach.pass.crypto.card.ResponseApdu
@@ -37,7 +39,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 class CardSessionTest {
     private val events: MutableList<String> = Collections.synchronizedList(mutableListOf())
@@ -89,7 +93,7 @@ class CardSessionTest {
     private suspend fun CardSession.run(accept: Set<Long> = accepted) =
         withUnlockedCard(accept, PinPurpose.DECRYPT) { _, info ->
             events += "block"
-            info.serial.ok()
+            info.serial
         }
 
     @Test
@@ -140,6 +144,98 @@ class CardSessionTest {
         assertEquals(0, verifyCommands())
         assertTrue(card.closed)
         pins.assertZeroed()
+    }
+
+    @Test
+    fun `AUTHENTICATE matches the authentication key, not the decryption key`() = runBlocking {
+        val pins = RecordingPinProvider("123456")
+        val session = session(pins)
+        val authenticate: suspend (Long) -> Outcome<String, CardFailure> = { keyId ->
+            session.withUnlockedCard(setOf(keyId), PinPurpose.AUTHENTICATE) { _, info -> info.serial }
+        }
+
+        val encryptionHexId = testKey.encryptionKeyId.toHexString(HexFormat.UpperCase)
+        val authenticationHexId = authenticationKeyId.toHexString(HexFormat.UpperCase)
+        assertEquals(
+            NoMatchingKey(listOf(encryptionHexId), authenticationHexId).err(),
+            authenticate(testKey.encryptionKeyId),
+        )
+        assertEquals(0, verifyCommands())
+        assertTrue(card.closed)
+
+        assertEquals("0000ABCD".ok(), authenticate(authenticationKeyId))
+        assertEquals(List(2) { PinPurpose.AUTHENTICATE }, pins.requests.map { it.purpose })
+        pins.assertZeroed()
+    }
+
+    @Test
+    fun `DECRYPT does not match the authentication key`() = runBlocking {
+        val result = session(RecordingPinProvider("123456")).run(accept = setOf(authenticationKeyId))
+
+        assertIs<NoMatchingKey>(assertIs<Outcome.Err<*>>(result).error)
+        assertEquals(0, verifyCommands())
+    }
+
+    @Test
+    fun `the PIN unlocks the authentication key`() = runBlocking {
+        val signature = session(RecordingPinProvider("123456"))
+            .withUnlockedCard(setOf(authenticationKeyId), PinPurpose.AUTHENTICATE) { openPgpCard, _ ->
+                openPgpCard.internalAuthenticate(ByteArray(51) { 1 })
+            }.throwIfError().throwIfError()
+
+        assertEquals(TEST_KEY_BITS / 8, signature.size)
+    }
+
+    @Test
+    fun `a wrong PIN while authenticating drops the cached PIN`() = runBlocking {
+        val cache = CachingPinProvider(RecordingPinProvider("123456"), PinCachePolicy.UntilCleared)
+        val session = session(cache)
+        assertEquals("0000ABCD".ok(), session.run())
+        assertTrue(cache.isCached)
+        connector.card = SoftwareOpenPgpCard(testKey, pin = "654321")
+
+        val result = session.withUnlockedCard(setOf(authenticationKeyId), PinPurpose.AUTHENTICATE) { _, _ ->
+            fail("The block must not run")
+        }
+
+        assertEquals(WrongPin(2).err(), result)
+        assertFalse(cache.isCached)
+    }
+
+    @Test
+    fun `withCard asks for no PIN and closes the card`() = runBlocking {
+        val key = session(RecordingPinProvider("123456")).withCard { openPgpCard, info ->
+            events += "block"
+            assertEquals("0000ABCD", info.serial)
+            openPgpCard.readAuthenticationKey()
+        }.throwIfError().throwIfError()
+
+        assertEquals(TEST_KEY_BITS, key.modulus.bitLength())
+        assertEquals(listOf("open", "block", "close"), events)
+        assertEquals(0, verifyCommands())
+    }
+
+    @Test
+    fun `withCard reports a missing card, and closes the card when the block throws`(): Unit = runBlocking {
+        val session = session(RecordingPinProvider("123456"))
+
+        assertFailsWith<CancellationException> { session.withCard<Unit> { _, _ -> throw CancellationException() } }
+        assertTrue(card.closed)
+
+        connector.card = null
+        assertEquals(CardUnavailable(CardUnavailableReason.NO_CARD).err(), session.withCard { _, info -> info.serial })
+    }
+
+    @Test
+    fun `withCard waits for a session that is using the card`() = runBlocking {
+        val session = session(RecordingPinProvider("123456"))
+
+        val unlocked = async(Dispatchers.Default) { session.run() }
+        while ("pin" !in events) delay(1)
+        session.withCard { _, _ -> events += "read" }.throwIfError()
+
+        assertEquals("0000ABCD".ok(), unlocked.await())
+        assertEquals(listOf("pin", "open", "block", "close", "open", "read", "close"), events)
     }
 
     @Test
@@ -389,7 +485,8 @@ class CardSessionTest {
             openPgpCard.decipher(ByteArray(129))
         }
 
-        assertEquals(CardUnavailable(CardUnavailableReason.REMOVED).err(), result)
+        // The block's own outcome is its result, not the session's.
+        assertEquals(CardUnavailable(CardUnavailableReason.REMOVED).err().ok(), result)
         assertTrue(card.closed)
         pins.assertZeroed()
     }
@@ -419,5 +516,8 @@ class CardSessionTest {
 
     private companion object {
         val testKey = TestKeys.rsa(bits = TEST_KEY_BITS)
+
+        /** The ring holds the primary key, the encryption subkey and the authentication subkey, in that order. */
+        val authenticationKeyId: Long = testKey.publicRing.publicKeys.asSequence().last().keyID
     }
 }

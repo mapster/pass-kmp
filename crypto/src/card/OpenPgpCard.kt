@@ -15,6 +15,7 @@ import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.map
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.crypto.pin.Pin
+import java.math.BigInteger
 
 /** The password a VERIFY command checks: PW1 in mode 81 (signing) or 82 (decryption and other operations). */
 enum class PinReference(val p2: Byte) { SIGN(0x81.toByte()), USER(0x82.toByte()) }
@@ -25,12 +26,23 @@ data class CardInfo(
     val decryptionFingerprint: Fingerprint?,
     val authenticationFingerprint: Fingerprint?,
     val decryptionRsaModulusBits: Int?,
+    /** Null when the algorithm isn't RSA. A card can report an algorithm for a slot without a key. */
+    val authenticationRsaModulusBits: Int?,
     val userPinRetriesLeft: Int,
 ) {
     /** The decryption key's ID: the last 8 bytes of its v4 fingerprint. */
     val decryptionKeyId: Long?
-        get() = decryptionFingerprint?.hex?.takeLast(16)?.hexToLong()
+        get() = decryptionFingerprint?.keyId
+
+    /** The authentication key's ID, derived like [decryptionKeyId]. */
+    val authenticationKeyId: Long?
+        get() = authenticationFingerprint?.keyId
+
+    private val Fingerprint.keyId: Long get() = hex.takeLast(16).hexToLong()
 }
+
+/** An RSA public key as the card reports it. */
+data class RsaPublicKey(val modulus: BigInteger, val exponent: BigInteger)
 
 /**
  * The OpenPGP card application (v3.4) over a [CardTransport]. Reference:
@@ -111,12 +123,43 @@ class OpenPgpCard(private val transport: CardTransport) {
      */
     fun decipher(cipherDo: ByteArray): Outcome<ByteArray, CardIoError> {
         require(cipherDo.size in 1..0xFFFF) { "PSO:DECIPHER data must be 1 to 65535 bytes" }
-        val apdu = byteArrayOf(0x00, INS_PSO, 0x80.toByte(), 0x86.toByte()) +
-            byteArrayOf(0x00, (cipherDo.size shr 8).toByte(), cipherDo.size.toByte()) +
-            cipherDo +
-            byteArrayOf(0x00, 0x00)
-        return exchangeOk(apdu)
+        return exchangeOk(extendedApdu(INS_PSO, 0x80.toByte(), 0x86.toByte(), cipherDo))
     }
+
+    /**
+     * Reads the public half of the authentication key, which needs no PIN. The command is GENERATE ASYMMETRIC KEY
+     * PAIR, where P1 = `81` only reads the key. **P1 = `80` would replace it with a new one, so it is never sent.**
+     *
+     * A key that isn't RSA is [MalformedCardData]; [CardInfo.authenticationRsaModulusBits] tells them apart.
+     */
+    fun readAuthenticationKey(): Outcome<RsaPublicKey, CardIoError> {
+        val data = exchangeOk(extendedApdu(INS_GENERATE_KEY_PAIR, P1_READ_PUBLIC_KEY, 0x00, AUTHENTICATION_KEY_CRT))
+            .ifError { return it.err() }
+        val publicKey = Tlv.find(data, TAG_PUBLIC_KEY).ifError { return it.err() }
+            ?: return MalformedCardData("Public key (7F49) missing").err()
+        val modulus = Tlv.find(publicKey, TAG_RSA_MODULUS).ifError { return it.err() }
+        if (modulus == null || modulus.isEmpty()) return MalformedCardData("RSA modulus (81) missing").err()
+        val exponent = Tlv.find(publicKey, TAG_RSA_EXPONENT).ifError { return it.err() }
+        if (exponent == null || exponent.isEmpty()) return MalformedCardData("RSA exponent (82) missing").err()
+        return RsaPublicKey(BigInteger(1, modulus), BigInteger(1, exponent)).ok()
+    }
+
+    /**
+     * Signs [digestInfo] with the authentication key (INTERNAL AUTHENTICATE), after [verifyPin] with
+     * [PinReference.USER]. For RSA it is a DER `DigestInfo` of at most 40 % of the modulus length. The card adds the
+     * PKCS#1 v1.5 padding.
+     */
+    fun internalAuthenticate(digestInfo: ByteArray): Outcome<ByteArray, CardIoError> {
+        require(digestInfo.size in 1..0xFFFF) { "INTERNAL AUTHENTICATE data must be 1 to 65535 bytes" }
+        return exchangeOk(extendedApdu(INS_INTERNAL_AUTHENTICATE, 0x00, 0x00, digestInfo))
+    }
+
+    /** An extended-length command with [data] and `Le = 0000`. */
+    private fun extendedApdu(ins: Byte, p1: Byte, p2: Byte, data: ByteArray): ByteArray =
+        byteArrayOf(0x00, ins, p1, p2) +
+            byteArrayOf(0x00, (data.size shr 8).toByte(), data.size.toByte()) +
+            data +
+            byteArrayOf(0x00, 0x00)
 
     /** Like [exchange], but any status other than `9000` is [CardStatusError]. */
     private fun exchangeOk(apdu: ByteArray): Outcome<ByteArray, CardIoError> {
@@ -164,23 +207,24 @@ class OpenPgpCard(private val transport: CardTransport) {
             ?: return MalformedCardData("PW status (C4) missing").err()
         if (status.size < 5) return MalformedCardData("PW status (C4) is ${status.size} bytes").err()
 
-        val decryptionAttributes = Tlv.find(data, TAG_DECRYPTION_ATTRIBUTES).ifError { return it.err() }
-        val rsaBits = if (decryptionAttributes != null && decryptionAttributes.isNotEmpty() &&
-            decryptionAttributes[0] == ALGORITHM_RSA
-        ) {
-            if (decryptionAttributes.size < 3) return MalformedCardData("RSA attributes (C2) truncated").err()
-            ((decryptionAttributes[1].toInt() and 0xFF) shl 8) or (decryptionAttributes[2].toInt() and 0xFF)
-        } else {
-            null
-        }
-
         return CardInfo(
             serial = serial,
             decryptionFingerprint = fingerprints.fingerprintAt(20),
             authenticationFingerprint = fingerprints.fingerprintAt(40),
-            decryptionRsaModulusBits = rsaBits,
+            decryptionRsaModulusBits =
+                rsaModulusBits(data, TAG_DECRYPTION_ATTRIBUTES).ifError { return it.err() },
+            authenticationRsaModulusBits =
+                rsaModulusBits(data, TAG_AUTHENTICATION_ATTRIBUTES).ifError { return it.err() },
             userPinRetriesLeft = status[4].toInt() and 0xFF,
         ).ok()
+    }
+
+    /** The modulus length in the algorithm attributes [tag], or null when they are absent or not for RSA. */
+    private fun rsaModulusBits(data: ByteArray, tag: Int): Outcome<Int?, MalformedCardData> {
+        val attributes = Tlv.find(data, tag).ifError { return it.err() }
+        if (attributes == null || attributes.isEmpty() || attributes[0] != ALGORITHM_RSA) return null.ok()
+        if (attributes.size < 3) return MalformedCardData("RSA attributes (${hexByte(tag)}) truncated").err()
+        return (((attributes[1].toInt() and 0xFF) shl 8) or (attributes[2].toInt() and 0xFF)).ok()
     }
 
     /** A key slot without a key has an all-zero fingerprint, which is null here. */
@@ -203,15 +247,27 @@ class OpenPgpCard(private val transport: CardTransport) {
 
         private const val INS_VERIFY: Byte = 0x20
         private const val INS_PSO: Byte = 0x2A
+        private const val INS_GENERATE_KEY_PAIR: Byte = 0x47
+        private const val INS_INTERNAL_AUTHENTICATE: Byte = 0x88.toByte()
         private const val INS_GET_RESPONSE: Byte = 0xC0.toByte()
+
+        /** Reads the public key. The other value, `80`, generates a new key and destroys the old one. */
+        private const val P1_READ_PUBLIC_KEY: Byte = 0x81.toByte()
 
         private const val TAG_AID = 0x4F
         private const val TAG_DECRYPTION_ATTRIBUTES = 0xC2
+        private const val TAG_AUTHENTICATION_ATTRIBUTES = 0xC3
         private const val TAG_PW_STATUS = 0xC4
         private const val TAG_FINGERPRINTS = 0xC5
         private const val TAG_KDF_ALGORITHM = 0x81
+        private const val TAG_PUBLIC_KEY = 0x7F49
+        private const val TAG_RSA_MODULUS = 0x81
+        private const val TAG_RSA_EXPONENT = 0x82
         private const val ALGORITHM_RSA: Byte = 0x01
         private const val KDF_NONE: Byte = 0x00
+
+        /** The control reference template that selects the authentication key. */
+        private val AUTHENTICATION_KEY_CRT: ByteArray = byteArrayOf(0xA4.toByte(), 0x00)
 
         private val SELECT_OPENPGP: ByteArray =
             byteArrayOf(0x00, 0xA4.toByte(), 0x04, 0x00, 0x06, 0xD2.toByte(), 0x76, 0x00, 0x01, 0x24, 0x01, 0x00)

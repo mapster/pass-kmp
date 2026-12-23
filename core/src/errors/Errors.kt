@@ -76,7 +76,11 @@ data object PinKdfUnsupported : CardFailure
 
 data object PinEntryCancelled : CardFailure
 
-/** None of the message's recipient [messageKeyIds] matches the card's decryption key [cardKeyId]. */
+/**
+ * The card's key [cardKeyId] is not one of [messageKeyIds], the keys that would do. When decrypting, these are the
+ * message's recipients and the card's decryption key. When authenticating, they are the accepted SSH keys and the
+ * card's authentication key. [cardKeyId] is null when the card has no such key.
+ */
 data class NoMatchingKey(val messageKeyIds: List<String>, val cardKeyId: String?) : CardFailure
 
 // Decrypt leaves.

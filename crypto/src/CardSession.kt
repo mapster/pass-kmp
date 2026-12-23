@@ -6,9 +6,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.CardFailure
+import no.rosbach.pass.core.errors.CardIoError
 import no.rosbach.pass.core.errors.CardStatusError
 import no.rosbach.pass.core.errors.CardUnavailable
-import no.rosbach.pass.core.errors.DecryptError
 import no.rosbach.pass.core.errors.MalformedCardData
 import no.rosbach.pass.core.errors.NoMatchingKey
 import no.rosbach.pass.core.errors.PinBlocked
@@ -17,6 +18,7 @@ import no.rosbach.pass.core.errors.PinKdfUnsupported
 import no.rosbach.pass.core.errors.PinTooLong
 import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.ifError
+import no.rosbach.pass.core.ok
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.crypto.card.CardInfo
 import no.rosbach.pass.crypto.card.OpenPgpCard
@@ -28,8 +30,8 @@ import no.rosbach.pass.crypto.pin.PinPurpose
 import no.rosbach.pass.crypto.pin.PinRequest
 
 /**
- * Runs operations on a PIN-verified card. Calls are serialized from PIN request to close, both because there is one
- * card and because a caching [pinProvider] relies on it.
+ * Runs operations on the card, PIN-verified or not. Calls are serialized from PIN request to close, both because there
+ * is one card and because a caching [pinProvider] relies on it.
  */
 class CardSession(private val connector: CardConnector, private val pinProvider: PinProvider) {
     private val mutex = Mutex()
@@ -40,40 +42,66 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
 
     /**
      * Asks for the PIN, opens the card, verifies the PIN and runs [block] on [Dispatchers.IO]. The PIN comes first so
-     * that a phone can prompt before the card is tapped. The card must hold a decryption key in [acceptKeyIds]; an
-     * empty set or the ID 0 (a hidden recipient) accepts any card. An empty PIN counts as cancelled.
+     * that a phone can prompt before the card is tapped. An empty PIN counts as cancelled.
+     *
+     * One of the card's keys must be in [acceptKeyIds]: for [PinPurpose.DECRYPT] its decryption key, and for
+     * [PinPurpose.AUTHENTICATE] its authentication key. An empty set or the ID 0 (a hidden recipient) accepts any
+     * card.
      *
      * The provider is told to drop the PIN when the card answers VERIFY with any error, or reports that the PIN is
      * blocked, so a stale cached PIN costs at most one attempt. A PIN that can't be right, because it is too long or
      * the card wants it hashed, is never sent.
      *
+     * The errors here are about reaching and unlocking the card. A [block] that can fail returns its own [Outcome],
+     * which is passed on as the value.
+     *
      * The PIN is zeroed and the card closed however this ends. [block] must not keep the card, or start another
      * session.
      */
-    suspend fun <T> withUnlockedCard(
+    suspend fun <R> withUnlockedCard(
         acceptKeyIds: Set<Long>,
         purpose: PinPurpose,
-        block: (OpenPgpCard, CardInfo) -> Outcome<T, DecryptError>,
-    ): Outcome<T, DecryptError> = mutex.withLock {
+        block: (OpenPgpCard, CardInfo) -> R,
+    ): Outcome<R, CardFailure> = mutex.withLock {
         val pin = pinProvider.requestPin(PinRequest(purpose, lastKnownRetriesLeft)) ?: return PinEntryCancelled.err()
         pin.use {
             if (pin.chars.isEmpty()) return PinEntryCancelled.err()
             if (pin.chars.utf8Size() > OpenPgpCard.MAX_PIN_BYTES) return PinTooLong.err()
-            withContext(Dispatchers.IO) { unlockAndRun(pin, acceptKeyIds, block) }
+            withContext(Dispatchers.IO) { unlockAndRun(pin, acceptKeyIds, purpose, block) }
         }
     }
 
-    private fun <T> unlockAndRun(
+    /**
+     * Opens whatever card is present and runs [block] on [Dispatchers.IO], without asking for the PIN, so [block] can
+     * only read what the card tells anyone. Otherwise like [withUnlockedCard].
+     */
+    suspend fun <R> withCard(block: (OpenPgpCard, CardInfo) -> R): Outcome<R, CardIoError> = mutex.withLock {
+        withContext(Dispatchers.IO) { openAndRun(block) }
+    }
+
+    private fun <R> openAndRun(block: (OpenPgpCard, CardInfo) -> R): Outcome<R, CardIoError> =
+        connector.open().ifError { return it.err() }.use { transport ->
+            val card = OpenPgpCard(transport)
+            card.select().ifError { return it.err() }
+            val info = card.info().ifError { return it.err() }
+            block(card, info).ok()
+        }
+
+    private fun <R> unlockAndRun(
         pin: Pin,
         acceptKeyIds: Set<Long>,
-        block: (OpenPgpCard, CardInfo) -> Outcome<T, DecryptError>,
-    ): Outcome<T, DecryptError> = connector.open().ifError { return it.err() }.use { transport ->
+        purpose: PinPurpose,
+        block: (OpenPgpCard, CardInfo) -> R,
+    ): Outcome<R, CardFailure> = connector.open().ifError { return it.err() }.use { transport ->
         val card = OpenPgpCard(transport)
         card.select().ifError { return it.err() }
         val info = card.info().ifError { return it.err() }
         lastKnownRetriesLeft = info.userPinRetriesLeft
 
-        val cardKeyId = info.decryptionKeyId
+        val cardKeyId = when (purpose) {
+            PinPurpose.DECRYPT -> info.decryptionKeyId
+            PinPurpose.AUTHENTICATE -> info.authenticationKeyId
+        }
         val anyCard = acceptKeyIds.isEmpty() || WILDCARD_KEY_ID in acceptKeyIds
         if (!anyCard && cardKeyId !in acceptKeyIds) {
             return NoMatchingKey(acceptKeyIds.map(::keyIdHex), cardKeyId?.let(::keyIdHex)).err()
@@ -99,7 +127,7 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
         lastKnownRetriesLeft = null
         pinProvider.pinAccepted(pin)
 
-        block(card, info)
+        block(card, info).ok()
     }
 
     private fun rejected(retriesLeft: Int?) {

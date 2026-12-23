@@ -15,10 +15,12 @@ import org.bouncycastle.crypto.engines.RSAEngine
 import org.bouncycastle.crypto.params.RSAKeyParameters
 import org.bouncycastle.openpgp.PGPPublicKey
 import org.bouncycastle.openpgp.operator.bc.BcPGPKeyConverter
+import java.math.BigInteger
 
 /**
- * A software OpenPGP card holding [key], for tests. It answers `SELECT`, `GET DATA 006E` and `00F9`, `VERIFY 82` and
- * `PSO:DECIPHER` (RSA only). PIN verification lasts until a wrong PIN, [close] or removal.
+ * A software OpenPGP card holding [key], for tests. It answers `SELECT`, `GET DATA 006E` and `00F9`, `VERIFY 82`,
+ * `PSO:DECIPHER`, `INTERNAL AUTHENTICATE` and reading the public authentication key (RSA only). PIN verification lasts
+ * until a wrong PIN, [close] or removal.
  *
  * A wrong PIN is answered with `6982`, as a YubiKey does, or with `63Cx` if [wrongPinReportsRetries]. [kdfDo] is the
  * content of the KDF data object (`F9`), which is absent when null. PINs are compared unhashed whatever it says.
@@ -34,9 +36,8 @@ class SoftwareOpenPgpCard(
     private val pinBytes = pin.encodeToByteArray()
     private val serialBytes = serial.hexToByteArray().also { require(it.size == 4) { "The serial must be 8 hex digits" } }
     private val encryptionKey: PGPPublicKey = key.publicRing.getPublicKey(key.encryptionKeyId)
-    private val privateKey: RSAKeyParameters = BcPGPKeyConverter()
-        .getPrivateKey(key.secretRing.getSecretKey(key.encryptionKeyId).extractPrivateKey(null))
-        .let { requireNotNull(it as? RSAKeyParameters) { "Only RSA encryption keys are supported" } }
+    private val privateKey: RSAKeyParameters = rsaPrivateKey(key.encryptionKeyId)
+    private val authenticationPrivateKey: RSAKeyParameters? = key.authenticationKey?.let { rsaPrivateKey(it.keyID) }
 
     private val log = mutableListOf<ByteArray>()
     private var pinVerified = false
@@ -75,6 +76,9 @@ class SoftwareOpenPgpCard(
             "00ca00f9" -> kdfDo?.let { ResponseApdu(it.copyOf(), SW_OK) } ?: status(SW_REFERENCED_DATA_NOT_FOUND)
             "00200082" -> verify(data)
             "002a8086" -> decipher(data)
+            // Only P1 = 81, which reads the key. 80 would generate a new one, and no test should send it.
+            "00478100" -> readPublicKey(data)
+            "00880000" -> internalAuthenticate(data)
             else -> status(SW_INSTRUCTION_NOT_SUPPORTED)
         }
     }
@@ -108,16 +112,45 @@ class SoftwareOpenPgpCard(
         }
     }
 
+    /** [crt] selects the key. Only the authentication key (`A4`) can be read. */
+    private fun readPublicKey(crt: ByteArray): ResponseApdu {
+        if (!crt.contentEquals(AUTHENTICATION_KEY_CRT)) return status(SW_WRONG_DATA)
+        val public = key.authenticationKey?.let { BcPGPKeyConverter().getPublicKey(it) as RSAKeyParameters }
+            ?: return status(SW_REFERENCED_DATA_NOT_FOUND)
+        val parts = tlv(0x81, public.modulus.toUnsignedByteArray()) + tlv(0x82, public.exponent.toUnsignedByteArray())
+        return ResponseApdu(tlv(0x7F49, parts), SW_OK)
+    }
+
+    /** Signs [data] as given, normally a `DigestInfo`, with PKCS#1 v1.5 type 1 padding. */
+    private fun internalAuthenticate(data: ByteArray): ResponseApdu {
+        val signingKey = authenticationPrivateKey ?: return status(SW_REFERENCED_DATA_NOT_FOUND)
+        if (!pinVerified) return status(SW_SECURITY_STATUS_NOT_SATISFIED)
+        val modulusBytes = (signingKey.modulus.bitLength() + 7) / 8
+        // At most 40 % of the modulus length.
+        if (data.size * 5 > modulusBytes * 2) return status(SW_WRONG_DATA)
+
+        val engine = PKCS1Encoding(RSAEngine())
+        engine.init(true, signingKey)
+        return ResponseApdu(engine.processBlock(data, 0, data.size), SW_OK)
+    }
+
+    private fun rsaPrivateKey(keyId: Long): RSAKeyParameters =
+        BcPGPKeyConverter().getPrivateKey(key.secretRing.getSecretKey(keyId).extractPrivateKey(null))
+            .let { requireNotNull(it as? RSAKeyParameters) { "Only RSA keys are supported" } }
+
     private fun applicationRelatedData(): ByteArray {
         // RID and application, version 3.4, manufacturer 0006 (Yubico), serial, RFU.
         val aid = OPENPGP_AID + byteArrayOf(0x03, 0x04, 0x00, 0x06) + serialBytes + ByteArray(2)
-        val bits = privateKey.modulus.bitLength()
-        val rsaAttributes = byteArrayOf(0x01, (bits shr 8).toByte(), bits.toByte(), 0x00, 0x20, 0x00)
+        // A slot without a key still has attributes: RSA 2048, as on a new YubiKey.
+        val authenticationBits = authenticationPrivateKey?.modulus?.bitLength() ?: 2048
         val pinStatus = byteArrayOf(0x00, 0x7F, 0x7F, 0x7F, userPinRetriesLeft.toByte(), 0x00, 0x03)
         val fingerprints = key.publicRing.publicKey.fingerprint +
             encryptionKey.fingerprint +
             (key.authenticationKey?.fingerprint ?: ByteArray(20))
-        val discretionary = tlv(0xC2, rsaAttributes) + tlv(0xC4, pinStatus) + tlv(0xC5, fingerprints)
+        val discretionary = tlv(0xC2, rsaAttributes(privateKey.modulus.bitLength())) +
+            tlv(0xC3, rsaAttributes(authenticationBits)) +
+            tlv(0xC4, pinStatus) +
+            tlv(0xC5, fingerprints)
         return tlv(0x6E, tlv(0x4F, aid) + tlv(0x73, discretionary))
     }
 
@@ -136,6 +169,18 @@ class SoftwareOpenPgpCard(
 
         val OPENPGP_AID: ByteArray = "d27600012401".hexToByteArray()
 
+        val AUTHENTICATION_KEY_CRT: ByteArray = byteArrayOf(0xA4.toByte(), 0x00)
+
+        /** Algorithm attributes for an RSA key of [bits], with a 32-bit exponent. */
+        fun rsaAttributes(bits: Int): ByteArray =
+            byteArrayOf(0x01, (bits shr 8).toByte(), bits.toByte(), 0x00, 0x20, 0x00)
+
+        /** The big-endian magnitude, without the zero byte that [BigInteger.toByteArray] may add for the sign. */
+        fun BigInteger.toUnsignedByteArray(): ByteArray {
+            val bytes = toByteArray()
+            return if (bytes[0] == 0.toByte()) bytes.copyOfRange(1, bytes.size) else bytes
+        }
+
         fun status(sw: Int) = ResponseApdu(ByteArray(0), sw)
 
         /** The data field of a short or extended APDU, empty when there is none, or null when `Lc` is inconsistent. */
@@ -152,10 +197,15 @@ class SoftwareOpenPgpCard(
             return apdu.copyOfRange(start, start + length)
         }
 
-        /** Encodes one data object. Every object on this card is shorter than 256 bytes. */
+        /** Encodes one data object with a one- or two-byte [tag] and a [value] shorter than 64 KiB. */
         fun tlv(tag: Int, value: ByteArray): ByteArray {
-            val length = if (value.size < 0x80) byteArrayOf(value.size.toByte()) else byteArrayOf(0x81.toByte(), value.size.toByte())
-            return byteArrayOf(tag.toByte()) + length + value
+            val tagBytes = if (tag > 0xFF) byteArrayOf((tag shr 8).toByte(), tag.toByte()) else byteArrayOf(tag.toByte())
+            val length = when {
+                value.size < 0x80 -> byteArrayOf(value.size.toByte())
+                value.size <= 0xFF -> byteArrayOf(0x81.toByte(), value.size.toByte())
+                else -> byteArrayOf(0x82.toByte(), (value.size shr 8).toByte(), value.size.toByte())
+            }
+            return tagBytes + length + value
         }
     }
 }
