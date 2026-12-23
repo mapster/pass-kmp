@@ -22,7 +22,7 @@ sealed interface CardIoError : CardFailure, SshIdentityError
  * Future: typealias CardFailure =
  *     CardIoError | WrongPin | PinBlocked | PinTooLong | PinKdfUnsupported | PinEntryCancelled | NoMatchingKey
  */
-sealed interface CardFailure : DecryptError
+sealed interface CardFailure : DecryptError, RemoteError
 
 /**
  * Future: typealias DecryptError =
@@ -41,6 +41,13 @@ sealed interface WriteEntryError
 
 /** Future: typealias SshIdentityError = CardIoError | NoAuthenticationKey | UnsupportedCardKey */
 sealed interface SshIdentityError
+
+/**
+ * Future: typealias RemoteError =
+ *     RemoteUnreachable | UnknownHostKey | HostKeyChanged | AuthenticationRejected | RemoteRejected | GitIoFailure |
+ *     CardFailure
+ */
+sealed interface RemoteError
 
 // Store leaves.
 
@@ -119,6 +126,30 @@ data class UnsupportedCardKey(val detail: String) : SshIdentityError
  * password.
  */
 data class UnsupportedRemote(val reason: String)
+
+/** A local file that git needs, such as the known hosts or the repository, could not be read or written. */
+data class GitIoFailure(val operation: String, val detail: String) : RemoteError
+
+/** No SSH connection to [host] could be made, or it was lost or went silent. */
+data class RemoteUnreachable(val host: String) : RemoteError
+
+/**
+ * [host] presented a key that hasn't been seen before. Nothing was signed. The user compares the [fingerprint], and
+ * trusting this value makes the next attempt succeed. [key] is the SSH public key in base64.
+ */
+data class UnknownHostKey(val host: String, val port: Int, val key: String, val fingerprint: String) : RemoteError
+
+/**
+ * [host] presented another key than the trusted one, so someone may be intercepting the connection. Nothing was signed.
+ * [fingerprint] is that of the presented key. The app offers no way around this.
+ */
+data class HostKeyChanged(val host: String, val port: Int, val fingerprint: String) : RemoteError
+
+/** [host] doesn't accept any of the SSH keys. */
+data class AuthenticationRejected(val host: String) : RemoteError
+
+/** The server refused the request. [detail] may quote the server, without control characters and cut to length. */
+data class RemoteRejected(val detail: String) : RemoteError
 
 /** Why the card can't be reached, with user-facing copy. Not an error leaf; carried by [CardUnavailable]. */
 enum class CardUnavailableReason(val userMessage: String) {

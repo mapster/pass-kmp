@@ -120,4 +120,44 @@ class ErrorsTest {
         )
         assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
     }
+
+    private fun describe(error: RemoteError): String = when (error) {
+        is RemoteUnreachable -> "RemoteUnreachable"
+        is UnknownHostKey -> "UnknownHostKey"
+        is HostKeyChanged -> "HostKeyChanged"
+        is AuthenticationRejected -> "AuthenticationRejected"
+        is RemoteRejected -> "RemoteRejected"
+        is GitIoFailure -> "GitIoFailure"
+        is CardUnavailable -> "CardUnavailable"
+        is CardStatusError -> "CardStatusError"
+        is MalformedCardData -> "MalformedCardData"
+        is WrongPin -> "WrongPin"
+        PinBlocked -> "PinBlocked"
+        PinTooLong -> "PinTooLong"
+        PinKdfUnsupported -> "PinKdfUnsupported"
+        PinEntryCancelled -> "PinEntryCancelled"
+        is NoMatchingKey -> "NoMatchingKey"
+    }
+
+    @Test
+    fun `exhaustive when over RemoteError covers every leaf`() {
+        val leaves: List<RemoteError> = listOf(
+            RemoteUnreachable("example.com"),
+            UnknownHostKey("example.com", 22, "key", "SHA256:fingerprint"),
+            HostKeyChanged("example.com", 22, "SHA256:fingerprint"),
+            AuthenticationRejected("example.com"),
+            RemoteRejected("detail"),
+            GitIoFailure("read", "detail"),
+            CardUnavailable(CardUnavailableReason.NO_CARD),
+            CardStatusError(0x6982),
+            MalformedCardData("detail"),
+            WrongPin(2),
+            PinBlocked,
+            PinTooLong,
+            PinKdfUnsupported,
+            PinEntryCancelled,
+            NoMatchingKey(listOf("0123456789ABCDEF"), null),
+        )
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
 }
