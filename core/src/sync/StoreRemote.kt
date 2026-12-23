@@ -17,24 +17,34 @@ interface StoreRemote {
     suspend fun sync(): Outcome<SyncResult, SyncError>
 
     /**
-     * Syncs as [sync] does, and settles a conflict with [choices]: whose version to keep of each file, by
-     * [ConflictedFile.path]. The other version stays in the history.
+     * Syncs as [sync] does, and settles a conflict with [choices]: whose version to keep of each file. The other
+     * version stays in the history.
      *
-     * The choices are between the versions that the last [SyncResult.Conflicted] was about. When a file in conflict has
-     * no choice, or either side has changed it since, the result is [SyncResult.Conflicted] again, with what is in
-     * conflict now, and nothing is changed. A choice for a file that isn't in conflict any more is ignored.
+     * A choice is between the two versions in its [ConflictedFile], and only counts when they are what is in conflict
+     * now. When a file in conflict has no choice that counts, the result is [SyncResult.Conflicted] again, with what is
+     * in conflict now, and none of the choices is applied. A choice for a file that isn't in conflict any more is
+     * ignored.
      *
      * A file on one side and a directory of that name on the other are decided together: the file and all that is in
      * the directory need the same choice, and a change to any of them since means that all have to be chosen again.
+     *
+     * The remote can change again before it gets the result. Then the choices have been applied here, and a
+     * [SyncResult.Conflicted] is about what came after them.
      */
-    suspend fun resolve(choices: Map<String, ConflictSide>): Outcome<SyncResult, SyncError>
+    suspend fun resolve(choices: Map<ConflictedFile, ConflictSide>): Outcome<SyncResult, SyncError>
 
     /**
-     * What [side] has in the file at [path], a [ConflictedFile.path] of the last [SyncResult.Conflicted], or null if it
-     * deleted the file. A commit made since makes no difference. A file that isn't in conflict, or is too large for an
-     * entry, is an error. This doesn't ask the remote.
+     * What is in conflict between this device's commits and what the remote had when it was last asked, by path. This
+     * doesn't ask the remote. It reads files, so it doesn't belong on a UI thread.
      */
-    fun conflictVersion(path: String, side: ConflictSide): Outcome<Ciphertext?, GitIoFailure>
+    fun conflicts(): Outcome<List<ConflictedFile>, GitIoFailure>
+
+    /**
+     * What [side] has in [file], or null if it deleted the file. It is the version that [file] was made with, whatever
+     * was committed since. One that is too large for an entry, or that doesn't exist, is an error. This doesn't ask the
+     * remote.
+     */
+    fun conflictVersion(file: ConflictedFile, side: ConflictSide): Outcome<Ciphertext?, GitIoFailure>
 
     /** The commits that aren't known to be on the remote. This doesn't ask the remote. */
     fun unpushedCommits(): Outcome<Int, GitIoFailure>
@@ -48,6 +58,9 @@ sealed interface SyncResult {
      */
     data class Synced(val pulled: Int, val pushed: Int) : SyncResult
 
-    /** Both sides changed these files, to different things. They were left as they are, and nothing was pushed. */
+    /**
+     * Both sides changed these files, to different things. They were left as they are here, and the remote didn't get
+     * this device's commits.
+     */
     data class Conflicted(val files: List<ConflictedFile>) : SyncResult
 }

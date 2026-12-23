@@ -20,6 +20,7 @@ import no.rosbach.pass.core.errors.UnrepresentableNames
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.ConflictSide
+import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.core.sync.StoreHistory
 import no.rosbach.pass.core.sync.StoreRemote
 import no.rosbach.pass.core.sync.SyncResult
@@ -93,11 +94,13 @@ class GitStoreRepository private constructor(
     override suspend fun sync(): Outcome<SyncResult, SyncError> = sync.run()
 
     /** As [sync]. The choice is kept as a merge commit, which the next sync pushes when this one can't. */
-    override suspend fun resolve(choices: Map<String, ConflictSide>): Outcome<SyncResult, SyncError> =
+    override suspend fun resolve(choices: Map<ConflictedFile, ConflictSide>): Outcome<SyncResult, SyncError> =
         sync.resolve(choices)
 
-    override fun conflictVersion(path: String, side: ConflictSide): Outcome<Ciphertext?, GitIoFailure> =
-        sync.conflictVersion(path, side)
+    override fun conflicts(): Outcome<List<ConflictedFile>, GitIoFailure> = sync.conflicts()
+
+    override fun conflictVersion(file: ConflictedFile, side: ConflictSide): Outcome<Ciphertext?, GitIoFailure> =
+        sync.conflictVersion(file, side)
 
     override fun unpushedCommits(): Outcome<Int, GitIoFailure> = git("unpushed commits") {
         countCommits(repository, repository.resolve(Constants.HEAD), repository.resolve(trackingRef(branch)))

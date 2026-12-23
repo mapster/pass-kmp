@@ -17,7 +17,9 @@ import org.eclipse.jgit.api.ResetCommand
 import org.eclipse.jgit.dircache.DirCacheCheckout
 import org.eclipse.jgit.lib.CommitBuilder
 import org.eclipse.jgit.lib.FileMode
+import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.lib.ObjectId
+import org.eclipse.jgit.lib.ObjectInserter
 import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.Repository
 import org.eclipse.jgit.revwalk.RevCommit
@@ -182,12 +184,20 @@ class IntegratorTest {
         return result
     }
 
-    private fun conflicts(): List<ConflictedFile> =
-        assertIs<Integration.Conflicted>(unchanged { integrate() }.throwIfError()).files
+    /** What is in conflict, as integrating finds, and as is found without that. */
+    private fun conflicts(): List<ConflictedFile> {
+        val files = assertIs<Integration.Conflicted>(unchanged { integrate() }.throwIfError()).files
+        val integrator = Integrator(repository, identity, caseInsensitive = false)
+        assertEquals(files.ok(), unchanged { integrator.conflicts(remote) })
+        return files
+    }
 
-    private fun edited(at: Long) = ConflictVersion(deleted = false, Instant.fromEpochSeconds(at))
+    private fun edited(content: String, at: Long): ConflictVersion {
+        val id = ObjectInserter.Formatter().use { it.idFor(Constants.OBJ_BLOB, content.encodeToByteArray()) }
+        return ConflictVersion(id.name, Instant.fromEpochSeconds(at))
+    }
 
-    private fun deleted(at: Long) = ConflictVersion(deleted = true, Instant.fromEpochSeconds(at))
+    private fun deleted(at: Long) = ConflictVersion(id = null, Instant.fromEpochSeconds(at))
 
     private fun assertDone(pulled: Int, result: Outcome<Integration, *> = integrate()) =
         assertEquals(Integration.Done(pulled).ok(), result)
@@ -261,9 +271,12 @@ class IntegratorTest {
         remote(".passkmp/sites.json" to "{2}", "other.gpg" to "other", at = 6_000)
 
         val expected = listOf(
-            ConflictedFile(".passkmp/sites.json", edited(3_000), edited(6_000)),
-            ConflictedFile("a.gpg", edited(2_000), edited(4_000)),
-            ConflictedFile("personal/.gpg-id", edited(3_000), edited(5_000)),
+            ConflictedFile(".passkmp/sites.json", edited("{1}", 3_000), edited("{2}", 6_000)),
+            ConflictedFile("a.gpg", edited("local 2", 2_000), edited("remote", 4_000)),
+            ConflictedFile(
+                "personal/.gpg-id",
+                edited("zero\none\ntwo\nthree\n", 3_000), edited("one\ntwo\nthree\nfour\n", 5_000),
+            ),
         )
         assertEquals(expected, conflicts())
         assertEquals(listOf(null, "a", null), expected.map { it.entry?.path })
@@ -275,7 +288,7 @@ class IntegratorTest {
         local("new.gpg" to "local", at = 1_000)
         remote("new.gpg" to "remote", at = 2_000)
 
-        assertEquals(listOf(ConflictedFile("new.gpg", edited(1_000), edited(2_000))), conflicts())
+        assertEquals(listOf(ConflictedFile("new.gpg", edited("local", 1_000), edited("remote", 2_000))), conflicts())
     }
 
     @Test
@@ -284,7 +297,7 @@ class IntegratorTest {
         local("a.gpg" to null, at = 1_000)
         remote("a.gpg" to "remote", at = 2_000)
 
-        assertEquals(listOf(ConflictedFile("a.gpg", deleted(1_000), edited(2_000))), conflicts())
+        assertEquals(listOf(ConflictedFile("a.gpg", deleted(1_000), edited("remote", 2_000))), conflicts())
     }
 
     @Test
@@ -293,7 +306,7 @@ class IntegratorTest {
         local("a.gpg" to "local", at = 1_000)
         remote("a.gpg" to null, at = 2_000)
 
-        assertEquals(listOf(ConflictedFile("a.gpg", edited(1_000), deleted(2_000))), conflicts())
+        assertEquals(listOf(ConflictedFile("a.gpg", edited("local", 1_000), deleted(2_000))), conflicts())
     }
 
     @Test
@@ -302,7 +315,7 @@ class IntegratorTest {
         local("old.gpg" to null, "new.gpg" to "a", at = 1_000)
         remote("old.gpg" to "remote", at = 2_000)
 
-        assertEquals(listOf(ConflictedFile("old.gpg", deleted(1_000), edited(2_000))), conflicts())
+        assertEquals(listOf(ConflictedFile("old.gpg", deleted(1_000), edited("remote", 2_000))), conflicts())
     }
 
     @Test
@@ -312,9 +325,9 @@ class IntegratorTest {
         remote("name.gpg/deep/one.gpg" to "1", "name.gpg/two.gpg" to "2", at = 2_000)
 
         val expected = listOf(
-            ConflictedFile("name.gpg", edited(1_000), deleted(2_000)),
-            ConflictedFile("name.gpg/deep/one.gpg", deleted(1_000), edited(2_000)),
-            ConflictedFile("name.gpg/two.gpg", deleted(1_000), edited(2_000)),
+            ConflictedFile("name.gpg", edited("file", 1_000), deleted(2_000)),
+            ConflictedFile("name.gpg/deep/one.gpg", deleted(1_000), edited("1", 2_000)),
+            ConflictedFile("name.gpg/two.gpg", deleted(1_000), edited("2", 2_000)),
         )
         assertEquals(expected, conflicts())
     }
@@ -326,8 +339,8 @@ class IntegratorTest {
         remote("name.gpg" to "file", at = 2_000)
 
         val expected = listOf(
-            ConflictedFile("name.gpg", deleted(1_000), edited(2_000)),
-            ConflictedFile("name.gpg/one.gpg", edited(1_000), deleted(2_000)),
+            ConflictedFile("name.gpg", deleted(1_000), edited("file", 2_000)),
+            ConflictedFile("name.gpg/one.gpg", edited("1", 1_000), deleted(2_000)),
         )
         assertEquals(expected, conflicts())
     }
@@ -940,7 +953,7 @@ class IntegratorTest {
                 val conflict = assertIs<Integration.Conflicted>(integrate(tip = theirs).throwIfError())
                 assertEquals(listOf("name.gpg/x.gpg"), conflict.files.map { it.path })
 
-                val resolution = Resolution(mapOf("name.gpg/x.gpg" to side), seen = conflict.groups)
+                val resolution = Resolution(conflict.files.associateWith { side })
                 assertDone(1, Integrator(repository, identity, caseInsensitive = false).integrate(theirs, resolution))
 
                 assertEquals(listOf(ours, theirs), parse(head).parents.map { it.id })

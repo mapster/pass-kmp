@@ -22,7 +22,8 @@ import kotlin.time.Instant
  *
  * [unpushed] is how many commits aren't known to be on the remote. [lastSynced] is when a sync last succeeded, or null
  * if none has since the app started. [lastError] is what the last attempt failed with, or null if it didn't.
- * [conflicts] are the files to choose a side for, with [SyncService.resolve].
+ * [conflicts] are the files to choose a side for, with [SyncService.resolve]. They are as of the last attempt, or of
+ * the start of the app before that.
  */
 data class SyncState(
     val running: Boolean,
@@ -35,7 +36,8 @@ data class SyncState(
 /**
  * Syncs a store with its [remote] when it is due, one sync at a time, and keeps the [state] of it for the UI.
  *
- * The constructor counts the unpushed commits. That reads files, so it doesn't belong on a UI thread.
+ * The constructor counts the unpushed commits and looks for conflicts. That reads files, so it doesn't belong on a UI
+ * thread.
  */
 class SyncService(private val remote: StoreRemote, private val clock: Clock = Clock.System) {
     private val mutableState = MutableStateFlow(
@@ -54,7 +56,7 @@ class SyncService(private val remote: StoreRemote, private val clock: Clock = Cl
     private val counting = Any()
 
     init {
-        refresh()
+        updateAll { it }
     }
 
     /** Syncs now. While another sync runs, this waits for it and then runs its own, for what was written since. */
@@ -70,7 +72,7 @@ class SyncService(private val remote: StoreRemote, private val clock: Clock = Cl
     }
 
     /** Settles the conflicts as [StoreRemote.resolve] does. Otherwise the same as [sync]. */
-    suspend fun resolve(choices: Map<String, ConflictSide>): Outcome<SyncResult, SyncError> =
+    suspend fun resolve(choices: Map<ConflictedFile, ConflictSide>): Outcome<SyncResult, SyncError> =
         attempting.withLock { attempt { remote.resolve(choices) } }
 
     /** Recounts the unpushed commits, after a write. This reads files, so it doesn't belong on a UI thread. */
@@ -94,19 +96,28 @@ class SyncService(private val remote: StoreRemote, private val clock: Clock = Cl
             result = { it.with(outcome, now) }
             return outcome
         } finally {
-            // Also when cancelled, as commits may have been pushed by then.
+            // Also when cancelled, as commits may have been pushed, or a conflict settled, by then.
             withContext(NonCancellable) {
-                withContext(Dispatchers.IO) { recount { result(it).copy(running = false) } }
+                withContext(Dispatchers.IO) { updateAll { result(it).copy(running = false) } }
             }
         }
     }
 
     private fun SyncState.with(outcome: Outcome<SyncResult, SyncError>, now: Instant): SyncState = when (outcome) {
-        is Outcome.Ok -> when (val result = outcome.value) {
-            is SyncResult.Synced -> copy(lastSynced = now, lastError = null, conflicts = emptyList())
-            is SyncResult.Conflicted -> copy(lastError = null, conflicts = result.files)
+        is Outcome.Ok -> when (outcome.value) {
+            is SyncResult.Synced -> copy(lastSynced = now, lastError = null)
+            is SyncResult.Conflicted -> copy(lastError = null)
         }
         is Outcome.Err -> copy(lastError = outcome.error)
+    }
+
+    /**
+     * As [recount], and takes the conflicts from [remote]. An attempt that failed may have settled or found some, so
+     * its result doesn't tell.
+     */
+    private fun updateAll(change: (SyncState) -> SyncState) {
+        val found = remote.conflicts()
+        recount { state -> change(state).copy(conflicts = found.ifError { state.conflicts }) }
     }
 
     /** Counts the unpushed commits, and updates the state with that and [change] at once. */

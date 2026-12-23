@@ -15,6 +15,7 @@ import no.rosbach.pass.core.errors.CloneError
 import no.rosbach.pass.core.errors.UnknownHostKey
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.ConflictSide
+import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.core.sync.SyncResult.Conflicted
 import no.rosbach.pass.core.sync.SyncResult.Synced
 import no.rosbach.pass.core.sync.SyncService
@@ -158,8 +159,8 @@ class StoreSyncEndToEndTest {
         }
 
         /** What [side] has of a file in conflict, decrypted. */
-        suspend fun readVersion(path: String, side: ConflictSide): String {
-            val version: Ciphertext = assertNotNull(repository.conflictVersion(path, side).throwIfError())
+        suspend fun readVersion(file: ConflictedFile, side: ConflictSide): String {
+            val version: Ciphertext = assertNotNull(repository.conflictVersion(file, side).throwIfError())
             return crypto.decrypt(version, allowUnprotected = false).throwIfError()
                 .use { it.bytes.decodeToString() }
         }
@@ -192,11 +193,11 @@ class StoreSyncEndToEndTest {
         val conflict = b.sync.state.value.conflicts.single()
         assertEquals(name, conflict.entry)
         assertEquals("from b\n", b.read(name))
-        assertEquals("from b\n", b.readVersion(conflict.path, ConflictSide.LOCAL))
-        assertEquals("from a\n", b.readVersion(conflict.path, ConflictSide.REMOTE))
+        assertEquals("from b\n", b.readVersion(conflict, ConflictSide.LOCAL))
+        assertEquals("from a\n", b.readVersion(conflict, ConflictSide.REMOTE))
 
         // B's edit and the merge.
-        val resolved = b.sync.resolve(mapOf(conflict.path to ConflictSide.LOCAL))
+        val resolved = b.sync.resolve(mapOf(conflict to ConflictSide.LOCAL))
         assertEquals(Synced(pulled = 1, pushed = 2).ok(), resolved)
         assertEquals(emptyList(), b.sync.state.value.conflicts)
         assertEquals("from b\n", b.read(name))

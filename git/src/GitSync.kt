@@ -14,6 +14,7 @@ import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.map
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.ConflictSide
+import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.core.sync.StoreHistory
 import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.git.transport.GitAccess
@@ -49,27 +50,32 @@ internal class GitSync(
     /** Held for a whole sync, so that they run one after the other. */
     private val mutex = Mutex()
 
-    /** What the last [SyncResult.Conflicted] was about, until it is settled. */
-    @Volatile
-    private var lastConflict: Integration.Conflicted? = null
-
     suspend fun run(): Outcome<SyncResult, SyncError> = run(resolution = null)
 
-    /** As [run], but settles a conflict with [choices], if they are for the versions of [lastConflict]. */
-    suspend fun resolve(choices: Map<String, ConflictSide>): Outcome<SyncResult, SyncError> =
-        // Before waiting for another sync, which may find versions that the user hadn't seen when choosing.
-        run(Resolution(choices, seen = lastConflict?.groups.orEmpty()))
+    /** As [run], but settles a conflict with [choices], if they are for the versions in conflict by then. */
+    suspend fun resolve(choices: Map<ConflictedFile, ConflictSide>): Outcome<SyncResult, SyncError> =
+        run(Resolution(choices))
 
-    /** What [side] had in the file at [path] at the time of [lastConflict], or null if it was deleted. */
-    fun conflictVersion(path: String, side: ConflictSide): Outcome<Ciphertext?, GitIoFailure> =
-        git("read conflict") {
-            val versions = lastConflict?.groups?.values?.firstNotNullOfOrNull { it[path] }
-                ?: return GitIoFailure("read conflict", "the file is not in conflict").err()
-            val id = versions[side] ?: return null.ok()
-            val blob = repository.open(id, Constants.OBJ_BLOB)
+    /** What is in conflict with what the remote had last. */
+    fun conflicts(): Outcome<List<ConflictedFile>, GitIoFailure> {
+        val remoteTip = git("conflicts") { repository.resolve(trackingRef) }.ifError { return it.err() }
+        return if (remoteTip == null) emptyList<ConflictedFile>().ok() else integrator.conflicts(remoteTip)
+    }
+
+    /** What [side] had in [file] when that was in conflict, or null if it was deleted. */
+    fun conflictVersion(file: ConflictedFile, side: ConflictSide): Outcome<Ciphertext?, GitIoFailure> {
+        val version = when (side) {
+            ConflictSide.LOCAL -> file.local
+            ConflictSide.REMOTE -> file.remote
+        }
+        val id = version.id ?: return null.ok()
+        if (!ObjectId.isId(id)) return GitIoFailure("read conflict", "the version is not valid").err()
+        return git("read conflict") {
+            val blob = repository.open(ObjectId.fromString(id), Constants.OBJ_BLOB)
             if (blob.size > MAX_VERSION_BYTES) return GitIoFailure("read conflict", "the file is too large").err()
             Ciphertext(blob.getCachedBytes(MAX_VERSION_BYTES))
         }
+    }
 
     private suspend fun run(resolution: Resolution?): Outcome<SyncResult, SyncError> = mutex.withLock {
         // Before anything that can fail without a network or a card.
@@ -78,11 +84,7 @@ internal class GitSync(
             .ifError { return it.err() }
             .ifError { return it.err() }
         when (integration) {
-            is Integration.Conflicted -> {
-                // Only now, as the caller never gets to see it when this is cancelled.
-                lastConflict = integration
-                SyncResult.Conflicted(integration.files)
-            }
+            is Integration.Conflicted -> SyncResult.Conflicted(integration.files)
             is Integration.Done -> SyncResult.Synced(integration.pulled, pushed)
         }.ok()
     }
@@ -100,7 +102,6 @@ internal class GitSync(
                 is Integration.Conflicted -> return (integration to 0).ok()
                 is Integration.Done -> pulled += integration.pulled
             }
-            lastConflict = null // It is settled here, also when the push fails.
             if (tip == remoteTip) return (Integration.Done(pulled) to 0).ok()
 
             val unpushed = git("sync") { countCommits(repository, tip, notIn = remoteTip) }.ifError { return it.err() }

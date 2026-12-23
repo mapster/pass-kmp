@@ -18,6 +18,7 @@ import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.ConflictSide
 import no.rosbach.pass.core.sync.ConflictSide.LOCAL
 import no.rosbach.pass.core.sync.ConflictSide.REMOTE
+import no.rosbach.pass.core.sync.ConflictVersion
 import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.core.sync.SyncResult.Synced
@@ -44,6 +45,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 /** [mine] is the device where conflicts are resolved. [theirs] is how the changes of others come to the server. */
 class ConflictResolutionTest {
@@ -135,7 +137,7 @@ class ConflictResolutionTest {
     }
 
     private fun version(path: String, side: ConflictSide): Outcome<String?, GitIoFailure> =
-        mine.store.conflictVersion(path, side).map { it?.bytes?.decodeToString() }
+        mine.store.conflictVersion(mine.seen(path), side).map { it?.bytes?.decodeToString() }
 
     @IgnorableReturnValue
     private fun assertFailure(result: Outcome<*, *>) = assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(result).error)
@@ -338,13 +340,57 @@ class ConflictResolutionTest {
     }
 
     @Test
-    fun `without a conflict seen in this process, choices are not used`() = runBlocking<Unit> {
+    fun `a choice for a conflict that was never seen is not used`() = runBlocking<Unit> {
         pushed(A to "remote")
         mine.change(A to "local")
 
         unchanged { assertConflict(mine.resolve(A to REMOTE), A) }
 
         assertEquals(Synced(1, 2).ok(), mine.resolve(A to REMOTE))
+    }
+
+    @Test
+    fun `a choice counts whenever the versions were changed`() = runBlocking<Unit> {
+        pushed(A to "remote")
+        mine.change(A to "local")
+        val file = conflict().single()
+        val [local, remote] = listOf(file.local, file.remote).map { it.copy(changedAt = Instant.fromEpochSeconds(0)) }
+        val same = file.copy(local = local, remote = remote)
+
+        assertEquals(Synced(1, 2).ok(), mine.store.resolve(mapOf(same to REMOTE)))
+    }
+
+    @Test
+    fun `contradicting choices for the same versions are not used`() = runBlocking<Unit> {
+        pushed(A to "remote")
+        mine.change(A to "local")
+        val file = conflict().single()
+        val same = file.copy(local = file.local.copy(changedAt = Instant.fromEpochSeconds(0)))
+
+        unchanged { assertConflict(mine.store.resolve(mapOf(file to LOCAL, same to REMOTE)), A) }
+    }
+
+    @Test
+    fun `conflicts are what the last fetch found, without the network`() = runBlocking<Unit> {
+        assertEquals(emptyList<ConflictedFile>().ok(), mine.store.conflicts())
+        mine.change(A to "local", B to "local", C to "local")
+        pushed(A to "remote", B to null)
+        assertEquals(emptyList<ConflictedFile>().ok(), mine.store.conflicts(), "not fetched yet")
+        val files = conflict()
+        assertEquals(listOf(A, B), files.map { it.path })
+        server.dropConnections()
+        val connections = server.connections
+
+        assertEquals(files.ok(), unchanged { mine.store.conflicts() })
+        mine.change(A to "local 2")
+        val now = mine.store.conflicts().throwIfError()
+        assertEquals(files.map { it.path to it.remote }, now.map { it.path to it.remote })
+        assertNotEquals(files.first().local.id, now.first().local.id)
+        assertEquals(connections, server.connections)
+
+        conflict()
+        assertIs<Synced>(mine.resolve(A to LOCAL, B to REMOTE).throwIfError())
+        assertEquals(emptyList<ConflictedFile>().ok(), mine.store.conflicts())
     }
 
     @Test
@@ -580,31 +626,40 @@ class ConflictResolutionTest {
         conflict()
 
         for ([side, text] in listOf(LOCAL to "local\n", REMOTE to "remote\n")) {
-            val version = checkNotNull(mine.store.conflictVersion(A, side).throwIfError())
+            val version = checkNotNull(mine.store.conflictVersion(mine.seen(A), side).throwIfError())
             crypto.decrypt(version, allowUnprotected = false).throwIfError()
                 .use { assertContentEquals(text.encodeToByteArray(), it.bytes) }
         }
     }
 
     @Test
-    fun `conflictVersion is what the last conflict was about`() = runBlocking<Unit> {
-        assertFailure(mine.store.conflictVersion(A, LOCAL))
+    fun `conflictVersion is what was in conflict when it was seen`() = runBlocking<Unit> {
         pushed(A to "remote", B to null)
         mine.change(A to "local", B to "local", C to "local")
         conflict()
+        val file = mine.seen(A)
         mine.change(A to "local 2")
-        assertNotEquals(serverTip, mine.head)
 
-        assertEquals("local".ok(), version(A, LOCAL))
-        assertEquals("remote".ok(), version(A, REMOTE))
-        assertEquals("local".ok(), version(B, LOCAL))
-        assertEquals(null.ok(), version(B, REMOTE))
-        for (path in listOf(C, ID, "personal", "missing.gpg")) assertFailure(mine.store.conflictVersion(path, LOCAL))
-
-        conflict()
+        repeat(2) {
+            assertEquals("local", mine.store.conflictVersion(file, LOCAL).throwIfError()?.bytes?.decodeToString())
+            assertEquals("remote", mine.store.conflictVersion(file, REMOTE).throwIfError()?.bytes?.decodeToString())
+            assertEquals("local".ok(), version(B, LOCAL))
+            assertEquals(null.ok(), version(B, REMOTE))
+            conflict()
+        }
         assertEquals("local 2".ok(), version(A, LOCAL))
-        assertIs<Synced>(mine.resolve(A to LOCAL, B to LOCAL).throwIfError())
-        assertFailure(mine.store.conflictVersion(A, LOCAL))
+    }
+
+    @Test
+    fun `conflictVersion of an id that isn't one of a version is an error`() = runBlocking<Unit> {
+        val unknown = "0123456789abcdef0123456789abcdef01234567"
+        val commit = mine.head.name
+        for (id in listOf("", "x", "../../config", unknown, unknown.dropLast(1), "$unknown ", commit)) {
+            val version = ConflictVersion(id, Instant.fromEpochSeconds(0))
+            for (side in ConflictSide.entries) {
+                assertFailure(mine.store.conflictVersion(ConflictedFile(A, version, version), side))
+            }
+        }
     }
 
     @Test
@@ -617,8 +672,8 @@ class ConflictResolutionTest {
         mine.change(A to "local", B to "local")
         conflict()
 
-        assertEquals(limit, mine.store.conflictVersion(A, REMOTE).throwIfError()?.bytes?.size)
-        assertFailure(mine.store.conflictVersion(B, REMOTE))
+        assertEquals(limit, mine.store.conflictVersion(mine.seen(A), REMOTE).throwIfError()?.bytes?.size)
+        assertFailure(mine.store.conflictVersion(mine.seen(B), REMOTE))
         assertEquals("local".ok(), version(B, LOCAL))
     }
 

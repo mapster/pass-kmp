@@ -48,38 +48,26 @@ internal sealed interface Integration {
     /** The clone has everything from the remote, [pulled] commits of which are new. */
     data class Done(val pulled: Int) : Integration
 
-    /**
-     * Both sides changed these [files], to different things. Nothing was changed. Each of them is in one of [groups],
-     * which are by the path that both sides changed.
-     */
-    data class Conflicted(val files: List<ConflictedFile>, val groups: Map<String, ConflictGroup>) : Integration
+    /** Both sides changed these [files], to different things. Nothing was changed. */
+    data class Conflicted(val files: List<ConflictedFile>) : Integration
 }
 
-/**
- * Files in conflict that can only be decided together, by path: a file and all that is in the directory of that name on
- * the other side. Any other file is a group of its own.
- */
-internal typealias ConflictGroup = Map<String, ConflictBlobs>
-
-/** What each side has in a file in conflict. Null when it was deleted. */
-internal data class ConflictBlobs(val local: ObjectId?, val remote: ObjectId?) {
-    operator fun get(side: ConflictSide): ObjectId? = when (side) {
-        ConflictSide.LOCAL -> local
-        ConflictSide.REMOTE -> remote
+/** The user's [choices] for files in conflict, each between the versions that the user has seen. */
+internal class Resolution(private val choices: Map<ConflictedFile, ConflictSide>) {
+    /**
+     * The side chosen for all of [group], which is in conflict at [path] now: a file, or a file and all that is in the
+     * directory of that name on the other side. Null when a choice is missing or they differ, and when any file has
+     * been added to the group, changed or gone since the choices were made.
+     */
+    fun sideFor(path: String, group: List<ConflictedFile>): ConflictSide? {
+        // Paths inside one another were in the same group then, also when they aren't any more.
+        val chosen = choices.filterKeys { it.path == path || path in it.path.parents() || it.path in path.parents() }
+        if (chosen.keys.mapTo(HashSet(), ::versions) != group.mapTo(HashSet(), ::versions)) return null
+        return chosen.values.distinct().singleOrNull()
     }
-}
 
-/** The user's [choices] for files in conflict, by path, made when [seen] was in conflict. */
-internal class Resolution(
-    private val choices: Map<String, ConflictSide>,
-    private val seen: Map<String, ConflictGroup>,
-) {
-    /**
-     * The side chosen for all of [group], which is in conflict at [path] now. Null when a choice is missing or they
-     * differ, and when any file has been added to the group, changed or gone since the choices were made.
-     */
-    fun sideFor(path: String, group: ConflictGroup): ConflictSide? =
-        if (seen[path] == group) group.keys.map { choices[it] }.distinct().singleOrNull() else null
+    /** What tells whether a file is the one that was seen. When it was changed doesn't matter. */
+    private fun versions(file: ConflictedFile) = Triple(file.path, file.local.id, file.remote.id)
 }
 
 /**
@@ -140,10 +128,9 @@ internal class Integrator(
         val unpushed = commits(from = local, notIn = remote)
         val clashes = clashes(bases, local.tree, remote.tree)
         val files = clashes.map { it.toConflictedFile(unpushed, incoming) }
-        val groups = clashes.groupBy { it.changed }
-            .mapValues { [_, group] -> group.associate { it.path to it.blobs } }
+        val groups = clashes.zip(files).groupBy({ [clash, _] -> clash.changed }, { [_, file] -> file })
         val sides = groups.mapValues { [path, group] ->
-            resolution?.sideFor(path, group) ?: return Integration.Conflicted(files, groups).ok()
+            resolution?.sideFor(path, group) ?: return Integration.Conflicted(files).ok()
         }
 
         // With the same version of a file in conflict in all three, there is nothing left to disagree about.
@@ -165,6 +152,18 @@ internal class Integrator(
         checkOut(local.tree, tree)
         interrupted.end(from = local, tip)
         Integration.Done(pulled = incoming.size)
+    }
+
+    /** The files in conflict between the branch and [remoteTip], which has been fetched. This changes nothing. */
+    fun conflicts(remoteTip: ObjectId): Outcome<List<ConflictedFile>, GitIoFailure> = git("conflicts") {
+        val local = parse(repository.resolve(Constants.HEAD))
+        val remote = parse(remoteTip)
+        val incoming = commits(from = remote, notIn = local)
+        val unpushed = commits(from = local, notIn = remote)
+        if (incoming.isEmpty() || unpushed.isEmpty()) return emptyList<ConflictedFile>().ok()
+        val bases = mergeBases(local, remote).map { it.tree }
+        if (bases.isEmpty()) return failure("the store and the remote have no common history")
+        clashes(bases, local.tree, remote.tree).map { it.toConflictedFile(unpushed, incoming) }
     }
 
     private fun failure(detail: String) = GitIoFailure(OPERATION, detail).err()
@@ -222,9 +221,10 @@ internal class Integrator(
 
     /**
      * A file that two sides disagree about. [changed] is the path that both changed: that of the file, or of the
-     * directory it is in when the other side has a file by that name.
+     * directory it is in when the other side has a file by that name. [local] and [remote] are what each side has in
+     * the file, null when it has no such file.
      */
-    private class Clash(val path: String, val changed: String, val blobs: ConflictBlobs)
+    private class Clash(val path: String, val changed: String, val local: ObjectId?, val remote: ObjectId?)
 
     /** The files that both [ours] and [theirs] changed since [bases], and that aren't the same in both now. */
     private fun clashes(bases: List<ObjectId>, ours: ObjectId, theirs: ObjectId): List<Clash> = buildList {
@@ -241,10 +241,8 @@ internal class Integrator(
             fun clash(changed: String) = Clash(
                 walk.pathString,
                 changed,
-                ConflictBlobs(
-                    local = if (isFile(OURS)) walk.getObjectId(OURS) else null,
-                    remote = if (isFile(THEIRS)) walk.getObjectId(THEIRS) else null,
-                ),
+                local = if (isFile(OURS)) walk.getObjectId(OURS) else null,
+                remote = if (isFile(THEIRS)) walk.getObjectId(THEIRS) else null,
             )
 
             var directory: String? = null // on one side, and a file on the other
@@ -321,8 +319,8 @@ internal class Integrator(
 
     private fun Clash.toConflictedFile(unpushed: List<RevCommit>, incoming: List<RevCommit>) = ConflictedFile(
         path,
-        local = ConflictVersion(deleted = blobs.local == null, changedAt(changed, unpushed)),
-        remote = ConflictVersion(deleted = blobs.remote == null, changedAt(changed, incoming)),
+        local = ConflictVersion(local?.name, changedAt(changed, unpushed)),
+        remote = ConflictVersion(remote?.name, changedAt(changed, incoming)),
     )
 
     /**

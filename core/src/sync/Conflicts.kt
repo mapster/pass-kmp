@@ -8,14 +8,18 @@ import kotlin.time.Instant
 enum class ConflictSide { LOCAL, REMOTE }
 
 /**
- * One side's version of a file in conflict. It is [deleted] when that side has no such file. [changedAt] is when that
- * side last committed a change to it.
+ * One side's version of a file in conflict. [id] stands for its content and has no other meaning; it is null when that
+ * side has no such file. [changedAt] is when that side last committed a change to it.
  */
-data class ConflictVersion(val deleted: Boolean, val changedAt: Instant)
+data class ConflictVersion(val id: String?, val changedAt: Instant) {
+    val deleted: Boolean get() = id == null
+}
 
 /**
  * A file that both sides changed, and that they now disagree about. [path] is relative to the store, with `/` as the
  * separator.
+ *
+ * It says which versions the user has seen, so a choice between them can't be applied to others.
  */
 data class ConflictedFile(val path: String, val local: ConflictVersion, val remote: ConflictVersion) {
     /** The entry in the file, or null for another file, such as `.gpg-id`. */

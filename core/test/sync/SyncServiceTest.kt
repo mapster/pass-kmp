@@ -40,11 +40,11 @@ class SyncServiceTest {
     private val unreachable = RemoteUnreachable("git.example.com")
     private val conflict = ConflictedFile(
         "personal/example.com.gpg",
-        ConflictVersion(deleted = false, clock.now),
-        ConflictVersion(deleted = true, clock.now),
+        ConflictVersion("1", clock.now),
+        ConflictVersion(id = null, clock.now),
     )
     private val conflicted = SyncResult.Conflicted(listOf(conflict)).ok()
-    private val choices = mapOf(conflict.path to ConflictSide.LOCAL)
+    private val choices = mapOf(conflict to ConflictSide.LOCAL)
 
     /** Starts [block] at once, and returns when it has finished or has to wait. */
     private fun <T> CoroutineScope.start(block: suspend () -> T): Deferred<T> =
@@ -165,16 +165,20 @@ class SyncServiceTest {
     }
 
     @Test
-    fun `resolve waits for a running sync, then runs`() = runBlocking<Unit> {
+    fun `resolve waits for a running sync, then runs with the versions that were seen`() = runBlocking<Unit> {
         val gate = remote.gateNextCall()
         val first = start { service.sync() }
         val second = start { service.resolve(choices) }
         assertEquals(1, remote.calls)
+        val newer = conflict.copy(remote = ConflictVersion("2", clock.now))
+        remote.conflicts = listOf(newer).ok()
         gate.complete(Unit)
 
         assertEquals(synced, first.await())
         assertEquals(synced, second.await())
+        // So the remote can tell that they aren't for what the sync found.
         assertEquals(listOf(null, choices), remote.choices)
+        assertEquals(listOf(newer), state.conflicts)
     }
 
     // State.
@@ -192,16 +196,14 @@ class SyncServiceTest {
     }
 
     @Test
-    fun `an error keeps the time of the last sync and the conflicts`() = runBlocking<Unit> {
+    fun `an error keeps the time of the last sync`() = runBlocking<Unit> {
         val syncedAt = clock.now
         assertEquals(synced, service.sync())
         clock.now += 1.minutes
-        remote.outcome = conflicted
-        assertEquals(conflicted, service.sync())
         remote.outcome = unreachable.err()
         assertEquals(unreachable.err(), service.sync())
 
-        assertEquals(SyncState(false, 0, syncedAt, unreachable, listOf(conflict)), state)
+        assertEquals(SyncState(false, 0, syncedAt, unreachable, emptyList()), state)
     }
 
     @Test
@@ -212,21 +214,45 @@ class SyncServiceTest {
         remote.outcome = unreachable.err()
         assertEquals(unreachable.err(), service.sync())
         remote.outcome = conflicted
+        remote.conflicts = listOf(conflict).ok()
         assertEquals(conflicted, service.sync())
 
         assertEquals(SyncState(false, 0, syncedAt, null, listOf(conflict)), state)
     }
 
     @Test
-    fun `success clears the error and the conflicts`() = runBlocking<Unit> {
-        remote.outcome = conflicted
-        assertEquals(conflicted, service.sync())
+    fun `success clears the error`() = runBlocking<Unit> {
         remote.outcome = unreachable.err()
         assertEquals(unreachable.err(), service.sync())
         remote.outcome = synced
         assertEquals(synced, service.resolve(choices))
 
         assertEquals(SyncState(false, 0, clock.now, null, emptyList()), state)
+    }
+
+    @Test
+    fun `the conflicts are those of the remote from the start, and after every outcome`() = runBlocking<Unit> {
+        remote.conflicts = listOf(conflict).ok()
+        assertEquals(listOf(conflict), SyncService(remote, clock).state.value.conflicts)
+
+        for (outcome in listOf(synced, conflicted, unreachable.err())) {
+            for (conflicts in listOf(listOf(conflict), emptyList())) {
+                remote.outcome = outcome
+                remote.conflicts = conflicts.ok()
+                assertEquals(outcome, service.sync())
+                assertEquals(conflicts, state.conflicts, "$outcome")
+            }
+        }
+    }
+
+    @Test
+    fun `the old conflicts are kept when they can't be found out`() = runBlocking<Unit> {
+        remote.conflicts = listOf(conflict).ok()
+        assertEquals(conflicted.also { remote.outcome = it }, service.sync())
+        remote.conflicts = GitIoFailure("conflicts", "detail").err()
+        assertEquals(synced.also { remote.outcome = it }, service.sync())
+
+        assertEquals(listOf(conflict), state.conflicts)
     }
 
     // Cancellation.
@@ -237,10 +263,11 @@ class SyncServiceTest {
         val sync = start { service.sync() }
         assertTrue(state.running)
         remote.unpushed = 3.ok()
+        remote.conflicts = listOf(conflict).ok()
         sync.cancelAndJoin()
 
         assertTrue(sync.isCancelled)
-        assertEquals(SyncState(false, 3, null, null, emptyList()), state)
+        assertEquals(SyncState(false, 3, null, null, listOf(conflict)), state)
         assertEquals(synced, service.syncIfStale())
     }
 
@@ -270,6 +297,7 @@ class SyncServiceTest {
     @Test
     fun `refresh recounts, and changes nothing else`() = runBlocking<Unit> {
         remote.outcome = conflicted
+        remote.conflicts = listOf(conflict).ok()
         assertEquals(conflicted, service.sync())
         val before = state
         remote.unpushed = 2.ok()
@@ -334,16 +362,20 @@ class SyncServiceTest {
         @Volatile
         var unpushed: Outcome<Int, GitIoFailure> = 0.ok()
 
+        /** What is in conflict, whatever [outcome] says. */
+        @Volatile
+        var conflicts: Outcome<List<ConflictedFile>, GitIoFailure> = emptyList<ConflictedFile>().ok()
+
         /** Runs once, between a count and its return. */
         @Volatile
         var afterNextCount: (() -> Unit)? = null
 
         /** The choices of each call, null for a [sync]. */
-        val choices = mutableListOf<Map<String, ConflictSide>?>()
+        val choices = mutableListOf<Map<ConflictedFile, ConflictSide>?>()
         val calls get() = choices.size
 
         private val gates = ArrayDeque<CompletableDeferred<Unit>>()
-        private val started = List(3) { CompletableDeferred<Unit>() }
+        private val started = List(6) { CompletableDeferred<Unit>() }
 
         /** Holds back the next call that has no gate yet, until the gate is completed. */
         fun gateNextCall() = CompletableDeferred<Unit>().also { gates.addLast(it) }
@@ -353,16 +385,18 @@ class SyncServiceTest {
 
         override suspend fun sync() = answer(null)
 
-        override suspend fun resolve(choices: Map<String, ConflictSide>) = answer(choices)
+        override suspend fun resolve(choices: Map<ConflictedFile, ConflictSide>) = answer(choices)
 
-        private suspend fun answer(given: Map<String, ConflictSide>?): Outcome<SyncResult, SyncError> {
+        private suspend fun answer(given: Map<ConflictedFile, ConflictSide>?): Outcome<SyncResult, SyncError> {
             choices += given
             val _ = started[calls - 1].complete(Unit)
             gates.removeFirstOrNull()?.await()
             return outcome
         }
 
-        override fun conflictVersion(path: String, side: ConflictSide): Outcome<Ciphertext?, GitIoFailure> =
+        override fun conflicts(): Outcome<List<ConflictedFile>, GitIoFailure> = conflicts
+
+        override fun conflictVersion(file: ConflictedFile, side: ConflictSide): Outcome<Ciphertext?, GitIoFailure> =
             error("not used")
 
         override fun unpushedCommits(): Outcome<Int, GitIoFailure> {

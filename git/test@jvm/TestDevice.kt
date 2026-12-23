@@ -9,6 +9,8 @@ import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.SyncError
 import no.rosbach.pass.core.map
 import no.rosbach.pass.core.sync.ConflictSide
+import no.rosbach.pass.core.sync.ConflictVersion
+import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.CardSession
@@ -34,6 +36,7 @@ import kotlin.io.path.relativeTo
 import kotlin.io.path.writeText
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 /** A device with a simulated card that has [key], and a clone of its own of what [server] has, in [directory]. */
 internal class TestDevice(directory: Path, name: String, server: GitTestServer, key: TestKey) {
@@ -49,19 +52,28 @@ internal class TestDevice(directory: Path, name: String, server: GitTestServer, 
             return this@TestDevice.requestPin()
         }
     })
-    val store: GitStoreRepository = runBlocking {
+    private val author = CommitIdentity("pass-kmp test", "test@example.invalid")
+    private val access: GitAccess = runBlocking {
         val identity = CardSshIdentity.read(session).throwIfError()
         val credentials = object : GitCredentialProvider {
             override fun sshSigners(remote: RemoteUrl) = listOf(CardSshSigner(session, identity))
         }
         val hosts = KnownHosts(directory.resolve("$name-hosts"))
         hosts.trust(server.hostKey("ssh-ed25519")).throwIfError()
-        val author = CommitIdentity("pass-kmp test", "test@example.invalid")
-        GitStoreRepository.clone(server.remote, target, author, GitAccess(credentials, hosts)).throwIfError()
+        GitAccess(credentials, hosts)
     }
+    var store: GitStoreRepository =
+        runBlocking { GitStoreRepository.clone(server.remote, target, author, access).throwIfError() }
+        private set
 
     init {
         pinRequests.set(0)
+    }
+
+    /** As when the app is started again. */
+    fun reopen() {
+        store.close()
+        store = GitStoreRepository.open(target, author, access).throwIfError()
     }
 
     val head: ObjectId get() = inspect { repository.resolve("HEAD") }
@@ -87,12 +99,30 @@ internal class TestDevice(directory: Path, name: String, server: GitTestServer, 
         commit("Save $path")
     }.throwIfError()
 
-    suspend fun sync(): Outcome<SyncResult, SyncError> = withTimeout(20.seconds) { store.sync() }
+    /** The files in the last [SyncResult.Conflicted], by path. */
+    @Volatile
+    private var seen: Map<String, ConflictedFile> = emptyMap()
+
+    /** What was [seen] of [path]. If nothing was, both sides have deleted it, which is never in conflict. */
+    fun seen(path: String): ConflictedFile {
+        val none = ConflictVersion(id = null, Instant.fromEpochSeconds(0))
+        return seen[path] ?: ConflictedFile(path, none, none)
+    }
+
+    suspend fun sync(): Outcome<SyncResult, SyncError> = withTimeout(20.seconds) { store.sync() }.also(::see)
 
     suspend fun syncAll(): Unit = sync().map { }.throwIfError()
 
-    suspend fun resolve(vararg choices: Pair<String, ConflictSide>): Outcome<SyncResult, SyncError> =
-        withTimeout(20.seconds) { store.resolve(mapOf(*choices)) }
+    /** Chooses between the versions that were [seen] when this is called. */
+    suspend fun resolve(vararg choices: Pair<String, ConflictSide>): Outcome<SyncResult, SyncError> {
+        val choicesSeen = choices.associate { [path, side] -> seen(path) to side }
+        return withTimeout(20.seconds) { store.resolve(choicesSeen) }.also(::see)
+    }
+
+    private fun see(result: Outcome<SyncResult, SyncError>) {
+        val conflicted = (result as? Outcome.Ok)?.value as? SyncResult.Conflicted ?: return
+        seen = conflicted.files.associateBy { it.path }
+    }
 
     fun assertClean() = inspect {
         val status = status().call()

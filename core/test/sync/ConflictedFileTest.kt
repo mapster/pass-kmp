@@ -7,7 +7,7 @@ import kotlin.time.Instant
 class ConflictedFileTest {
     @Test
     fun `only the file of an entry has one`() {
-        val version = ConflictVersion(deleted = false, changedAt = Instant.fromEpochSeconds(0))
+        val version = ConflictVersion("1", changedAt = Instant.fromEpochSeconds(0))
         val expected = mapOf(
             "example.com.gpg" to "example.com",
             "personal/example.com.gpg" to "personal/example.com",
