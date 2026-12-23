@@ -19,6 +19,23 @@ interface GitCredentialProvider {
  * or relative to the user's home directory.
  */
 data class RemoteUrl(val user: String, val host: String, val port: Int, val path: String) {
+    /**
+     * This remote as [parse] reads it: an `ssh://` URL, or the short form for the paths that a URL can't express, which
+     * are those relative to the home directory. Only for a remote that [parse] could have returned.
+     */
+    internal fun toUrl(): String {
+        // In a URL, `/~` means `~`.
+        val urlPath = when {
+            path.startsWith("~") -> "/$path"
+            path.startsWith("/") && !path.startsWith("/~") -> path
+            else -> null
+        }
+        val url = if (urlPath == null) "$user@$host:$path"
+        else "$SSH_SCHEME://${percentEncoded(user)}@$host:$port${percentEncoded(urlPath)}"
+        require(parse(url) == ok()) { "Not a remote that has a URL" }
+        return url
+    }
+
     companion object {
         private const val DEFAULT_USER = "git"
         private const val DEFAULT_PORT = 22
@@ -92,6 +109,14 @@ data class RemoteUrl(val user: String, val host: String, val port: Int, val path
             URLDecoder.decode(text.replace("+", "%2B"), "UTF-8").ok()
         } catch (_: IllegalArgumentException) {
             UnsupportedRemote("The URL has an invalid percent encoding.").err()
+        }
+
+        private fun percentEncoded(text: String): String = buildString {
+            for (byte in text.encodeToByteArray()) {
+                val char = byte.toInt().toChar()
+                if (char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char in "/._~-") append(char)
+                else append('%').append(byte.toHexString(HexFormat.UpperCase))
+            }
         }
     }
 }

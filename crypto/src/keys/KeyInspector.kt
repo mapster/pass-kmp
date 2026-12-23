@@ -77,6 +77,21 @@ object KeyInspector {
             .any { it.verifies(primary) { verifyCertification(primary) } }
     }
 
+    /**
+     * The user ID that stands for the key: of those that the key itself has certified and not revoked, the newest that
+     * is flagged as primary, or else the newest. As in gpg, a certification made after a revocation counts again.
+     */
+    fun primaryUserId(ring: PGPPublicKeyRing): String? {
+        val primary = ring.publicKey
+        return primary.rawUserIDs.asSequence()
+            .mapNotNull { uid -> primary.currentCertification(uid)?.let { uid to it } }
+            .maxWithOrNull(
+                compareBy<Pair<ByteArray, PGPSignature>> { it.second.hashedSubPackets.isPrimaryUserID }
+                    .thenBy { it.second.creationTime },
+            )
+            ?.first?.decodeToString()
+    }
+
     /** Health of the best encryption and authentication subkeys of [ring], the key found for the recipient [spec]. */
     fun health(spec: String, ring: PGPPublicKeyRing?, now: Instant, warnWithin: Duration): KeyHealth {
         fun state(usage: SubkeyUsage): SubkeyState =
@@ -122,6 +137,19 @@ object KeyInspector {
 
     private fun PGPPublicKeyRing.subkeys(): Sequence<PGPPublicKey> =
         publicKeys.asSequence().filterNot { it.isMasterKey }
+
+    /** The newest verified self-certification of [uid], or null when there is none or it has been revoked since. */
+    private fun PGPPublicKey.currentCertification(uid: ByteArray): PGPSignature? {
+        val signatures = getSignaturesForID(uid)?.asSequence().orEmpty().toList()
+        val certification = signatures.asSequence().filter { it.isCertification }
+            .newestVerified(this) { verifyCertification(uid, this@currentCertification) } ?: return null
+        val revoked = signatures.any {
+            it.signatureType == PGPSignature.CERTIFICATION_REVOCATION &&
+                it.creationTime >= certification.creationTime &&
+                it.verifies(this) { verifyCertification(uid, this@currentCertification) }
+        }
+        return certification.takeUnless { revoked }
+    }
 
     private fun PGPPublicKey.newestBinding(subkey: PGPPublicKey): PGPSignature? =
         subkey.getSignaturesOfType(PGPSignature.SUBKEY_BINDING).asSequence()

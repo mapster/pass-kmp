@@ -1,0 +1,742 @@
+package no.rosbach.pass.git
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.CardFailure
+import no.rosbach.pass.core.errors.CloneTargetNotEmpty
+import no.rosbach.pass.core.errors.GitIoFailure
+import no.rosbach.pass.core.errors.NotAClone
+import no.rosbach.pass.core.errors.RemoteHasNoBranch
+import no.rosbach.pass.core.errors.RemoteUnreachable
+import no.rosbach.pass.core.errors.UnknownHostKey
+import no.rosbach.pass.core.errors.UnsupportedRemote
+import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.throwIfError
+import no.rosbach.pass.git.ssh.KnownHosts
+import no.rosbach.pass.git.ssh.SshPublicKey
+import no.rosbach.pass.git.ssh.SshSignatureAlgorithm
+import no.rosbach.pass.git.ssh.SshSigner
+import no.rosbach.pass.git.transport.GitAccess
+import org.eclipse.jgit.api.Git
+import org.eclipse.jgit.lib.CommitBuilder
+import org.eclipse.jgit.lib.Constants
+import org.eclipse.jgit.lib.FileMode
+import org.eclipse.jgit.lib.ObjectId
+import org.eclipse.jgit.lib.ObjectInserter
+import org.eclipse.jgit.lib.PersonIdent
+import org.eclipse.jgit.lib.RefUpdate
+import org.eclipse.jgit.lib.Repository
+import org.eclipse.jgit.lib.TreeFormatter
+import org.eclipse.jgit.revwalk.RevCommit
+import org.eclipse.jgit.treewalk.TreeWalk
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.security.interfaces.RSAPublicKey
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.io.path.createDirectories
+import kotlin.io.path.createDirectory
+import kotlin.io.path.createFile
+import kotlin.io.path.deleteExisting
+import kotlin.io.path.exists
+import kotlin.io.path.getPosixFilePermissions
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
+import kotlin.io.path.readBytes
+import kotlin.io.path.readText
+import kotlin.io.path.setPosixFilePermissions
+import kotlin.io.path.writeBytes
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+
+class GitStoreRepositoryTest {
+    @TempDir
+    lateinit var directory: Path
+
+    private val identity = CommitIdentity("pass-kmp test", "test@example.invalid")
+    private val credentials = object : GitCredentialProvider {
+        override fun sshSigners(remote: RemoteUrl) = listOf(softwareSigner)
+    }
+    private val access by lazy { GitAccess(credentials, KnownHosts(directory.resolve("known_hosts"))) }
+
+    /** The only thing in [parent], when there is one. */
+    private val target get() = parent.resolve("store")
+    private val parent by lazy { directory.resolve("stores").createDirectory() }
+    private lateinit var server: GitTestServer
+
+    @BeforeEach
+    fun startServer() {
+        server = GitTestServer(directory.resolve("remote.git"), softwareSigner.publicKey)
+        trust(server)
+    }
+
+    @AfterEach
+    fun stopServer() = server.close()
+
+    private fun trust(server: GitTestServer) = access.knownHosts.trust(server.hostKey("ssh-ed25519")).throwIfError()
+
+    private suspend fun tryClone(server: GitTestServer = this.server, target: Path = this.target) =
+        GitStoreRepository.clone(server.remote, target, identity, access)
+
+    private suspend fun clone() = tryClone().throwIfError()
+
+    private fun open() = GitStoreRepository.open(target, identity, access)
+
+    private suspend fun GitStoreRepository.commit(message: String) = exclusive { commit(message) }.throwIfError()
+
+    /** Looks at the clone from the outside. */
+    @IgnorableReturnValue
+    private fun <T> inspect(block: Git.() -> T): T = Git.open(target.toFile()).use(block)
+
+    private fun Git.commits(): List<RevCommit> = log().call().toList()
+
+    private fun assertClean() = inspect {
+        val status = status().call()
+        assertTrue(status.isClean, "${status.uncommittedChanges} ${status.untracked}")
+    }
+
+    @Test
+    fun `clone checks out the remote's default branch`() = runBlocking {
+        for (branch in listOf("main", "team/store")) {
+            GitTestServer(directory.resolve("$branch.git"), softwareSigner.publicKey, branch).use { server ->
+                trust(server)
+                val other = server.repository.commitFiles("another", file("other.gpg", "other"))
+                val tip = server.repository.commitFiles(branch, file("personal/example.com.gpg", "entry"))
+                val target = parent.resolve(branch)
+
+                tryClone(server, target).throwIfError().use { store ->
+                    assertEquals(target, store.directory)
+                    assertEquals("entry", target.resolve("personal/example.com.gpg").readText())
+                    assertFalse(target.resolve("other.gpg").exists())
+                    assertEquals(0.ok(), store.unpushedCommits())
+                }
+                Git.open(target.toFile()).use { git ->
+                    assertEquals("refs/heads/$branch", git.repository.fullBranch)
+                    assertEquals(tip, git.repository.resolve("HEAD"))
+                    assertNotEquals(other, tip)
+                    assertEquals(tip, git.repository.resolve("refs/remotes/origin/$branch"))
+                    assertTrue(git.status().call().isClean)
+                    val config = git.repository.config
+                    assertEquals(server.remote.ok(), RemoteUrl.parse(config.getString("remote", "origin", "url")))
+                    // Without a "+", so that a rewritten remote can't replace the tracking branch.
+                    assertEquals(
+                        listOf("refs/heads/$branch:refs/remotes/origin/$branch"),
+                        config.getStringList("remote", "origin", "fetch").toList(),
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `an existing empty directory is used`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        target.createDirectory()
+
+        clone().close()
+
+        assertEquals("entry", target.resolve("example.com.gpg").readText())
+        assertEquals(listOf(target), parent.listDirectoryEntries())
+    }
+
+    @Test
+    fun `missing parent directories are created`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        val nested = parent.resolve("a/b/store")
+
+        tryClone(target = nested).throwIfError().close()
+
+        assertEquals("entry", nested.resolve("example.com.gpg").readText())
+    }
+
+    @Test
+    fun `a failed clone leaves nothing behind`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        var during = emptyList<Path>()
+        server.beforeCommand = {
+            // The first command only looks at the branches.
+            if (server.commands.size == 2) {
+                during = parent.listDirectoryEntries().filter { it.resolve(".git/HEAD").exists() }
+                server.dropConnections()
+            }
+        }
+
+        assertEquals(RemoteUnreachable("127.0.0.1").err(), tryClone())
+        assertEquals(1, during.size, "the clone had begun")
+        assertEquals(emptyList(), parent.listDirectoryEntries())
+
+        val stranger = GitAccess(credentials, KnownHosts(directory.resolve("no_hosts")))
+        val result = GitStoreRepository.clone(server.remote, target, identity, stranger)
+        assertIs<UnknownHostKey>(assertIs<Outcome.Err<*>>(result).error)
+        assertEquals(emptyList(), parent.listDirectoryEntries())
+    }
+
+    @Test
+    fun `a checkout that fails leaves nothing behind`() = runBlocking {
+        // JGit refuses to write into a git directory.
+        server.repository.commitFiles("main", file("a/.git/config", "[core]"))
+
+        assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(tryClone()).error)
+        assertEquals(emptyList(), parent.listDirectoryEntries())
+    }
+
+    @Test
+    fun `a cancelled clone leaves nothing behind`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        val started = CompletableDeferred<Unit>()
+        val done = CountDownLatch(1)
+        server.beforeCommand = {
+            started.complete(Unit)
+            done.await()
+        }
+
+        val call = async(Dispatchers.Default) { tryClone() }
+        withTimeout(5.seconds) {
+            started.await()
+            call.cancelAndJoin()
+        }
+        done.countDown()
+
+        assertEquals(emptyList(), parent.listDirectoryEntries())
+    }
+
+    @Test
+    fun `an existing non-empty directory is CloneTargetNotEmpty and is untouched`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        target.createDirectory().resolve("notes.txt").writeText("mine")
+        val aFile = parent.resolve("file").createFile()
+        val aLink = Files.createSymbolicLink(parent.resolve("link"), directory.resolve("missing"))
+
+        for (existing in listOf(target, aFile, aLink)) {
+            assertEquals(CloneTargetNotEmpty.err(), tryClone(target = existing), existing.name)
+        }
+
+        assertEquals("mine", target.resolve("notes.txt").readText())
+        assertEquals(setOf(target, aFile, aLink), parent.listDirectoryEntries().toSet())
+        assertEquals(0, server.connections)
+    }
+
+    @Test
+    fun `what appears in the target while cloning is untouched`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        server.beforeCommand = { target.writeText("mine") }
+
+        assertEquals(CloneTargetNotEmpty.err(), tryClone())
+        assertEquals("mine", target.readText())
+        assertEquals(listOf(target), parent.listDirectoryEntries())
+    }
+
+    @Test
+    fun `an empty remote is RemoteHasNoBranch`() = runBlocking {
+        assertEquals(RemoteHasNoBranch.err(), tryClone())
+
+        // A default branch that doesn't exist, and none at all.
+        val commit = server.repository.commitFiles("another", file("example.com.gpg", "entry"))
+        assertEquals(RemoteHasNoBranch.err(), tryClone())
+        server.repository.commitFiles("another", file("example.com.gpg", "later"))
+        server.repository.updateRef("HEAD", true).apply { setNewObjectId(commit) }.forceUpdate()
+        assertEquals(RemoteHasNoBranch.err(), tryClone())
+
+        assertEquals(emptyList(), parent.listDirectoryEntries())
+    }
+
+    @Test
+    fun `the clone is accessible only to its owner`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+
+        clone().close()
+
+        assertEquals("rwx------", PosixFilePermissions.toString(target.getPosixFilePermissions()))
+    }
+
+    @Test
+    fun `entries keep their bytes whatever gitattributes says`() = runBlocking {
+        val armored = "-----BEGIN PGP MESSAGE-----\r\n\r\nabc\ndef\r\n-----END PGP MESSAGE-----\r\n"
+        val rules = listOf("* text eol=lf", "* text eol=crlf", "* text=auto", "*.gpg eol=crlf", "*.gpg crlf ident")
+        for ([index, rule] in rules.withIndex()) {
+            val target = parent.resolve("store$index")
+            server.repository.commitFiles(
+                "main",
+                file(".gitattributes", "$rule\n"),
+                file("personal/.gitattributes", "$rule\n"),
+                file("personal/example.com.gpg", armored),
+            )
+
+            tryClone(target = target).throwIfError().use { store ->
+                assertEquals(armored, target.resolve("personal/example.com.gpg").readText(), rule)
+                target.resolve("personal/example.org.gpg").writeText(armored)
+                store.commit("Add an entry")
+            }
+
+            Git.open(target.toFile()).use { git ->
+                assertEquals(armored, git.repository.blob("personal/example.com.gpg").decodeToString(), rule)
+                assertEquals(armored, git.repository.blob("personal/example.org.gpg").decodeToString(), rule)
+                assertTrue(git.status().call().isClean, rule)
+            }
+        }
+    }
+
+    @Test
+    fun `commit records additions, edits and deletions with the identity`() = runBlocking {
+        val base = server.repository.commitFiles(
+            "main",
+            *listOf("edited.gpg", "deleted.gpg", "kept.gpg", "name.gpg").map { file(it, "old") }.toTypedArray(),
+        )
+        clone().use { store ->
+            target.resolve("personal").createDirectory().resolve("added.gpg").writeText("new")
+            target.resolve("edited.gpg").writeText("new")
+            target.resolve("deleted.gpg").deleteExisting()
+            // An entry becomes a directory of the same name.
+            target.resolve("name.gpg").deleteExisting()
+            target.resolve("name.gpg").createDirectory().resolve("inside.gpg").writeText("new")
+
+            store.commit("Rename a to b.")
+
+            assertEquals(1.ok(), store.unpushedCommits())
+        }
+
+        inspect {
+            val commit = commits().first()
+            assertEquals("Rename a to b.", commit.fullMessage)
+            assertEquals(listOf(base), commit.parents.map { it.id })
+            for (person in listOf(commit.authorIdent, commit.committerIdent)) {
+                assertEquals(identity, CommitIdentity(person.name, person.emailAddress))
+                assertTrue(System.currentTimeMillis() - person.whenAsInstant.toEpochMilli() in 0..60_000, "$person")
+            }
+            assertEquals(
+                mapOf(
+                    "edited.gpg" to "new",
+                    "kept.gpg" to "old",
+                    "name.gpg/inside.gpg" to "new",
+                    "personal/added.gpg" to "new",
+                ),
+                repository.files().mapValues { it.value.decodeToString() },
+            )
+        }
+        assertClean()
+    }
+
+    @Test
+    fun `commit without changes makes no commit`() = runBlocking {
+        val tip = server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        clone().use { store ->
+            store.commit("Nothing")
+            target.resolve("example.com.gpg").writeText("entry") // the same content, with a new time
+            store.commit("Nothing")
+
+            assertEquals(0.ok(), store.unpushedCommits())
+        }
+        assertEquals(tip, inspect { repository.resolve("HEAD") })
+    }
+
+    @Test
+    fun `a leftover temp file is never committed`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        clone().use { store ->
+            for (directory in listOf(target, target.resolve("personal").createDirectory())) {
+                directory.resolve(".example.com.tmp-${UUID.randomUUID()}").writeText("partial")
+            }
+            target.resolve("personal/example.org.gpg").writeText("entry")
+            store.commit("Add an entry")
+        }
+
+        assertEquals(setOf("example.com.gpg", "personal/example.org.gpg"), inspect { repository.files().keys })
+        assertClean()
+    }
+
+    @Test
+    fun `symbolic links from the remote become plain files`() = runBlocking {
+        val outside = directory.resolve("outside").createDirectory()
+        outside.resolve("secret").writeText("untouched")
+        val links = listOf(
+            RemoteFile("personal/example.com.gpg", "$outside/secret".encodeToByteArray(), FileMode.SYMLINK),
+            RemoteFile("work", "$outside".encodeToByteArray(), FileMode.SYMLINK),
+        )
+        server.repository.commitFiles("main", *links.toTypedArray())
+
+        clone().use { store ->
+            for (link in links) {
+                val path = target.resolve(link.path)
+                assertTrue(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS), link.path)
+                assertContentEquals(link.content, path.readBytes(), link.path)
+            }
+            assertClean()
+            target.resolve("example.org.gpg").writeText("entry")
+            store.commit("Add an entry")
+        }
+
+        inspect {
+            for (link in links) {
+                TreeWalk.forPath(repository, link.path, repository.resolve("HEAD^{tree}")).use {
+                    assertEquals(FileMode.SYMLINK, it.getFileMode(0), link.path)
+                }
+                assertContentEquals(link.content, repository.blob(link.path), link.path)
+            }
+        }
+        assertClean()
+        assertEquals("untouched", outside.resolve("secret").readText())
+        assertEquals(1, outside.listDirectoryEntries().size)
+    }
+
+    @Test
+    fun `hooks in the clone are not run`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        val marker = directory.resolve("hook-was-run")
+        clone().use { store ->
+            val hooks = target.resolve(".git/hooks").createDirectories()
+            for (hook in listOf("pre-commit", "prepare-commit-msg", "commit-msg", "post-commit")) {
+                hooks.resolve(hook).apply {
+                    writeText("#!/bin/sh\necho $hook >> '$marker'\n")
+                    setPosixFilePermissions(PosixFilePermissions.fromString("rwx------"))
+                }
+            }
+            target.resolve("example.com.gpg").writeText("edited")
+
+            store.commit("Edit an entry")
+
+            assertEquals(1.ok(), store.unpushedCommits())
+        }
+        assertFalse(marker.exists())
+    }
+
+    @Test
+    fun `filters named by the remote are not run`() = runBlocking {
+        server.repository.commitFiles("main", file(".gitattributes", "* filter=evil\n"), file(".gpg-id", "test\n"))
+        val marker = directory.resolve("filter-was-run")
+        clone().close()
+        inspect {
+            for (command in listOf("clean", "smudge", "process")) {
+                repository.config.setString("filter", "evil", command, "tee '$marker'")
+            }
+            repository.config.save()
+        }
+
+        open().throwIfError().use { store ->
+            target.resolve(".gpg-id").writeText("edited\n")
+            target.resolve("example.com.gpg").writeText("entry")
+            store.commit("Add an entry")
+            assertEquals(1.ok(), store.unpushedCommits())
+        }
+        assertFalse(marker.exists())
+    }
+
+    @Test
+    fun `exclusive serializes callers`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        clone().use { store ->
+            val inside = AtomicInteger()
+            val calls = List(8) { index ->
+                async(Dispatchers.Default) {
+                    store.exclusive {
+                        assertEquals(1, inside.incrementAndGet())
+                        target.resolve("entry$index.gpg").writeText("entry")
+                        Thread.sleep(5)
+                        val result = commit("Add entry $index")
+                        inside.decrementAndGet()
+                        result
+                    }.throwIfError()
+                }
+            }
+            calls.awaitAll()
+
+            assertEquals(8.ok(), store.unpushedCommits())
+        }
+        assertClean()
+    }
+
+    @Test
+    fun `exclusive runs its block on Dispatchers IO`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        clone().use { store ->
+            val caller = Thread.currentThread()
+            val thread = store.exclusive { Thread.currentThread() }
+
+            assertNotEquals(caller, thread)
+            assertTrue(thread.name.startsWith("DefaultDispatcher-worker"), thread.name)
+        }
+    }
+
+    @Test
+    fun `cancelling lets a change and its commit finish, and releases the lock`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        clone().use { store ->
+            val started = CompletableDeferred<Unit>()
+            val cancelled = CountDownLatch(1)
+            val call = async(Dispatchers.Default) {
+                store.exclusive {
+                    target.resolve("example.com.gpg").writeText("edited")
+                    started.complete(Unit)
+                    cancelled.await()
+                    commit("Edit an entry")
+                }
+            }
+            started.await()
+            val waiting = async(Dispatchers.Default) { store.exclusive { error("cancelled before its turn") } }
+            waiting.cancelAndJoin()
+            call.cancel()
+            cancelled.countDown()
+            call.join()
+
+            assertTrue(call.isCancelled)
+            assertEquals(1.ok(), store.unpushedCommits())
+            assertClean()
+            withTimeout(5.seconds) { store.commit("Nothing") }
+        }
+    }
+
+    @Test
+    fun `a block that throws releases the lock`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        clone().use { store ->
+            assertFailsWith<IllegalStateException> { store.exclusive { error("bug") } }
+
+            withTimeout(5.seconds) { store.commit("Nothing") }
+        }
+    }
+
+    @Test
+    fun `a commit that can't be made is GitIoFailure, and the next one has the change`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        clone().use { store ->
+            target.resolve("example.com.gpg").writeText("edited")
+            for (lock in listOf("index.lock", "refs/heads/main.lock")) {
+                val file = target.resolve(".git/$lock").createFile()
+                val result = store.exclusive { commit("Edit an entry") }
+                assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(result, lock).error)
+                assertEquals(0.ok(), store.unpushedCommits())
+                file.deleteExisting()
+            }
+
+            store.commit("Edit an entry")
+            assertEquals(1.ok(), store.unpushedCommits())
+        }
+        assertClean()
+    }
+
+    @Test
+    fun `open continues with an existing clone`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        clone().use { store ->
+            target.resolve("example.com.gpg").writeText("edited")
+            store.commit("Edit an entry")
+        }
+
+        open().throwIfError().use { store ->
+            assertEquals(target, store.directory)
+            assertEquals(1.ok(), store.unpushedCommits())
+            target.resolve("example.com.gpg").deleteExisting()
+            store.commit("Remove example.com from store.")
+            assertEquals(2.ok(), store.unpushedCommits())
+        }
+        assertClean()
+    }
+
+    @Test
+    fun `open writes missing settings and keeps the rest`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        clone().close()
+        val config = target.resolve(".git/config")
+        val attributes = target.resolve(".git/info/attributes")
+        val exclude = target.resolve(".git/info/exclude")
+        val files = listOf(config, attributes, exclude)
+        val written = files.map { it.readText() }
+
+        open().throwIfError().close()
+        assertEquals(written, files.map { it.readText() }, "nothing was missing")
+
+        inspect {
+            for (name in listOf("autocrlf", "filemode", "symlinks")) {
+                repository.config.setBoolean("core", null, name, true)
+            }
+            repository.config.unset("commit", null, "gpgsign")
+            repository.config.setString("remote", "origin", "fetch", "+refs/heads/*:refs/remotes/origin/*")
+            repository.config.setString("test", null, "key", "kept")
+            repository.config.save()
+        }
+        attributes.writeText("*.gpg text")
+        exclude.deleteExisting()
+        open().throwIfError().close()
+
+        inspect {
+            for (name in listOf("autocrlf", "filemode", "symlinks")) {
+                assertEquals("false", repository.config.getString("core", null, name), name)
+            }
+            assertEquals("false", repository.config.getString("commit", null, "gpgsign"))
+            assertEquals("kept", repository.config.getString("test", null, "key"))
+            assertEquals(
+                listOf("refs/heads/main:refs/remotes/origin/main"),
+                repository.config.getStringList("remote", "origin", "fetch").toList(),
+            )
+        }
+        assertEquals("*.gpg text\n" + written[1], attributes.readText())
+        assertTrue(".*.tmp-*" in exclude.readText().lines())
+    }
+
+    @Test
+    fun `open removes the locks of a crashed commit`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        clone().close()
+        val locks = listOf(
+            "index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "refs/heads/main.lock",
+            "refs/remotes/origin/main.lock",
+        ).map { target.resolve(".git/$it").createFile() }
+
+        open().throwIfError().use { store ->
+            assertEquals(emptyList(), locks.filter { it.exists() })
+            target.resolve("example.com.gpg").writeText("edited")
+            store.commit("Edit an entry")
+        }
+        assertClean()
+    }
+
+    @Test
+    fun `open refuses what isn't a clone`() = runBlocking {
+        assertNotAClone("a missing directory")
+        target.createDirectory()
+        assertNotAClone("an empty directory")
+        target.resolve(".git").createDirectory()
+        assertNotAClone("an empty git directory")
+        target.resolve(".git").deleteExisting()
+        Git.init().setBare(true).setDirectory(target.toFile()).call().close()
+        assertNotAClone("a bare repository")
+        target.toFile().deleteRecursively()
+
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        clone().close()
+        val config = target.resolve(".git/config").readText()
+        val lock = target.resolve(".git/index.lock").createFile()
+        inspect {
+            val head = repository.resolve("HEAD")
+            repository.updateRef("HEAD", true).apply { setNewObjectId(head) }.forceUpdate()
+        }
+        assertNotAClone("a detached HEAD")
+        inspect { repository.updateRef("HEAD").link("refs/heads/unborn") }
+        assertNotAClone("a branch without commits")
+        inspect { repository.updateRef("HEAD").link("refs/heads/main") }
+        target.resolve(".git/config").writeText(config.replace("[core]", "[core]\n\tbare = true"))
+        assertNotAClone("a repository that says it is bare")
+        val withoutOrigin = config.replace("[remote \"origin\"]", "[remote \"other\"]")
+        target.resolve(".git/config").writeText(withoutOrigin)
+        assertNotAClone("no origin")
+
+        assertEquals(withoutOrigin, target.resolve(".git/config").readText())
+        assertTrue(lock.exists(), "what is refused is left alone")
+    }
+
+    private fun assertNotAClone(what: String) {
+        assertIs<NotAClone>(assertIs<Outcome.Err<*>>(open(), what).error, what)
+    }
+
+    @Test
+    fun `open refuses an origin that isn't SSH`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        clone().close()
+        inspect {
+            repository.config.setString("remote", "origin", "url", "https://example.com/store.git")
+            repository.config.save()
+        }
+
+        assertIs<UnsupportedRemote>(assertIs<Outcome.Err<*>>(open()).error)
+    }
+
+    private companion object {
+        val softwareSigner: SshSigner by lazy {
+            val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+            val public = pair.public as RSAPublicKey
+            object : SshSigner {
+                override val publicKey = SshPublicKey.rsa(public.modulus, public.publicExponent)
+
+                override suspend fun sign(
+                    data: ByteArray,
+                    algorithm: SshSignatureAlgorithm,
+                ): Outcome<ByteArray, CardFailure> {
+                    val name = when (algorithm) {
+                        SshSignatureAlgorithm.RSA_SHA2_512 -> "SHA512withRSA"
+                        SshSignatureAlgorithm.RSA_SHA2_256 -> "SHA256withRSA"
+                    }
+                    return Signature.getInstance(name).run {
+                        initSign(pair.private)
+                        update(data)
+                        sign()
+                    }.ok()
+                }
+            }
+        }
+    }
+}
+
+internal class RemoteFile(val path: String, val content: ByteArray, val mode: FileMode = FileMode.REGULAR_FILE)
+
+internal fun file(path: String, content: String) = RemoteFile(path, content.encodeToByteArray())
+
+/** Commits exactly [files] on top of [branch], without a working tree, and returns the new tip. */
+@IgnorableReturnValue
+internal fun Repository.commitFiles(branch: String, vararg files: RemoteFile): ObjectId {
+    val ref = Constants.R_HEADS + branch
+    val parent = resolve(ref)
+    val author = PersonIdent("pass-kmp test", "test@example.invalid")
+    val commit = newObjectInserter().use { inserter ->
+        // Straight to the tree, since an index refuses the paths that a hostile remote may have.
+        val tree = inserter.insertTree(files.map { it.path.split('/') to it })
+        val commit = CommitBuilder().apply {
+            setTreeId(tree)
+            if (parent != null) setParentId(parent)
+            this.author = author
+            committer = author
+            message = "Change files"
+        }
+        inserter.insert(commit).also { inserter.flush() }
+    }
+    val result = updateRef(ref).apply { setNewObjectId(commit) }.update()
+    check(result == RefUpdate.Result.NEW || result == RefUpdate.Result.FAST_FORWARD) { "$result" }
+    return commit
+}
+
+private fun ObjectInserter.insertTree(files: List<Pair<List<String>, RemoteFile>>): ObjectId {
+    val formatter = TreeFormatter()
+    val entries = files.groupBy { it.first.first() }.map { [name, inside] ->
+        val single = inside.singleOrNull { it.first.size == 1 }?.second
+        if (single != null) Triple(name, single.mode, insert(Constants.OBJ_BLOB, single.content))
+        else Triple(name, FileMode.TREE, insertTree(inside.map { [path, file] -> path.drop(1) to file }))
+    }
+    // Git sorts a directory as if its name ended with a slash.
+    for ([name, mode, id] in entries.sortedBy { if (it.second == FileMode.TREE) it.first + "/" else it.first }) {
+        formatter.append(name, mode, id)
+    }
+    return insert(formatter)
+}
+
+/** The content of [path] in the last commit. */
+internal fun Repository.blob(path: String): ByteArray = open(checkNotNull(resolve("HEAD:$path")) { path }).bytes
+
+/** The files of the last commit. */
+internal fun Repository.files(): Map<String, ByteArray> = buildMap {
+    TreeWalk(this@files).use { walk ->
+        walk.addTree(resolve("HEAD^{tree}"))
+        walk.isRecursive = true
+        while (walk.next()) put(walk.pathString, open(walk.getObjectId(0)).bytes)
+    }
+}

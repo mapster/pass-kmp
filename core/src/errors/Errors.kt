@@ -47,7 +47,16 @@ sealed interface SshIdentityError
  *     RemoteUnreachable | UnknownHostKey | HostKeyChanged | AuthenticationRejected | RemoteRejected | GitIoFailure |
  *     CardFailure
  */
-sealed interface RemoteError
+sealed interface RemoteError : CloneError
+
+/**
+ * Future: typealias CloneError =
+ *     RemoteError | GitIoFailure | CloneTargetNotEmpty | RemoteHasNoBranch | UnrepresentableNames
+ */
+sealed interface CloneError
+
+/** Future: typealias OpenError = NotAClone | UnsupportedRemote | GitIoFailure */
+sealed interface OpenError
 
 // Store leaves.
 
@@ -121,14 +130,11 @@ data object NoAuthenticationKey : SshIdentityError
 /** The card has an authentication key of a kind that isn't supported. Only RSA is. */
 data class UnsupportedCardKey(val detail: String) : SshIdentityError
 
-/**
- * A remote URL that can't be used. Standalone: belongs to no set. [reason] never quotes the URL, since that may hold a
- * password.
- */
-data class UnsupportedRemote(val reason: String)
+/** A remote URL that can't be used. [reason] never quotes the URL, since that may hold a password. */
+data class UnsupportedRemote(val reason: String) : OpenError
 
 /** A local file that git needs, such as the known hosts or the repository, could not be read or written. */
-data class GitIoFailure(val operation: String, val detail: String) : RemoteError
+data class GitIoFailure(val operation: String, val detail: String) : RemoteError, OpenError
 
 /** No SSH connection to [host] could be made, or it was lost or went silent. */
 data class RemoteUnreachable(val host: String) : RemoteError
@@ -150,6 +156,20 @@ data class AuthenticationRejected(val host: String) : RemoteError
 
 /** The server refused the request. [detail] may quote the server, without control characters and cut to length. */
 data class RemoteRejected(val detail: String) : RemoteError
+
+// Clone leaves.
+
+/** There is already something where the clone should be. It was not touched. */
+data object CloneTargetNotEmpty : CloneError
+
+/** The remote is empty, or its default branch doesn't exist, so there is nothing to check out. */
+data object RemoteHasNoBranch : CloneError
+
+/** The store has [paths] that can't exist side by side, or at all, on this system. */
+data class UnrepresentableNames(val paths: List<String>) : CloneError
+
+/** The directory doesn't hold a clone made by the app. [detail] says what is missing. */
+data class NotAClone(val detail: String) : OpenError
 
 /** Why the card can't be reached, with user-facing copy. Not an error leaf; carried by [CardUnavailable]. */
 enum class CardUnavailableReason(val userMessage: String) {

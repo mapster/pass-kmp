@@ -160,4 +160,66 @@ class ErrorsTest {
         )
         assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
     }
+
+    private fun describe(error: CloneError): String = when (error) {
+        is RemoteUnreachable -> "RemoteUnreachable"
+        is UnknownHostKey -> "UnknownHostKey"
+        is HostKeyChanged -> "HostKeyChanged"
+        is AuthenticationRejected -> "AuthenticationRejected"
+        is RemoteRejected -> "RemoteRejected"
+        is GitIoFailure -> "GitIoFailure"
+        is CardUnavailable -> "CardUnavailable"
+        is CardStatusError -> "CardStatusError"
+        is MalformedCardData -> "MalformedCardData"
+        is WrongPin -> "WrongPin"
+        PinBlocked -> "PinBlocked"
+        PinTooLong -> "PinTooLong"
+        PinKdfUnsupported -> "PinKdfUnsupported"
+        PinEntryCancelled -> "PinEntryCancelled"
+        is NoMatchingKey -> "NoMatchingKey"
+        CloneTargetNotEmpty -> "CloneTargetNotEmpty"
+        RemoteHasNoBranch -> "RemoteHasNoBranch"
+        is UnrepresentableNames -> "UnrepresentableNames"
+    }
+
+    @Test
+    fun `exhaustive when over CloneError covers every leaf`() {
+        val leaves: List<CloneError> = listOf(
+            RemoteUnreachable("example.com"),
+            UnknownHostKey("example.com", 22, "key", "SHA256:fingerprint"),
+            HostKeyChanged("example.com", 22, "SHA256:fingerprint"),
+            AuthenticationRejected("example.com"),
+            RemoteRejected("detail"),
+            GitIoFailure("read", "detail"),
+            CardUnavailable(CardUnavailableReason.NO_CARD),
+            CardStatusError(0x6982),
+            MalformedCardData("detail"),
+            WrongPin(2),
+            PinBlocked,
+            PinTooLong,
+            PinKdfUnsupported,
+            PinEntryCancelled,
+            NoMatchingKey(listOf("0123456789ABCDEF"), null),
+            CloneTargetNotEmpty,
+            RemoteHasNoBranch,
+            UnrepresentableNames(listOf("personal/Example.com.gpg", "personal/example.com.gpg")),
+        )
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
+
+    private fun describe(error: OpenError): String = when (error) {
+        is NotAClone -> "NotAClone"
+        is UnsupportedRemote -> "UnsupportedRemote"
+        is GitIoFailure -> "GitIoFailure"
+    }
+
+    @Test
+    fun `exhaustive when over OpenError covers every leaf`() {
+        val leaves: List<OpenError> = listOf(
+            NotAClone("detail"),
+            UnsupportedRemote("reason"),
+            GitIoFailure("open", "detail"),
+        )
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
 }

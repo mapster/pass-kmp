@@ -42,6 +42,10 @@ class ErrorsReflectionTest {
         HostKeyChanged::class.java,
         AuthenticationRejected::class.java,
         RemoteRejected::class.java,
+        CloneTargetNotEmpty::class.java,
+        RemoteHasNoBranch::class.java,
+        UnrepresentableNames::class.java,
+        NotAClone::class.java,
     )
 
     private val errorsPackage = "no.rosbach.pass.core.errors"

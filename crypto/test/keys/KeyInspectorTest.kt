@@ -413,6 +413,61 @@ class KeyInspectorTest {
         assertEquals(health(key.publicRing), health(key.publicRing.withSubkeySignature(subkey, forged)))
     }
 
+    @Test
+    fun `the primary user ID is the flagged one, else the newest`() {
+        val key = key()
+        val original = key.publicRing.publicKey.userIDs.next()
+        val newer = key.publicRing.withUserId(key, "newer <newer@example.invalid>", now - 2.days)
+        val flagged = newer.withUserId(key, "flagged <flagged@example.invalid>", now - 3.days) {
+            setPrimaryUserID(true, true)
+        }
+
+        assertEquals(original, KeyInspector.primaryUserId(key.publicRing))
+        assertEquals("newer <newer@example.invalid>", KeyInspector.primaryUserId(newer))
+        assertEquals("flagged <flagged@example.invalid>", KeyInspector.primaryUserId(flagged))
+    }
+
+    @Test
+    fun `the newest self-certification decides whether a user ID is flagged`() {
+        val key = key()
+        val flagged = "flagged <flagged@example.invalid>"
+        val ring = key.publicRing
+            .withUserId(key, flagged, now - 5.days) { setPrimaryUserID(true, true) }
+            .withUserId(key, flagged, now - 4.days)
+            .withUserId(key, "newer <newer@example.invalid>", now - 3.days)
+
+        assertEquals("newer <newer@example.invalid>", KeyInspector.primaryUserId(ring))
+    }
+
+    @Test
+    fun `a user ID certified only by someone else is not the primary one`() {
+        val key = key()
+        val original = key.publicRing.publicKey.userIDs.next()
+        val forged = key.publicRing.withUserId(key(), "other <other@example.invalid>", now - 1.days) {
+            setPrimaryUserID(true, true)
+        }
+
+        assertEquals(original, KeyInspector.primaryUserId(forged))
+    }
+
+    @Test
+    fun `a revoked user ID is not the primary one until it is certified again`() {
+        val key = key()
+        val original = key.publicRing.publicKey.userIDs.next()
+        val newer = "newer <newer@example.invalid>"
+        val revocation = PGPSignature.CERTIFICATION_REVOCATION
+        val ring = key.publicRing.withUserId(key, newer, now - 5.days) { setPrimaryUserID(true, true) }
+        val revoked = ring.withUserId(key, newer, now - 4.days, revocation)
+
+        assertEquals(original, KeyInspector.primaryUserId(revoked))
+        assertEquals(newer, KeyInspector.primaryUserId(ring.withUserId(key(), newer, now - 4.days, revocation)))
+        assertEquals(newer, KeyInspector.primaryUserId(revoked.withUserId(key, newer, now - 3.days)))
+        assertNull(
+            KeyInspector.primaryUserId(key.publicRing.withUserId(key, original, now - 4.days, revocation)),
+            "no user ID is left",
+        )
+    }
+
     private fun encryptionSubkeys(ring: PGPPublicKeyRing) = KeyInspector.subkeys(ring, SubkeyUsage.ENCRYPTION)
 
     /** A subkey of another key, for [withOwnSubkey]. */
@@ -432,6 +487,20 @@ class KeyInspectorTest {
         }.generateCertification(uid, publicKey)
         val certified = PGPPublicKey.addCertification(publicKey, uid, signature)
         return PGPPublicKeyRing.insertPublicKey(this, certified).reparsed()
+    }
+
+    /** Adds a signature of [type] over the user ID [uid], which claims to be by this ring's primary. */
+    private fun PGPPublicKeyRing.withUserId(
+        signer: TestKey,
+        uid: String,
+        signedAt: Instant,
+        type: Int = PGPSignature.POSITIVE_CERTIFICATION,
+        configure: PGPSignatureSubpacketGenerator.() -> Unit = {},
+    ): PGPPublicKeyRing {
+        val signature = signer.signer(type, signedAt, claimedIssuer = publicKey, configure)
+            .generateCertification(uid, publicKey)
+        val signed = PGPPublicKey.addCertification(publicKey, uid, signature)
+        return PGPPublicKeyRing.insertPublicKey(this, signed).reparsed()
     }
 
     private fun PGPPublicKeyRing.withPrimarySignature(signature: PGPSignature): PGPPublicKeyRing =

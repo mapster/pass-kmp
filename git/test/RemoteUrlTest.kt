@@ -3,6 +3,7 @@ package no.rosbach.pass.git
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.UnsupportedRemote
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.throwIfError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -86,6 +87,25 @@ class RemoteUrlTest {
         for (url in urls) {
             val error = assertIs<UnsupportedRemote>(assertIs<Outcome.Err<*>>(RemoteUrl.parse(url), url).error, url)
             assertFalse("hunter2" in error.toString(), error.reason)
+        }
+    }
+
+    @Test
+    fun `a remote written as a URL parses to itself`() {
+        val urls = listOf(
+            "git@github.com:owner/store.git",
+            "example.com:a%20b+c",
+            "example.com:2222/store.git",
+            "example.com:/~alice/store.git",
+            "example.com:~alice/store.git",
+            "ssh://alice@example.com:2222/srv/it's%20a%20st%C3%B8re%25+1.git",
+            "ssh://example.com:2222/~alice/store.git",
+            "ssh://example.com//srv/store%20",
+            "ssh://al%25i%23ce@example.com/srv/?store#1.git",
+        )
+        for (url in urls) {
+            val remote = RemoteUrl.parse(url).throwIfError()
+            assertEquals(remote.ok(), RemoteUrl.parse(remote.toUrl()), "$url as ${remote.toUrl()}")
         }
     }
 }
