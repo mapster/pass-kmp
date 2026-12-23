@@ -70,6 +70,7 @@ class ErrorsTest {
         is RecipientUntrusted -> "RecipientUntrusted"
         is RecipientExpired -> "RecipientExpired"
         is RecipientRevoked -> "RecipientRevoked"
+        is GitIoFailure -> "GitIoFailure"
     }
 
     @Test
@@ -81,6 +82,7 @@ class ErrorsTest {
             RecipientUntrusted("test@example.invalid", Fingerprint("0123456789ABCDEF0123456789ABCDEF01234567")),
             RecipientExpired("test@example.invalid", "0123456789ABCDEF", Instant.fromEpochSeconds(0)),
             RecipientRevoked("test@example.invalid", "0123456789ABCDEF"),
+            GitIoFailure("commit", "detail"),
         )
         assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
     }
@@ -97,6 +99,40 @@ class ErrorsTest {
             EntryNotFound("personal/example.com"),
             EntryAlreadyExists("personal/example.com"),
             StoreIoFailure("move", "detail"),
+        )
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
+
+    private fun describe(error: DeleteEntryError): String = when (error) {
+        is EntryNotFound -> "EntryNotFound"
+        is StoreIoFailure -> "StoreIoFailure"
+        is GitIoFailure -> "GitIoFailure"
+    }
+
+    @Test
+    fun `exhaustive when over DeleteEntryError covers every leaf`() {
+        val leaves: List<DeleteEntryError> = listOf(
+            EntryNotFound("personal/example.com"),
+            StoreIoFailure("delete", "detail"),
+            GitIoFailure("commit", "detail"),
+        )
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
+
+    private fun describe(error: MoveEntryError): String = when (error) {
+        is EntryNotFound -> "EntryNotFound"
+        is EntryAlreadyExists -> "EntryAlreadyExists"
+        is StoreIoFailure -> "StoreIoFailure"
+        is GitIoFailure -> "GitIoFailure"
+    }
+
+    @Test
+    fun `exhaustive when over MoveEntryError covers every leaf`() {
+        val leaves: List<MoveEntryError> = listOf(
+            EntryNotFound("personal/example.com"),
+            EntryAlreadyExists("personal/example.com"),
+            StoreIoFailure("move", "detail"),
+            GitIoFailure("commit", "detail"),
         )
         assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
     }

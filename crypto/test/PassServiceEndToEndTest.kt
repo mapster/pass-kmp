@@ -106,6 +106,9 @@ class PassServiceEndToEndTest {
     private fun PassService.readNow(name: EntryName, allowUnprotected: Boolean = false) =
         runBlocking { read(name, allowUnprotected) }
 
+    private fun PassService.writeNow(name: EntryName, entry: Entry, allowExpiredRecipients: Boolean = false) =
+        runBlocking { write(name, entry, allowExpiredRecipients) }
+
     private fun assertExampleEntry(entry: Entry) {
         assertContentEquals("pw".toCharArray(), entry.password)
         assertEquals("alice", entry.login)
@@ -116,7 +119,7 @@ class PassServiceEndToEndTest {
     fun `a written entry is listed and reads back`() {
         val service = service()
 
-        service.write(name, entry()).throwIfError()
+        service.writeNow(name, entry()).throwIfError()
 
         assertExampleEntry(service.readNow(name).throwIfError())
         assertEquals(listOf(name).ok(), service.list())
@@ -127,10 +130,10 @@ class PassServiceEndToEndTest {
     fun `an expired key is refused unless allowed`() {
         val service = service(expiredKey)
 
-        assertIs<RecipientExpired>(assertIs<Outcome.Err<*>>(service.write(name, entry())).error)
+        assertIs<RecipientExpired>(assertIs<Outcome.Err<*>>(service.writeNow(name, entry())).error)
         assertEquals(emptyList<EntryName>().ok(), service.list())
 
-        service.write(name, entry(), allowExpiredRecipients = true).throwIfError()
+        service.writeNow(name, entry(), allowExpiredRecipients = true).throwIfError()
         assertExampleEntry(service.readNow(name).throwIfError())
     }
 
@@ -139,7 +142,7 @@ class PassServiceEndToEndTest {
         val service = service()
         Files.delete(root.resolve(".gpg-id"))
 
-        assertEquals(NoGpgId(name.path).err(), service.write(name, entry()))
+        assertEquals(NoGpgId(name.path).err(), service.writeNow(name, entry()))
     }
 
     @Test
@@ -198,7 +201,7 @@ class PassServiceEndToEndTest {
 
         val entry = service.readNow(name, allowUnprotected = true).throwIfError()
         assertExampleEntry(entry)
-        service.write(name, entry).throwIfError()
+        service.writeNow(name, entry).throwIfError()
 
         assertEquals(IntegrityScan(emptyList(), emptyList()).ok(), service.scanIntegrity())
         assertExampleEntry(service.readNow(name).throwIfError())
@@ -221,7 +224,7 @@ class PassServiceEndToEndTest {
         val service = PassService(store, object : EntryCrypto by unusedCrypto {
             override suspend fun decrypt(ciphertext: Ciphertext, allowUnprotected: Boolean) = decrypted.ok()
         })
-        real.write(name, entry()).throwIfError()
+        real.writeNow(name, entry()).throwIfError()
 
         assertExampleEntry(service.readNow(name).throwIfError())
         assertContentEquals(ByteArray(decrypted.bytes.size), decrypted.bytes)
@@ -251,9 +254,12 @@ class PassServiceEndToEndTest {
             })
 
             when (i) {
-                0 -> service.write(name, entry()).throwIfError()
-                1 -> assertEquals(RecipientNotFound("missing@example.invalid").err(), service.write(name, entry()))
-                else -> assertEquals("bug", assertFailsWith<IllegalStateException> { service.write(name, entry()) }.message)
+                0 -> service.writeNow(name, entry()).throwIfError()
+                1 -> assertEquals(RecipientNotFound("missing@example.invalid").err(), service.writeNow(name, entry()))
+                else -> {
+                    val bug = assertFailsWith<IllegalStateException> { service.writeNow(name, entry()) }
+                    assertEquals("bug", bug.message)
+                }
             }
             assertContentEquals(ByteArray(expected.size), captured)
         }

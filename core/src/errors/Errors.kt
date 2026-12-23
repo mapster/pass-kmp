@@ -7,10 +7,10 @@ import kotlin.time.Instant
 // Key IDs in error values are uppercase hex without spaces or `0x`.
 
 /** Future: typealias StoreAccessError = EntryNotFound | StoreIoFailure */
-sealed interface StoreAccessError : ReadEntryError
+sealed interface StoreAccessError : ReadEntryError, DeleteEntryError
 
 /** Future: typealias StoreMoveError = EntryNotFound | EntryAlreadyExists | StoreIoFailure */
-sealed interface StoreMoveError
+sealed interface StoreMoveError : MoveEntryError
 
 /** Future: typealias RecipientsError = NoGpgId | StoreIoFailure */
 sealed interface RecipientsError : WriteEntryError
@@ -36,8 +36,14 @@ sealed interface EncryptError : WriteEntryError
 /** Future: typealias ReadEntryError = StoreAccessError | DecryptError */
 sealed interface ReadEntryError
 
-/** Future: typealias WriteEntryError = RecipientsError | EncryptError | StoreIoFailure */
+/** Future: typealias WriteEntryError = RecipientsError | EncryptError | StoreIoFailure | GitIoFailure */
 sealed interface WriteEntryError
+
+/** Future: typealias DeleteEntryError = StoreAccessError | GitIoFailure */
+sealed interface DeleteEntryError
+
+/** Future: typealias MoveEntryError = StoreMoveError | GitIoFailure */
+sealed interface MoveEntryError
 
 /** Future: typealias SshIdentityError = CardIoError | NoAuthenticationKey | UnsupportedCardKey */
 sealed interface SshIdentityError
@@ -134,7 +140,8 @@ data class UnsupportedCardKey(val detail: String) : SshIdentityError
 data class UnsupportedRemote(val reason: String) : OpenError
 
 /** A local file that git needs, such as the known hosts or the repository, could not be read or written. */
-data class GitIoFailure(val operation: String, val detail: String) : RemoteError, OpenError
+data class GitIoFailure(val operation: String, val detail: String) :
+    RemoteError, OpenError, WriteEntryError, DeleteEntryError, MoveEntryError
 
 /** No SSH connection to [host] could be made, or it was lost or went silent. */
 data class RemoteUnreachable(val host: String) : RemoteError
