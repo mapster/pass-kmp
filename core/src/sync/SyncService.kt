@@ -1,0 +1,117 @@
+package no.rosbach.pass.core.sync
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.errors.SyncError
+import no.rosbach.pass.core.ifError
+import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
+
+/**
+ * How the sync of a store is going.
+ *
+ * [unpushed] is how many commits aren't known to be on the remote. [lastSynced] is when a sync last succeeded, or null
+ * if none has since the app started. [lastError] is what the last attempt failed with, or null if it didn't.
+ * [conflicts] are the files to choose a side for, with [SyncService.resolve].
+ */
+data class SyncState(
+    val running: Boolean,
+    val unpushed: Int,
+    val lastSynced: Instant?,
+    val lastError: SyncError?,
+    val conflicts: List<ConflictedFile>,
+)
+
+/**
+ * Syncs a store with its [remote] when it is due, one sync at a time, and keeps the [state] of it for the UI.
+ *
+ * The constructor counts the unpushed commits. That reads files, so it doesn't belong on a UI thread.
+ */
+class SyncService(private val remote: StoreRemote, private val clock: Clock = Clock.System) {
+    private val mutableState = MutableStateFlow(
+        SyncState(running = false, unpushed = 0, lastSynced = null, lastError = null, conflicts = emptyList()),
+    )
+
+    val state: StateFlow<SyncState> = mutableState.asStateFlow()
+
+    /** Held during an attempt. Guards [lastAttempt]. */
+    private val attempting = Mutex()
+
+    /** When the last attempt ended, successful or not. A cancelled one doesn't count. */
+    private var lastAttempt: Instant? = null
+
+    /** Held from a count until it is in [state], so that an older count can't replace a newer one. */
+    private val counting = Any()
+
+    init {
+        refresh()
+    }
+
+    /** Syncs now. While another sync runs, this waits for it and then runs its own, for what was written since. */
+    suspend fun sync(): Outcome<SyncResult, SyncError> = attempting.withLock { attempt { remote.sync() } }
+
+    /**
+     * Syncs, unless the last attempt ended no more than [maxAge] ago; then the result is null. A failed attempt counts
+     * too, so that a user who dismissed the PIN prompt isn't asked again at once. While another sync runs, this waits
+     * for it, and that one counts as well.
+     */
+    suspend fun syncIfStale(maxAge: Duration = 10.minutes): Outcome<SyncResult, SyncError>? = attempting.withLock {
+        if (isRecent(maxAge)) null else attempt { remote.sync() }
+    }
+
+    /** Settles the conflicts as [StoreRemote.resolve] does. Otherwise the same as [sync]. */
+    suspend fun resolve(choices: Map<String, ConflictSide>): Outcome<SyncResult, SyncError> =
+        attempting.withLock { attempt { remote.resolve(choices) } }
+
+    /** Recounts the unpushed commits, after a write. This reads files, so it doesn't belong on a UI thread. */
+    fun refresh() = recount { it }
+
+    /** An attempt in the future is not recent: the clock was set back since, so its age is unknown. */
+    private fun isRecent(maxAge: Duration): Boolean {
+        val age = clock.now() - (lastAttempt ?: return false)
+        return age in Duration.ZERO..maxAge
+    }
+
+    /** Runs [call] and puts what came of it in [state]. Only while holding [attempting]. */
+    private suspend fun attempt(call: suspend () -> Outcome<SyncResult, SyncError>): Outcome<SyncResult, SyncError> {
+        // Stays as it is when the call is cancelled: only running is reset then.
+        var result: (SyncState) -> SyncState = { it }
+        mutableState.update { it.copy(running = true) }
+        try {
+            val outcome = call()
+            val now = clock.now()
+            lastAttempt = now
+            result = { it.with(outcome, now) }
+            return outcome
+        } finally {
+            // Also when cancelled, as commits may have been pushed by then.
+            withContext(NonCancellable) {
+                withContext(Dispatchers.IO) { recount { result(it).copy(running = false) } }
+            }
+        }
+    }
+
+    private fun SyncState.with(outcome: Outcome<SyncResult, SyncError>, now: Instant): SyncState = when (outcome) {
+        is Outcome.Ok -> when (val result = outcome.value) {
+            is SyncResult.Synced -> copy(lastSynced = now, lastError = null, conflicts = emptyList())
+            is SyncResult.Conflicted -> copy(lastError = null, conflicts = result.files)
+        }
+        is Outcome.Err -> copy(lastError = outcome.error)
+    }
+
+    /** Counts the unpushed commits, and updates the state with that and [change] at once. */
+    private fun recount(change: (SyncState) -> SyncState) = synchronized(counting) {
+        val counted = remote.unpushedCommits()
+        mutableState.update { state -> change(state).copy(unpushed = counted.ifError { state.unpushed }) }
+    }
+}

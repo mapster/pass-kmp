@@ -3,7 +3,7 @@ product:
   platforms: [android, jvm]
 
 dependencies:
-  - $libs.kotlinx.coroutines.core
+  - $libs.kotlinx.coroutines.core: exported
 
 settings:
   android:
