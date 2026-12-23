@@ -9,11 +9,6 @@ import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.ConflictVersion
 import no.rosbach.pass.core.sync.ConflictedFile
-import no.rosbach.pass.git.GitStoreRepository.Companion.force
-import no.rosbach.pass.git.GitStoreRepository.Companion.forceDirectory
-import no.rosbach.pass.git.GitStoreRepository.Companion.git
-import no.rosbach.pass.git.GitStoreRepository.Companion.insertCommit
-import no.rosbach.pass.git.GitStoreRepository.Companion.moveBranch
 import org.eclipse.jgit.dircache.DirCacheCheckout
 import org.eclipse.jgit.errors.CorruptObjectException
 import org.eclipse.jgit.lib.Constants
@@ -23,7 +18,6 @@ import org.eclipse.jgit.lib.ObjectChecker
 import org.eclipse.jgit.lib.ObjectId
 import org.eclipse.jgit.lib.ObjectInserter
 import org.eclipse.jgit.lib.PersonIdent
-import org.eclipse.jgit.lib.RefUpdate
 import org.eclipse.jgit.lib.Repository
 import org.eclipse.jgit.merge.MergeStrategy
 import org.eclipse.jgit.merge.ThreeWayMerger
@@ -69,6 +63,8 @@ internal class Integrator(
     private val identity: CommitIdentity,
     private val caseInsensitive: Boolean,
 ) {
+    private val interrupted = InterruptedIntegration(repository, caseInsensitive)
+
     /**
      * Integrates [remoteTip], which has been fetched. Call it inside `exclusive`. The working tree must be clean, or
      * this fails.
@@ -76,11 +72,16 @@ internal class Integrator(
      * Local commits are put on top of the remote's. They are merged instead when putting them there one by one would
      * lose something: a parent of a merge commit, or a version that a later local commit replaced.
      *
-     * The files change before the branch does. If this is interrupted between the two, the files that are new look like
-     * local changes, but the same ones that the remote made. Once they are committed, integrating again finds nothing
-     * in them to keep. The other way around, the old files would look like changes that undo the remote's.
+     * The files change before the branch does. If this fails or is interrupted after the first change, the files are a
+     * mix of old and new that must not be committed as local changes. [InterruptedIntegration] finishes it then,
+     * before anything else is done: when the clone is opened, at the start of `exclusive`, and here.
      */
-    fun integrate(remoteTip: ObjectId): Outcome<Integration, IntegrateError> = git(OPERATION) {
+    fun integrate(remoteTip: ObjectId): Outcome<Integration, IntegrateError> {
+        interrupted.finish().ifError { return it.err() }
+        return integrateInto(remoteTip)
+    }
+
+    private fun integrateInto(remoteTip: ObjectId): Outcome<Integration, IntegrateError> = git(OPERATION) {
         val local = parse(repository.resolve(Constants.HEAD))
         val remote = parse(remoteTip)
         val incoming = commits(from = remote, notIn = local)
@@ -110,11 +111,9 @@ internal class Integrator(
         val tip = replay(unpushed.reversed(), remote, tree) ?: commit(
             tree, listOf(local, remote), MERGE_MESSAGE, author = PersonIdent(identity.name, identity.email),
         )
+        interrupted.begin(tip)
         checkOut(local.tree, tree)
-        val result = moveBranch(repository, from = local, to = tip, reason = OPERATION, force = true)
-        if (result != RefUpdate.Result.FORCED && result != RefUpdate.Result.FAST_FORWARD) {
-            return failure("the branch could not be updated: $result")
-        }
+        interrupted.end(from = local, tip)
         Integration.Done(pulled = incoming.size)
     }
 
@@ -241,11 +240,11 @@ internal class Integrator(
      */
     private fun isSomethingInTheWay(old: ObjectId, new: ObjectId): Boolean {
         val root = repository.workTree.toPath()
-        val oldPaths = files(repository, old).map { it.first }.toSet()
+        val oldPaths = files(repository, old).map { it.path }.toSet()
         val tracked = oldPaths.mapTo(HashSet()) { nameKey(it, caseInsensitive) }
         fun isTracked(path: String) = nameKey(path, caseInsensitive) in tracked
 
-        return files(repository, new).filter { it.first !in oldPaths }.any { [path, id] ->
+        return files(repository, new).filter { it.path !in oldPaths }.any { [path, id] ->
             val file = root.resolve(path)
             when {
                 // A file, or a link, where a directory is needed.
@@ -274,16 +273,7 @@ internal class Integrator(
         val checkout = DirCacheCheckout(repository, old, repository.lockDirCache(), new, files)
         checkout.setFailOnConflict(true)
         if (!checkout.checkout()) throw IOException("Not everything could be checked out")
-
-        // After a power loss, a file without its new content would look like a change that undoes the remote's.
-        val root = repository.workTree.toPath()
-        for (path in checkout.updated.keys) {
-            val file = root.resolve(path)
-            if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) force(file)
-        }
-        val directories = (checkout.updated.keys + checkout.removed).flatMapTo(HashSet()) { it.parents() }
-        for (directory in directories) forceDirectory(root.resolve(directory))
-        forceDirectory(root)
+        forceFiles(repository, checkout.updated.keys + checkout.removed)
         force(repository.indexFile.toPath())
     }
 
@@ -311,7 +301,7 @@ internal fun unrepresentableNames(repository: Repository, tree: ObjectId, caseIn
         .setSafeForWindows(system.isWindows || config.getBoolean("core", "protectNTFS", false))
         .setSafeForMacOS(system.isMacOS || config.getBoolean("core", "protectHFS", false))
     val root = repository.workTree.toPath()
-    val paths = files(repository, tree).map { it.first }
+    val paths = files(repository, tree).map { it.path }
 
     val invalid = paths.filterNot { path ->
         try {
@@ -334,23 +324,11 @@ internal fun unrepresentableNames(repository: Repository, tree: ObjectId, caseIn
     return (invalid + outermost).distinct().sorted()
 }
 
-/** The path and content of every file in [tree]. */
-private fun files(repository: Repository, tree: ObjectId): List<Pair<String, ObjectId>> = buildList {
-    TreeWalk(repository).use { walk ->
-        val _ = walk.addTree(tree)
-        walk.isRecursive = true
-        while (walk.next()) add(walk.pathString to walk.getObjectId(0))
-    }
-}
-
-/** The directories that this path is in, outermost first. */
-private fun String.parents(): List<String> = indices.filter { this[it] == '/' }.map { substring(0, it) }
-
 /**
  * Paths with the same key are the same file. File systems don't agree on every letter when [caseInsensitive]. This
  * rather takes two names for the same than lets one overwrite the other.
  */
-private fun nameKey(path: String, caseInsensitive: Boolean): String {
+internal fun nameKey(path: String, caseInsensitive: Boolean): String {
     if (!caseInsensitive) return path
     val folded = Normalizer.normalize(path, Normalizer.Form.NFD).uppercase().lowercase()
     return Normalizer.normalize(folded, Normalizer.Form.NFD)

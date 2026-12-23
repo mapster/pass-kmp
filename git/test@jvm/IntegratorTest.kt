@@ -23,10 +23,13 @@ import org.eclipse.jgit.revwalk.RevCommit
 import org.eclipse.jgit.revwalk.RevWalk
 import org.eclipse.jgit.treewalk.TreeWalk
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assumptions.assumeFalse
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.ZoneOffset
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createFile
@@ -35,6 +38,7 @@ import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.relativeTo
+import kotlin.io.path.setPosixFilePermissions
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -124,8 +128,9 @@ class IntegratorTest {
             val file = target.resolve(path)
             if (content == null) {
                 file.deleteExisting()
-                val parent = file.parent
-                if (parent != target && Files.list(parent).use { it.count() } == 0L) parent.deleteExisting()
+                generateSequence(file.parent) { it.parent }.takeWhile { it != target }
+                    .takeWhile { parent -> Files.list(parent).use { it.count() } == 0L }
+                    .forEach { it.deleteExisting() }
             } else {
                 file.apply { parent.createDirectories() }.writeText(content)
             }
@@ -508,47 +513,225 @@ class IntegratorTest {
         assertEquals(UnrepresentableNames(listOf(".git/hooks/post-commit")).err(), unchanged { integrate(tip = tip) })
     }
 
-    /** Checks out what integrating gives, as if the app had been killed before the branch moved. */
-    private fun crashBeforeTheBranchMoves(before: ObjectId) {
+    /**
+     * Integrates the remote, and then makes it look as if the app had been killed before the branch moved from where it
+     * is now: only [changes] have been made to the files, unless [everything] has. Returns the tip it was to get.
+     */
+    @IgnorableReturnValue
+    private fun interrupt(vararg changes: Pair<String, String?>, everything: Boolean = false): ObjectId {
+        val before = head
+        val old = disk()
+        assertIs<Integration.Done>(integrate().throwIfError())
+        val tip = head
+        if (everything) {
+            moveHead(before)
+        } else {
+            goTo(before, old)
+            write(*changes)
+        }
+        InterruptedIntegration(repository, caseInsensitive = false).begin(tip)
+        assertEquals(tip, interrupted)
+        assertEquals(before, head)
+        return tip
+    }
+
+    private fun moveHead(commit: ObjectId) {
         val _ = repository.updateRef("HEAD").apply {
-            setNewObjectId(before)
+            setNewObjectId(commit)
             isForceUpdate = true
         }.update()
-        assertEquals(before, head)
     }
 
-    @Test
-    fun `a crash before the branch moved is recovered`() {
-        start(file("a.gpg", "a"), file("b.gpg", "b"), file("c.gpg", "c"), file("d.gpg", "d"))
-        val before = local("a.gpg" to "a2")
-        val tip = remote("b.gpg" to "b2", "c.gpg" to null, "new.gpg" to "new")
-        assertDone(1)
-        crashBeforeTheBranchMoves(before)
+    /** Makes the clone what it was at [commit], with these [files]. */
+    private fun goTo(commit: ObjectId, files: Map<String, String> = files(commit)) {
+        moveHead(commit)
+        replaceIndex(repository, tree(commit))
+        for (path in disk().keys - files.keys) write(path to null)
+        write(*files.toList().toTypedArray())
+        assertClean()
+    }
 
-        // Saved after the restart, before the next sync.
-        write("d.gpg" to "d2")
+    /** The tip of an integration that has begun and not ended. */
+    private val interrupted: ObjectId? get() = repository.exactRef("refs/passkmp/integrating")?.objectId
+
+    private fun reopen() {
+        store.close()
+        val access = GitAccess(credentials, KnownHosts(directory.resolve("hosts")))
+        store = GitStoreRepository.open(target, identity, access).throwIfError()
+    }
+
+    private fun tryCommit(message: String = "Save uncommitted changes.") =
+        runBlocking { store.exclusive { commit(message) } }
+
+    @Test
+    fun `what the remote undid after an interruption stays undone`() {
+        start(file("a.gpg", "a"), file("b.gpg", "b"))
+        remote("new.gpg" to "new", "b.gpg" to "b2")
+        interrupt(everything = true)
+        remote("new.gpg" to null, "b.gpg" to "b")
+
+        reopen()
         local(message = "Save uncommitted changes.")
 
         assertDone(1)
-        assertStore("a.gpg" to "a2", "b.gpg" to "b2", "d.gpg" to "d2", "new.gpg" to "new")
-        assertEquals(tip, history().first().id)
-        assertEquals(listOf("Change files", "Save uncommitted changes."), history().drop(1).map { it.fullMessage })
+        assertEquals(remote, head)
+        assertStore("a.gpg" to "a", "b.gpg" to "b")
     }
 
     @Test
-    fun `a crash halfway through the files is recovered`() {
-        start(file("a.gpg", "a"), file("b.gpg", "b"), file("c.gpg", "c"))
-        val tip = remote("a.gpg" to "a2", "b.gpg" to null, "c.gpg" to "c2")
-        write("a.gpg" to "a2", "b.gpg" to null)
-        local(message = "Save uncommitted changes.")
+    fun `an interrupted integration is finished, however far it came`() {
+        val steps = listOf<Pair<String, String?>>(
+            "b.gpg" to null, "dir.gpg/x.gpg" to null, "personal/c.gpg" to null, "dir.gpg" to "file",
+            "e.gpg" to "e2", "work/new.gpg" to "new",
+        )
+        start(
+            file("a.gpg", "a"), file("b.gpg", "b"), file("dir.gpg/x.gpg", "x"), file("e.gpg", "e"),
+            file("personal/c.gpg", "c"),
+        )
+        val base = head
+        remote(*steps.toTypedArray())
+        for (count in 0..steps.size) {
+            goTo(base)
+            val mine = local("a.gpg" to "a$count", message = "Edit a")
+            val tip = interrupt(*steps.take(count).toTypedArray())
 
+            // Both ways: at the start of a block, and when opening.
+            if (count % 2 == 0) tryCommit().throwIfError() else reopen()
+
+            assertEquals(tip, head, "$count")
+            assertNull(interrupted, "$count")
+            assertEquals(listOf("Edit a", "Change files"), git.log().call().take(2).map { it.fullMessage })
+            assertEquals(parse(mine).authorIdent, parse(head).authorIdent, "the local commit survives")
+            assertStore("a.gpg" to "a$count", "dir.gpg" to "file", "e.gpg" to "e2", "work/new.gpg" to "new")
+            assertDone(0)
+        }
+    }
+
+    @Test
+    fun `a file where the remote has a directory now is finished`() {
+        start(file("a.gpg", "a"), file("name.gpg", "file"))
+        val base = head
+        remote("name.gpg" to null, "name.gpg/deep/x.gpg" to "x")
+        for (steps in listOf(emptyList(), listOf<Pair<String, String?>>("name.gpg" to null))) {
+            goTo(base)
+            val tip = interrupt(*steps.toTypedArray())
+            reopen()
+            assertEquals(tip, head)
+            assertStore("a.gpg" to "a", "name.gpg/deep/x.gpg" to "x")
+        }
+    }
+
+    @Test
+    fun `interrupted after the branch moved`() {
+        start(file("a.gpg", "a"), file("b.gpg", "b"))
+        remote("b.gpg" to "b2")
         assertDone(1)
+        val tip = head
+        InterruptedIntegration(repository, caseInsensitive = false).begin(tip)
+
+        write("a.gpg" to "mine", "b.gpg" to "b")
+        reopen()
+
         assertEquals(tip, head)
-        assertStore("a.gpg" to "a2", "c.gpg" to "c2")
+        assertNull(interrupted)
+        // Those are the user's changes, also the one that goes back to an older version.
+        assertEquals("mine" to "b", disk()["a.gpg"] to disk()["b.gpg"])
     }
 
     @Test
-    fun `a branch that can't be moved is GitIoFailure, and nothing is lost`() {
+    fun `a commit on top of a finished integration is kept`() {
+        start(file("a.gpg", "a"), file("b.gpg", "b"))
+        remote("b.gpg" to "b2")
+        assertDone(1)
+        val tip = head
+        val mine = local("a.gpg" to "a2")
+        InterruptedIntegration(repository, caseInsensitive = false).begin(tip)
+
+        reopen()
+
+        assertEquals(mine, head)
+        assertNull(interrupted)
+        assertStore("a.gpg" to "a2", "b.gpg" to "b2")
+    }
+
+    @Test
+    fun `what was changed after the interruption is kept, and committed on top`() {
+        val names = listOf("deleted", "edited", "gone", "other", "pulled")
+        start(*names.map { file("$it.gpg", it) }.toTypedArray())
+        remote(
+            "deleted.gpg" to "2", "edited.gpg" to "2", "gone.gpg" to null, "pulled.gpg" to "2", "new.gpg" to "2",
+        )
+        val tip = interrupt("pulled.gpg" to "2")
+        write(
+            "deleted.gpg" to null, "edited.gpg" to "mine", "gone.gpg" to "mine", "other.gpg" to "mine",
+            "new.gpg" to "mine", "untracked.gpg" to "mine",
+        )
+
+        reopen()
+
+        val expected = arrayOf(
+            "edited.gpg" to "mine", "gone.gpg" to "mine", "new.gpg" to "mine", "other.gpg" to "mine",
+            "pulled.gpg" to "2", "untracked.gpg" to "mine",
+        )
+        assertEquals(tip, head)
+        assertEquals(mapOf(*expected), disk().toSortedMap())
+        val status = git.status().call()
+        assertEquals(setOf("edited.gpg", "new.gpg", "other.gpg"), status.modified)
+        assertEquals(setOf("gone.gpg", "untracked.gpg"), status.untracked)
+        assertEquals(setOf("deleted.gpg"), status.missing)
+
+        local(message = "Save uncommitted changes.")
+        assertEquals(listOf(tip), parse(head).parents.map { it.id })
+        assertStore(*expected)
+    }
+
+    @Test
+    fun `untracked files in the way are kept`() {
+        start(file("a.gpg", "a"), file(".gitignore", "*.log\n"))
+        remote("trace.log" to "remote", "x.log/new.gpg" to "remote", "notes" to "remote", "z.gpg" to "z")
+        val tip = interrupt()
+        write("trace.log" to "mine", "x.log" to "mine", "notes/y.log" to "mine")
+
+        reopen()
+
+        assertEquals(tip, head)
+        val expected = mapOf(
+            ".gitignore" to "*.log\n", "a.gpg" to "a", "notes/y.log" to "mine", "trace.log" to "mine",
+            "x.log" to "mine", "z.gpg" to "z",
+        )
+        assertEquals(expected, disk().toSortedMap())
+    }
+
+    @Test
+    fun `line endings that git converted are not taken for a change`() {
+        start(file(".gitattributes", "* text eol=crlf\n"), file("a.txt", "1\n2\n"), file("b.txt", "1\n2\n"))
+        assertEquals("1\r\n2\r\n", disk()["a.txt"])
+        remote(".gitattributes" to "* -text\n", "a.txt" to "3\n4\n", "b.txt" to null, "c.gpg" to "\r\n\n")
+        val tip = interrupt(".gitattributes" to "* -text\n")
+
+        reopen()
+
+        assertEquals(tip, head)
+        assertStore(".gitattributes" to "* -text\n", "a.txt" to "3\n4\n", "c.gpg" to "\r\n\n")
+    }
+
+    @Test
+    fun `renames to another case are finished on a case-insensitive system`() {
+        start(file("Example.com.gpg", "1"), file("Other.gpg", "1"), file("b.gpg", "b"))
+        remote(
+            "Example.com.gpg" to null, "example.com.gpg" to "1", "Other.gpg" to null, "other.gpg" to "2",
+            "b.gpg" to "b2",
+        )
+        val tip = interrupt("Example.com.gpg" to null, "b.gpg" to null) // JGit deletes before it writes there
+
+        assertEquals(Unit.ok(), InterruptedIntegration(repository, caseInsensitive = true).finish())
+
+        assertEquals(tip, head)
+        assertStore("b.gpg" to "b2", "example.com.gpg" to "1", "other.gpg" to "2")
+    }
+
+    @Test
+    fun `a branch that can't be moved is GitIoFailure, and the next block finishes`() {
         start(file("a.gpg", "a"), file("b.gpg", "b"))
         val before = local("a.gpg" to "a2")
         remote("b.gpg" to "b2")
@@ -556,11 +739,104 @@ class IntegratorTest {
 
         assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(integrate()).error)
         assertEquals(before, head)
+        assertTrue(interrupted != null)
+
+        // It can't be finished yet, so nothing is committed.
+        write("a.gpg" to "a3")
+        assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(tryCommit()).error)
+        assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(integrate()).error)
+        assertEquals(before, head)
         lock.deleteExisting()
 
-        local(message = "Save uncommitted changes.")
+        tryCommit("Edit a").throwIfError()
+        assertNull(interrupted)
+        assertEquals(listOf("Change files", "Change files", "Edit a"), history().map { it.fullMessage })
+        assertEquals(mapOf("a.gpg" to "a2", "b.gpg" to "b2"), files(history()[1]))
+        assertStore("a.gpg" to "a3", "b.gpg" to "b2")
+        assertDone(0)
+    }
+
+    @Test
+    fun `a block whose integration can't be finished commits nothing, even when it could be later`() {
+        start(file("a.gpg", "a"), file("b.gpg", "b"))
+        remote("b.gpg" to "b2")
+        interrupt()
+        val before = head
+        val lock = target.resolve(".git/refs/heads/main.lock").createFile()
+
+        val result = runBlocking {
+            store.exclusive {
+                lock.deleteExisting()
+                commit("Edit a")
+            }
+        }
+
+        assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(result).error)
+        assertEquals(before, head)
+    }
+
+    @Test
+    fun `opening fails when an integration can't be finished`() {
+        assumeTrue("posix" in target.fileSystem.supportedFileAttributeViews())
+        start(file("a.gpg", "a"), file("personal/b.gpg", "b"))
+        val before = head
+        remote("a.gpg" to "a2", "personal/b.gpg" to "b2", "personal/new.gpg" to "new")
+        val personal = target.resolve("personal")
+        val access = GitAccess(credentials, KnownHosts(directory.resolve("hosts")))
+        personal.setPosixFilePermissions(PosixFilePermissions.fromString("r-x------"))
+        try {
+            assumeFalse(Files.isWritable(personal))
+            // Like a full disk, this stops the checkout halfway.
+            assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(integrate()).error)
+            assertEquals("a2" to "b", disk()["a.gpg"] to disk()["personal/b.gpg"])
+            assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(GitStoreRepository.open(target, identity, access)).error)
+            // Not to be taken for deleted files.
+            personal.setPosixFilePermissions(PosixFilePermissions.fromString("---------"))
+            assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(tryCommit()).error)
+            assertEquals(before, head)
+        } finally {
+            personal.setPosixFilePermissions(PosixFilePermissions.fromString("rwx------"))
+        }
+
+        reopen()
+        assertEquals(remote, head)
+        assertStore("a.gpg" to "a2", "personal/b.gpg" to "b2", "personal/new.gpg" to "new")
+    }
+
+    @Test
+    fun `an integration leaves no ref behind`() {
+        start(file("a.gpg", "a"))
+        remote("a.gpg" to "a2")
         assertDone(1)
-        assertStore("a.gpg" to "a2", "b.gpg" to "b2")
+        assertNull(interrupted)
+    }
+
+    private fun deleteObject(id: ObjectId) =
+        target.resolve(".git/objects/${id.name.take(2)}/${id.name.drop(2)}").deleteExisting()
+
+    @Test
+    fun `a missing commit is GitIoFailure`() {
+        start(file("a.gpg", "a"))
+        val missing = remote("a.gpg" to "a2")
+        remote("a.gpg" to "a3")
+        deleteObject(missing)
+        git.close()
+        git = Git.open(target.toFile())
+
+        val error = assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(unchanged { integrate() }).error)
+        assertTrue(missing.name in error.detail, error.detail)
+    }
+
+    @Test
+    fun `unpushed commits with one missing is GitIoFailure`() {
+        start(file("a.gpg", "a"))
+        val missing = local("a.gpg" to "a2")
+        local("a.gpg" to "a3")
+        deleteObject(missing)
+        reopen()
+
+        val error = assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(store.unpushedCommits()).error)
+        assertTrue(missing.name in error.detail, error.detail)
     }
 
     private fun assertRefused(what: String) {

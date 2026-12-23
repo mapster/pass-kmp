@@ -6,6 +6,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.andThen
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.CloneError
 import no.rosbach.pass.core.errors.CloneTargetNotEmpty
@@ -18,18 +19,10 @@ import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.StoreHistory
 import no.rosbach.pass.git.transport.GitAccess
-import no.rosbach.pass.git.transport.printable
 import no.rosbach.pass.git.transport.withSshConnection
 import org.eclipse.jgit.api.Git
-import org.eclipse.jgit.api.errors.GitAPIException
-import org.eclipse.jgit.api.errors.JGitInternalException
-import org.eclipse.jgit.dircache.DirCache
 import org.eclipse.jgit.dircache.DirCacheCheckout
-import org.eclipse.jgit.dircache.InvalidPathException
-import org.eclipse.jgit.lib.CommitBuilder
 import org.eclipse.jgit.lib.Constants
-import org.eclipse.jgit.lib.ObjectId
-import org.eclipse.jgit.lib.ObjectInserter
 import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.RefUpdate
 import org.eclipse.jgit.lib.Repository
@@ -38,9 +31,6 @@ import org.eclipse.jgit.revwalk.RevWalk
 import org.eclipse.jgit.storage.file.FileRepositoryBuilder
 import org.eclipse.jgit.util.FS
 import java.io.IOException
-import java.io.UncheckedIOException
-import java.nio.channels.FileChannel
-import java.nio.file.DirectoryIteratorException
 import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
@@ -70,14 +60,22 @@ class GitStoreRepository private constructor(
     @Suppress("unused") private val access: GitAccess, // for syncing
 ) : StoreHistory, AutoCloseable {
     private val mutex = Mutex()
+    private val interrupted = InterruptedIntegration(repository, repository.isWorkTreeCaseInsensitive)
 
-    private val scope = object : StoreHistory.Scope {
-        override fun commit(message: String): Outcome<Unit, GitIoFailure> = commitAll(message)
+    /** [recovery] is what came of finishing an interrupted integration before the block. */
+    private inner class ExclusiveScope(private val recovery: Outcome<Unit, GitIoFailure>) : StoreHistory.Scope {
+        // Again before the commit, as an integration in the same block may have failed.
+        override fun commit(message: String): Outcome<Unit, GitIoFailure> =
+            recovery.andThen { interrupted.finish() }.andThen { commitAll(message) }
     }
 
+    /**
+     * Before [block], this finishes an integration that was interrupted. When that fails, [block] still runs, but can't
+     * commit anything.
+     */
     // A block that has started isn't interrupted, and withContext waits for it, so the lock is held until it has ended.
     override suspend fun <T> exclusive(block: StoreHistory.Scope.() -> T): T =
-        mutex.withLock { withContext(Dispatchers.IO) { scope.block() } }
+        mutex.withLock { withContext(Dispatchers.IO) { ExclusiveScope(interrupted.finish()).block() } }
 
     /** Commits that aren't known to be on the remote. */
     fun unpushedCommits(): Outcome<Int, GitIoFailure> = git("unpushed commits") {
@@ -159,8 +157,8 @@ class GitStoreRepository private constructor(
 
         /**
          * Opens the clone in [directory]. Settings that are missing are written again, locks left by a crash are
-         * removed, and a damaged index is replaced. The files of the store are left as they are. What isn't a clone
-         * made by [clone] is an error, and left alone.
+         * removed, a damaged index is replaced, and an interrupted integration is finished. Other than that, the files
+         * of the store are left as they are. What isn't a clone made by [clone] is an error, and left alone.
          */
         fun open(
             directory: Path,
@@ -181,8 +179,13 @@ class GitStoreRepository private constructor(
                 git("open") {
                     removeLocks(directory)
                     writeSettings(repository, branch)
-                    if (!isIndexReadable(repository)) rebuildIndex(repository)
+                    if (!isIndexReadable(repository)) {
+                        // What was staged is in the working tree too, so the next commit finds it.
+                        replaceIndex(repository, repository.resolve("${Constants.HEAD}^{tree}"))
+                    }
                 }.ifError { return it.err() }
+                InterruptedIntegration(repository, repository.isWorkTreeCaseInsensitive).finish()
+                    .ifError { return it.err() }
                 opened = true
                 return GitStoreRepository(directory, repository, branch, identity, access).ok()
             } finally {
@@ -244,48 +247,6 @@ class GitStoreRepository private constructor(
             val checkout = DirCacheCheckout(repository, null, repository.lockDirCache(), tree)
             checkout.setFailOnConflict(true)
             if (!checkout.checkout()) throw IOException("Not everything could be checked out")
-        }
-
-        /** Adds a commit to [inserter], which the caller flushes. JGit's own commands would run hooks. */
-        internal fun insertCommit(
-            inserter: ObjectInserter,
-            tree: ObjectId,
-            parents: List<ObjectId>,
-            message: String,
-            author: PersonIdent,
-            committer: PersonIdent,
-        ): ObjectId = inserter.insert(
-            CommitBuilder().apply {
-                setTreeId(tree)
-                setParentIds(parents)
-                this.author = author
-                this.committer = committer
-                this.message = message
-            },
-        )
-
-        /**
-         * Moves the branch that is checked out, if it still is at [from], and makes that durable. The caller checks
-         * the result, as JGit doesn't throw when it refuses. With [force], [to] needn't build on [from].
-         */
-        internal fun moveBranch(
-            repository: Repository,
-            from: ObjectId,
-            to: ObjectId,
-            reason: String,
-            force: Boolean = false,
-        ): RefUpdate.Result {
-            val gitDirectory = repository.directory.toPath()
-            // Also makes the renames in it durable, before a ref needs what they put in place.
-            forceDirectory(gitDirectory)
-            val result = repository.updateRef(Constants.HEAD).apply {
-                setExpectedOldObjectId(from)
-                setNewObjectId(to)
-                isForceUpdate = force
-                setRefLogMessage(reason, false)
-            }.update()
-            forceDirectory(gitDirectory.resolve(checkNotNull(repository.fullBranch)).parent)
-            return result
         }
 
         /** Whether [target] is missing or an empty directory. A link is neither, wherever it leads. */
@@ -386,26 +347,6 @@ class GitStoreRepository private constructor(
         }
 
         /**
-         * Replaces the index with what the last commit has, without touching or looking at the working tree. What was
-         * staged is in the working tree too, so the next commit finds it.
-         */
-        private fun rebuildIndex(repository: Repository) {
-            val index = DirCache(repository.indexFile, repository.fs)
-            // Unlike Repository.lockDirCache, this doesn't read the old one.
-            if (!index.lock()) throw IOException("The index is locked")
-            try {
-                val builder = index.builder()
-                repository.newObjectReader().use { reader ->
-                    builder.addTree(ByteArray(0), 0, reader, repository.resolve("${Constants.HEAD}^{tree}"))
-                }
-                if (!builder.commit()) throw IOException("The index could not be replaced")
-            } finally {
-                index.unlock()
-            }
-            force(repository.indexFile.toPath())
-        }
-
-        /**
          * Syncs what JGit wrote into [gitDirectory] before the settings told it to. The objects are left out, as they
          * came in a pack, which JGit always syncs.
          */
@@ -414,17 +355,6 @@ class GitStoreRepository private constructor(
             val paths = Files.walk(gitDirectory).use { it.toList() }.filterNot { it.startsWith(objects) }
             for (path in paths) if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) force(path)
             for (path in paths) if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) forceDirectory(path)
-        }
-
-        internal fun force(file: Path) = FileChannel.open(file, StandardOpenOption.WRITE).use { it.force(true) }
-
-        /** Makes renames in [directory] durable. Best effort: not every system supports it, such as Windows. */
-        internal fun forceDirectory(directory: Path) {
-            try {
-                FileChannel.open(directory, StandardOpenOption.READ).use { it.force(true) }
-            } catch (_: IOException) {
-                // The files are in place; only their survival of a power loss right now is less certain.
-            }
         }
 
         /** Best effort: what is left has a name of its own, and is in no one's way. */
@@ -446,29 +376,6 @@ class GitStoreRepository private constructor(
             }
 
         private fun trackingRef(branch: String) = "${Constants.R_REMOTES}$ORIGIN/$branch"
-
-        /** Runs [block], which uses JGit on local files, and translates what it throws. */
-        internal inline fun <T> git(operation: String, block: () -> T): Outcome<T, GitIoFailure> {
-            val e: Exception = try {
-                return block().ok()
-            } catch (e: IOException) {
-                e
-            } catch (e: UncheckedIOException) {
-                // From iterating over Files.walk and Files.list.
-                e.cause ?: e
-            } catch (e: DirectoryIteratorException) {
-                e.cause ?: e
-            } catch (e: GitAPIException) {
-                e
-            } catch (e: JGitInternalException) {
-                e
-            } catch (e: InvalidPathException) {
-                // A name that git, or this system, doesn't allow.
-                e
-            }
-            val cause = e.cause?.takeIf { e is JGitInternalException } ?: e
-            return GitIoFailure(operation, printable("${cause::class.simpleName}: ${cause.message}")).err()
-        }
 
         private const val ORIGIN = "origin"
         private const val REMOTE_SECTION = "remote"
