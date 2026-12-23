@@ -162,6 +162,7 @@ class ErrorsTest {
         is UnknownHostKey -> "UnknownHostKey"
         is HostKeyChanged -> "HostKeyChanged"
         is AuthenticationRejected -> "AuthenticationRejected"
+        is AuthenticationTimedOut -> "AuthenticationTimedOut"
         is RemoteRejected -> "RemoteRejected"
         is GitIoFailure -> "GitIoFailure"
         is CardUnavailable -> "CardUnavailable"
@@ -182,6 +183,7 @@ class ErrorsTest {
             UnknownHostKey("example.com", 22, "key", "SHA256:fingerprint"),
             HostKeyChanged("example.com", 22, "SHA256:fingerprint"),
             AuthenticationRejected("example.com"),
+            AuthenticationTimedOut("example.com"),
             RemoteRejected("detail"),
             GitIoFailure("read", "detail"),
             CardUnavailable(CardUnavailableReason.NO_CARD),
@@ -202,6 +204,7 @@ class ErrorsTest {
         is UnknownHostKey -> "UnknownHostKey"
         is HostKeyChanged -> "HostKeyChanged"
         is AuthenticationRejected -> "AuthenticationRejected"
+        is AuthenticationTimedOut -> "AuthenticationTimedOut"
         is RemoteRejected -> "RemoteRejected"
         is GitIoFailure -> "GitIoFailure"
         is CardUnavailable -> "CardUnavailable"
@@ -225,6 +228,7 @@ class ErrorsTest {
             UnknownHostKey("example.com", 22, "key", "SHA256:fingerprint"),
             HostKeyChanged("example.com", 22, "SHA256:fingerprint"),
             AuthenticationRejected("example.com"),
+            AuthenticationTimedOut("example.com"),
             RemoteRejected("detail"),
             GitIoFailure("read", "detail"),
             CardUnavailable(CardUnavailableReason.NO_CARD),
@@ -278,6 +282,7 @@ class ErrorsTest {
         is UnknownHostKey -> "UnknownHostKey"
         is HostKeyChanged -> "HostKeyChanged"
         is AuthenticationRejected -> "AuthenticationRejected"
+        is AuthenticationTimedOut -> "AuthenticationTimedOut"
         is RemoteRejected -> "RemoteRejected"
         is GitIoFailure -> "GitIoFailure"
         is CardUnavailable -> "CardUnavailable"
@@ -300,6 +305,7 @@ class ErrorsTest {
             UnknownHostKey("example.com", 22, "key", "SHA256:fingerprint"),
             HostKeyChanged("example.com", 22, "SHA256:fingerprint"),
             AuthenticationRejected("example.com"),
+            AuthenticationTimedOut("example.com"),
             RemoteRejected("detail"),
             GitIoFailure("read", "detail"),
             CardUnavailable(CardUnavailableReason.NO_CARD),

@@ -44,6 +44,10 @@ class GitTestServer(
     /** The commands received, as sent. */
     val commands: MutableList<String> = CopyOnWriteArrayList()
 
+    /** Called when a client asks whether its key is accepted, or logs in with it. It may hang up. */
+    @Volatile
+    var beforeAuthentication: (Session) -> Unit = {}
+
     /** Called on the command's thread with the command, before it is run. It may block, change things or throw. */
     @Volatile
     var beforeCommand: (String) -> Unit = {}
@@ -70,7 +74,10 @@ class GitTestServer(
         server.host = "127.0.0.1"
         server.port = 0
         server.keyPairProvider = KeyPairProvider.wrap(hostKeyPairs.filter { it.public.toSsh().type in keyTypes })
-        server.setPublickeyAuthenticator { _, key, _ -> key.toSsh() == acceptedKey }
+        server.setPublickeyAuthenticator { _, key, session ->
+            beforeAuthentication(session)
+            key.toSsh() == acceptedKey
+        }
         server.setCommandFactory { _, command -> GitCommand(command) }
         server.addSessionListener(object : SessionListener {
             override fun sessionCreated(session: Session) {

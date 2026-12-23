@@ -14,6 +14,7 @@ import no.rosbach.pass.cardsim.TestKeys
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.AuthenticationRejected
+import no.rosbach.pass.core.errors.AuthenticationTimedOut
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason
 import no.rosbach.pass.core.errors.GitIoFailure
@@ -36,6 +37,7 @@ import no.rosbach.pass.git.ssh.CardSshIdentity
 import no.rosbach.pass.git.ssh.CardSshSigner
 import no.rosbach.pass.git.ssh.KnownHosts
 import no.rosbach.pass.git.ssh.SshPublicKey
+import org.apache.sshd.common.SshConstants
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.api.TransportConfigCallback
 import org.eclipse.jgit.api.errors.TransportException as GitTransportException
@@ -298,7 +300,34 @@ class SshConnectionTest {
             lsRemote(access = access(SshTimeouts(authentication = 500.milliseconds)))
         }
 
-        assertEquals(PinEntryCancelled.err(), result)
+        assertEquals(AuthenticationTimedOut("127.0.0.1").err(), result)
+    }
+
+    @Test
+    fun `a connection lost while the PIN prompt is open is RemoteUnreachable`() = runBlocking {
+        trustServer()
+        val timeouts = SshTimeouts(authentication = 500.milliseconds)
+        for (pin in listOf(null, Pin("123456".toCharArray()))) {
+            requestPin = {
+                server.dropConnections()
+                pin ?: awaitCancellation()
+            }
+
+            val result = withTimeout(5.seconds) { lsRemote(access = access(timeouts)) }
+
+            assertEquals(RemoteUnreachable("127.0.0.1").err(), result, if (pin == null) "left open" else "entered")
+        }
+    }
+
+    @Test
+    fun `a server that hangs up during login is RemoteRejected with its reason`() = runBlocking {
+        trustServer()
+        server.beforeAuthentication = {
+            it.disconnect(SshConstants.SSH2_DISCONNECT_TOO_MANY_CONNECTIONS, "Too many\u001B connections")
+        }
+
+        assertEquals(RemoteRejected("Too many connections").err(), lsRemote())
+        assertEquals(0, pinRequests)
     }
 
     @Test

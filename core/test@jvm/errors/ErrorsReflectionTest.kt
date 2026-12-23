@@ -41,6 +41,7 @@ class ErrorsReflectionTest {
         UnknownHostKey::class.java,
         HostKeyChanged::class.java,
         AuthenticationRejected::class.java,
+        AuthenticationTimedOut::class.java,
         RemoteRejected::class.java,
         CloneTargetNotEmpty::class.java,
         RemoteHasNoBranch::class.java,

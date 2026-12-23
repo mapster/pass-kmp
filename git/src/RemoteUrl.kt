@@ -41,14 +41,14 @@ data class RemoteUrl(val user: String, val host: String, val port: Int, val path
         private const val DEFAULT_PORT = 22
         private const val SSH_SCHEME = "ssh"
 
-        /** Neither may start with `-`, which an SSH client could take for an option. */
+        /** Neither may start with `-`, which an SSH client could take for an option. Nor may a path, for the server. */
         private val HOST = Regex("[A-Za-z0-9._][A-Za-z0-9._-]*")
         private val USER = Regex("[^-:/@\\s\\p{Cntrl}][^:/@\\s\\p{Cntrl}]*")
-        private val SCP_PASSWORD = Regex("[^/@:]*:[^@]*@[^:]*:.*")
 
         /**
          * Parses `ssh://[user@]host[:port]/path` and the short form `[user@]host:path`, as git does. The user defaults
-         * to `git`. Other protocols, local paths, IPv6 addresses and URLs with a password are [UnsupportedRemote].
+         * to `git`. Other protocols, local paths, IPv6 addresses and URLs with a password are [UnsupportedRemote]. So
+         * is the short form with an `@` in the path but no user, as that may be a password.
          */
         fun parse(url: String): Outcome<RemoteUrl, UnsupportedRemote> {
             // The reasons are fixed texts, so that they can't repeat a password.
@@ -85,8 +85,14 @@ data class RemoteUrl(val user: String, val host: String, val port: Int, val path
             if (beforeColon.isEmpty() || '/' in beforeColon || isDrive) {
                 return UnsupportedRemote("This is not an SSH remote, such as git@example.com:store.git.").err()
             }
-            // Read literally, `user:password@host:path` is the path `password@host:path` on the host `user`.
-            if (SCP_PASSWORD.matches(url)) return passwordRefused()
+            // Read literally, `user:password@host:path` is the path `password@host:path` on the host `user`. Without a
+            // user before the host, that can't be told from a path with an `@`, and it would send the password there.
+            if ('@' !in beforeColon && '@' in url) {
+                return UnsupportedRemote(
+                    "The URL seems to contain a password, and only SSH keys are supported. If the @ belongs to the " +
+                        "path, write the user name too, as in git@example.com:store.git.",
+                ).err()
+            }
             val user = beforeColon.substringBeforeLast('@', missingDelimiterValue = DEFAULT_USER)
             return remote(user, beforeColon.substringAfterLast('@'), DEFAULT_PORT, url.substringAfter(':'))
         }
@@ -97,7 +103,8 @@ data class RemoteUrl(val user: String, val host: String, val port: Int, val path
                 !USER.matches(user) -> UnsupportedRemote("The user name is not valid.").err()
                 !HOST.matches(host) -> UnsupportedRemote("The host name is not valid.").err()
                 path.isEmpty() || path == "/" -> UnsupportedRemote("The URL has no path.").err()
-                path.any(Char::isISOControl) -> UnsupportedRemote("The path is not valid.").err()
+                path.startsWith("-") || path.any(Char::isISOControl) ->
+                    UnsupportedRemote("The path is not valid.").err()
                 else -> RemoteUrl(user, host.lowercase(), port, path).ok()
             }
 

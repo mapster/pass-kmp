@@ -50,8 +50,8 @@ sealed interface SshIdentityError
 
 /**
  * Future: typealias RemoteError =
- *     RemoteUnreachable | UnknownHostKey | HostKeyChanged | AuthenticationRejected | RemoteRejected | GitIoFailure |
- *     CardFailure
+ *     RemoteUnreachable | UnknownHostKey | HostKeyChanged | AuthenticationRejected | AuthenticationTimedOut |
+ *     RemoteRejected | GitIoFailure | CardFailure
  */
 sealed interface RemoteError : CloneError, SyncError
 
@@ -166,6 +166,9 @@ data class HostKeyChanged(val host: String, val port: Int, val fingerprint: Stri
 
 /** [host] doesn't accept any of the SSH keys. */
 data class AuthenticationRejected(val host: String) : RemoteError
+
+/** Time ran out for logging in to [host] while the user was asked for the PIN or a touch. */
+data class AuthenticationTimedOut(val host: String) : RemoteError
 
 /** The server refused the request. [detail] may quote the server, without control characters and cut to length. */
 data class RemoteRejected(val detail: String) : RemoteError

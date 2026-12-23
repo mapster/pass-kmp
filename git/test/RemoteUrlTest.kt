@@ -18,6 +18,7 @@ class RemoteUrlTest {
             "example.com:store.git" to RemoteUrl("git", "example.com", 22, "store.git"),
             "ssh://example.com/srv/store.git" to RemoteUrl("git", "example.com", 22, "/srv/store.git"),
             "alice@example.com:/srv/store.git" to RemoteUrl("alice", "example.com", 22, "/srv/store.git"),
+            "git@example.com:owner/store@2.git" to RemoteUrl("git", "example.com", 22, "owner/store@2.git"),
             "example.com:2222/store.git" to RemoteUrl("git", "example.com", 22, "2222/store.git"),
         )
         for ([url, remote] in expected) assertEquals(remote.ok(), RemoteUrl.parse(url), url)
@@ -68,6 +69,9 @@ class RemoteUrlTest {
             "ssh://example.com/store%2",
             "ssh://example.com/store%0A.git",
             "example.com:store\n.git",
+            // Git refuses these too, as the server could take the path for an option.
+            "example.com:-store.git",
+            "example.com:--upload-pack=x",
         )
         for (url in unsupported) {
             assertIs<UnsupportedRemote>(assertIs<Outcome.Err<*>>(RemoteUrl.parse(url), url).error, url)
@@ -83,6 +87,9 @@ class RemoteUrlTest {
             "ssh://git%3Ahunter2@example.com/srv/store.git",
             "https://git:hunter2@example.com/store.git",
             "git:hunter2@example.com:store.git",
+            "git:hunter2@example.com/store.git",
+            "git:x@hunter2@example.com:store.git",
+            "git:x/hunter2@example.com/store.git",
         )
         for (url in urls) {
             val error = assertIs<UnsupportedRemote>(assertIs<Outcome.Err<*>>(RemoteUrl.parse(url), url).error, url)

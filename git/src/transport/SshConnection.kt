@@ -10,9 +10,9 @@ import kotlinx.coroutines.withContext
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.AuthenticationRejected
+import no.rosbach.pass.core.errors.AuthenticationTimedOut
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.HostKeyChanged
-import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.errors.RemoteError
 import no.rosbach.pass.core.errors.RemoteRejected
 import no.rosbach.pass.core.errors.RemoteUnreachable
@@ -35,8 +35,10 @@ import org.apache.sshd.client.future.ConnectFuture
 import org.apache.sshd.client.session.ClientSession
 import org.apache.sshd.client.session.ClientSession.ClientSessionEvent
 import org.apache.sshd.common.NamedFactory
+import org.apache.sshd.common.SshConstants
 import org.apache.sshd.common.SshException
 import org.apache.sshd.common.config.keys.KeyUtils
+import org.apache.sshd.common.io.nio2.Nio2Session
 import org.apache.sshd.common.kex.KexProposalOption
 import org.apache.sshd.common.keyprovider.KeyIdentityProvider
 import org.apache.sshd.common.session.Session
@@ -62,10 +64,14 @@ import java.io.InputStream
 import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.net.InetSocketAddress
+import java.nio.ByteBuffer
+import java.nio.channels.ReadPendingException
 import java.nio.file.FileSystemException
 import java.security.PublicKey
 import java.util.EnumSet
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.encoding.Base64
 import kotlin.time.Duration
@@ -231,16 +237,42 @@ private class SshConnection(
         val future = opened.auth()
         val _ = future.await(timeouts.authentication.toJavaDuration())
         if (future.isSuccess) return
-        val code = (future.exception as? SshException)?.disconnectCode ?: 0
+        val end = future.exception as? SshException
+        val code = end?.disconnectCode ?: 0
         fail(
             when {
-                // Out of time while the user was asked for the PIN or a touch.
-                agent.isSigning -> PinEntryCancelled
-                // Set when the server refused every key, or hung up with a reason.
-                code > 0 -> AuthenticationRejected(remote.host)
+                code == SshConstants.SSH2_DISCONNECT_NO_MORE_AUTH_METHODS_AVAILABLE ->
+                    AuthenticationRejected(remote.host)
+                // Either side hung up with another reason.
+                code > 0 -> rejected(refusal?.ifBlank { null } ?: end?.message.orEmpty())
+                agent.isSigning && !hasHungUp(opened) -> AuthenticationTimedOut(remote.host)
                 else -> RemoteUnreachable(remote.host)
             },
         )
+    }
+
+    /**
+     * Whether the server has closed the connection of [opened] while a signer is at work. The signer blocks the thread
+     * that MINA reads with, so MINA doesn't know. This reads in its place, so the connection can't be used afterwards.
+     */
+    private fun hasHungUp(opened: ClientSession): Boolean {
+        val socket = (opened.ioSession as? Nio2Session)?.socket ?: return false
+        val start = TimeSource.Monotonic.markNow()
+        return try {
+            // It may have said something before that.
+            while (start.elapsedNow() < HANGUP_TIMEOUT) {
+                val reading = socket.read(ByteBuffer.allocate(HANGUP_BUFFER_BYTES))
+                val read = reading.get(HANGUP_TIMEOUT.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+                if (read < 0) return true
+            }
+            false
+        } catch (_: TimeoutException) {
+            false
+        } catch (_: ExecutionException) {
+            true // reset, or closed on this side
+        } catch (_: ReadPendingException) {
+            false // the signer has just finished, and MINA reads again
+        }
     }
 
     /** Called by MINA, on its own thread, before anything is signed. */
@@ -392,6 +424,10 @@ private val KEY_EXCHANGE_ENDED: Set<ClientSessionEvent> =
 
 private val GIT_SERVICES = listOf("git-upload-pack", "git-receive-pack")
 private val CLOSE_TIMEOUT = 5.seconds
+
+/** For what has arrived already, so it needn't be long. */
+private val HANGUP_TIMEOUT = 100.milliseconds
+private const val HANGUP_BUFFER_BYTES = 4096
 private const val MAX_CAUSES = 20
 
 /** In seconds. JGit converts it to milliseconds in an `Int`. */
