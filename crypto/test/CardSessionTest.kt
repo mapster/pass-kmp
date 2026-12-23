@@ -257,7 +257,7 @@ class CardSessionTest {
             0x6A80 to CardStatusError(0x6A80),
             0x6F00 to CardStatusError(0x6F00),
         )
-        for ((sw, error) in expected) {
+        for ([sw, error] in expected) {
             val cache = CachingPinProvider(RecordingPinProvider("123456"), PinCachePolicy.UntilCleared)
             assertEquals("0000ABCD".ok(), session(cache).run())
             assertTrue(cache.isCached)

@@ -236,7 +236,7 @@ class PassServiceEndToEndTest {
             { RecipientNotFound("missing@example.invalid").err() },
             { error("bug") },
         )
-        for ((i, outcome) in outcomes.withIndex()) {
+        for ([i, outcome] in outcomes.withIndex()) {
             lateinit var captured: ByteArray
             val service = PassService(store, object : EntryCrypto by unusedCrypto {
                 override fun encrypt(

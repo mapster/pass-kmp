@@ -49,7 +49,7 @@ class PcscErrorsTest {
             "SCARD_F_COMM_ERROR" to NO_CARD,
         )
 
-        assertEquals(expected, expected.mapValues { (code, _) -> mapPcscFailure(pcscFailure(code)).reason })
+        assertEquals(expected, expected.mapValues { [code, _] -> mapPcscFailure(pcscFailure(code)).reason })
     }
 
     @Test

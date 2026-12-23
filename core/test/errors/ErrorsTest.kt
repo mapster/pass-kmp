@@ -18,7 +18,7 @@ class ErrorsTest {
             CardUnavailableReason.REMOVED to "The YubiKey was removed during the operation. Try again.",
         )
         assertEquals(CardUnavailableReason.entries.toSet(), expected.keys)
-        for ((reason, message) in expected) assertEquals(message, reason.userMessage, reason.name)
+        for ([reason, message] in expected) assertEquals(message, reason.userMessage, reason.name)
     }
 
     /** Exhaustive, no `else`: adding a [ReadEntryError] leaf without updating this breaks the build. */

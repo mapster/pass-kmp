@@ -121,7 +121,7 @@ class PassEncryptorTest {
             .encrypt(plaintext, listOf(alice.recipient, bob.recipient), allowExpired = false)
             .throwIfError()
 
-        for ((index, recipient) in listOf(alice, bob).withIndex()) {
+        for ([index, recipient] in listOf(alice, bob).withIndex()) {
             val data = encryptedData(message)[index]
             val privateKey = recipient.secretRing.getSecretKey(recipient.encryptionKeyId).extractPrivateKey(null)
             val decryptor = BcPublicKeyDataDecryptorFactory(privateKey)
@@ -228,7 +228,7 @@ class PassEncryptorTest {
     @Test
     fun `a newer valid subkey is chosen over an expired one`() {
         val old = key(expiresIn = (-10).days)
-        val (key, newKeyId) = old.withSecondEncryptionSubkey(expiresIn = 200.days)
+        val [key, newKeyId] = old.withSecondEncryptionSubkey(expiresIn = 200.days)
 
         // The valid one wins with or without allowExpired.
         for (allowExpired in listOf(false, true)) {
@@ -238,7 +238,7 @@ class PassEncryptorTest {
 
     @Test
     fun `a newer one-year subkey is chosen over an old one that never expires`() {
-        val (key, newerId) = key(expiresIn = null).withSecondEncryptionSubkey(expiresIn = 315.days, age = 50.days)
+        val [key, newerId] = key(expiresIn = null).withSecondEncryptionSubkey(expiresIn = 315.days, age = 50.days)
 
         assertEquals(listOf(newerId), recipientKeyIds(key.encryptToSelf().throwIfError()))
         assertEquals(SubkeyState.Valid(newerId.toHexString(HexFormat.UpperCase), now + 315.days), encryptionHealth(key))
@@ -247,7 +247,7 @@ class PassEncryptorTest {
     @Test
     fun `an older valid subkey is chosen over a newer expired one`() {
         val old = key(expiresIn = 100.days)
-        val (key, _) = old.withSecondEncryptionSubkey(expiresIn = (-10).days, age = 50.days)
+        val [key, _] = old.withSecondEncryptionSubkey(expiresIn = (-10).days, age = 50.days)
 
         for (allowExpired in listOf(false, true)) {
             assertEquals(listOf(old.encryptionKeyId), recipientKeyIds(key.encryptToSelf(allowExpired).throwIfError()))
@@ -257,7 +257,7 @@ class PassEncryptorTest {
 
     @Test
     fun `the newest subkey is chosen when all are expired`() {
-        val (key, newerId) = key(expiresIn = (-10).days)
+        val [key, newerId] = key(expiresIn = (-10).days)
             .withSecondEncryptionSubkey(expiresIn = (-20).days, age = 50.days)
 
         assertEquals(
@@ -272,7 +272,7 @@ class PassEncryptorTest {
         val key = key()
         val revocation = key.primaryRevocation()
 
-        for ((name, signature) in mapOf("with issuer" to revocation, "without issuer" to revocation.withoutIssuer())) {
+        for ([name, signature] in mapOf("with issuer" to revocation, "without issuer" to revocation.withoutIssuer())) {
             val primary = PGPPublicKey.addCertification(key.publicRing.publicKey, signature)
             val revoked = TestKey(key.secretRing, PGPPublicKeyRing.insertPublicKey(key.publicRing, primary))
 
@@ -288,7 +288,7 @@ class PassEncryptorTest {
 
     @Test
     fun `a revoked subkey is skipped for an expired one`() {
-        val (key, expiredId) = key(revoked = true).withSecondEncryptionSubkey(expiresIn = (-10).days)
+        val [key, expiredId] = key(revoked = true).withSecondEncryptionSubkey(expiresIn = (-10).days)
 
         assertEquals(
             RecipientExpired(key.recipient, expiredId.toHexString(HexFormat.UpperCase), now - 10.days).err(),
@@ -307,7 +307,7 @@ class PassEncryptorTest {
 
     @Test
     fun `key health describes the subkey that is encrypted to for an expired and a valid subkey`() {
-        val (key, validId) = key(expiresIn = (-10).days).withSecondEncryptionSubkey(expiresIn = 200.days)
+        val [key, validId] = key(expiresIn = (-10).days).withSecondEncryptionSubkey(expiresIn = 200.days)
 
         assertEquals(SubkeyState.Valid(validId.toHexString(HexFormat.UpperCase), now + 200.days), encryptionHealth(key))
         assertEquals(listOf(validId), recipientKeyIds(key.encryptToSelf().throwIfError()))

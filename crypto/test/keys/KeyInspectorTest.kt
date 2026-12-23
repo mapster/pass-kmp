@@ -316,7 +316,7 @@ class KeyInspectorTest {
             ),
         )
 
-        tampered.forEach { (name, ring) -> assertEquals(health(key.publicRing), health(ring), name) }
+        tampered.forEach { [name, ring] -> assertEquals(health(key.publicRing), health(ring), name) }
     }
 
     @Test
@@ -398,7 +398,7 @@ class KeyInspectorTest {
             ),
         )
 
-        tampered.forEach { (name, ring) -> assertEquals(health(key.publicRing), health(ring), name) }
+        tampered.forEach { [name, ring] -> assertEquals(health(key.publicRing), health(ring), name) }
     }
 
     @Test

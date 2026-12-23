@@ -20,7 +20,7 @@ class ScriptedTransport : CardTransport {
     fun expect(apdu: ByteArray, sw: Int) = expect(apdu, ByteArray(0), sw)
 
     override fun transmit(apdu: ByteArray): Outcome<ResponseApdu, CardUnavailable> {
-        val (expected, response) = script.removeFirstOrNull() ?: fail("Unexpected APDU ${apdu.hex()}: script exhausted")
+        val [expected, response] = script.removeFirstOrNull() ?: fail("Unexpected APDU ${apdu.hex()}: script exhausted")
         assertContentEquals(expected, apdu, "APDU mismatch: expected ${expected.hex()}, got ${apdu.hex()}")
         return response
     }

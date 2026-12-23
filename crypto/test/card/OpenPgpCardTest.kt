@@ -198,7 +198,7 @@ class OpenPgpCardTest {
             tlv(0xF9, tlv(0x81, bytes(0x00))) to false,
             ByteArray(0) to false,
         )
-        for ((data, expected) in cases) {
+        for ([data, expected] in cases) {
             transport.expect(getKdfApdu, data, 0x9000)
             assertEquals(expected.ok(), card.usesPinKdf(), data.hex())
         }
