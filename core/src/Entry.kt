@@ -30,19 +30,17 @@ import java.nio.charset.StandardCharsets
  *
  * So keep entries and the `String`s taken from them only as long as needed, and never log them.
  *
+ * @property password the live password array; [clear] zeroes it.
  * @property lines the lines after the password, decoded as UTF-8 with malformed input replaced. Their raw bytes are
  *   kept internally so unedited lines are written back unchanged.
  */
 class Entry private constructor(
-    password: CharArray,
+    val password: CharArray,
     val lines: List<String>,
     private val eol: String,
     private val trailingEol: Boolean,
     private val raw: List<RawLine>,
 ) {
-    /** The live password array; [clear] zeroes it. */
-    val password: CharArray = password
-
     /**
      * One line after the password: [content] without its line break, and [terminator], the line break that followed
      * it (`"\n"` or `"\r\n"`). The last line's terminator is written only when the entry has a trailing line break.
@@ -56,7 +54,7 @@ class Entry private constructor(
     fun field(key: String): String? {
         val wanted = key.trim()
         for (line in lines) {
-            val (k, v) = splitField(line) ?: continue
+            val [k, v] = splitField(line) ?: continue
             if (k.equals(wanted, ignoreCase = true)) return v
         }
         return null
@@ -106,7 +104,7 @@ class Entry private constructor(
             val eolBytes = eol.encodeToByteArray()
             val size = passwordBytes.size +
                 (if (raw.isNotEmpty() || trailingEol) eolBytes.size else 0) +
-                raw.withIndex().sumOf { (i, line) ->
+                raw.withIndex().sumOf { [i, line] ->
                     line.content.size + if (i < raw.lastIndex || trailingEol) line.terminator.length else 0
                 }
             val out = ByteArray(size)
@@ -117,7 +115,7 @@ class Entry private constructor(
             }
             put(passwordBytes)
             if (raw.isNotEmpty() || trailingEol) put(eolBytes)
-            for ((i, line) in raw.withIndex()) {
+            for ([i, line] in raw.withIndex()) {
                 put(line.content)
                 if (i < raw.lastIndex || trailingEol) put(line.terminator.encodeToByteArray())
             }
@@ -147,10 +145,10 @@ class Entry private constructor(
             // Split on LF; each segment is a line's content plus, if a CR precedes the LF, that CR.
             val firstLf = bytes.indexOf(LF)
             if (firstLf < 0) {
-                return Entry(decodePassword(bytes, 0, bytes.size), emptyList(), "\n", false, emptyList())
+                return Entry(decodePassword(bytes, bytes.size), emptyList(), "\n", false, emptyList())
             }
             val eol = if (firstLf > 0 && bytes[firstLf - 1] == CR) "\r\n" else "\n"
-            val password = decodePassword(bytes, 0, firstLf - (eol.length - 1))
+            val password = decodePassword(bytes, firstLf - (eol.length - 1))
             val trailingEol = bytes.last() == LF
             val raw = mutableListOf<RawLine>()
             var start = firstLf + 1
@@ -197,15 +195,15 @@ class Entry private constructor(
                 .decode(ByteBuffer.wrap(content))
                 .toString()
 
-        /** Decodes UTF-8 straight into a right-sized [CharArray], zeroing the intermediate buffer. */
-        private fun decodePassword(bytes: ByteArray, offset: Int, length: Int): CharArray {
+        /** Decodes the first [length] bytes as UTF-8 to a right-sized [CharArray], zeroing the temporary buffer. */
+        private fun decodePassword(bytes: ByteArray, length: Int): CharArray {
             val decoder = StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPLACE)
                 .onUnmappableCharacter(CodingErrorAction.REPLACE)
             val buffer = CharArray((length * decoder.maxCharsPerByte().toDouble()).toInt() + 1)
             try {
                 val out = CharBuffer.wrap(buffer)
-                val result = decoder.decode(ByteBuffer.wrap(bytes, offset, length), out, true)
+                val result = decoder.decode(ByteBuffer.wrap(bytes, 0, length), out, true)
                 check(!result.isOverflow)
                 check(!decoder.flush(out).isOverflow)
                 return buffer.copyOf(out.position())
