@@ -1,10 +1,10 @@
 package no.rosbach.pass.card
 
 import kotlinx.coroutines.runBlocking
+import no.rosbach.pass.cardsim.SerialGuard
 import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.WrongPin
-import no.rosbach.pass.core.map
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.CardSession
 import no.rosbach.pass.crypto.PassCrypto
@@ -15,6 +15,7 @@ import no.rosbach.pass.crypto.keys.PublicKeyring
 import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinProvider
 import no.rosbach.pass.crypto.pin.PinRequest
+import org.junit.jupiter.api.Assumptions.abort
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Tag
 import java.nio.file.Path
@@ -41,7 +42,9 @@ class PcscHardwareTest {
     @Test
     fun `decrypts on the test card`() = runBlocking {
         assumeTrue(System.getenv("PASSKMP_HW_TEST") == "1", "PASSKMP_HW_TEST is not 1")
-        val connector = onlyCard(serial = requiredEnv("PASSKMP_HW_CARD_SERIAL"))
+        val connector = SerialGuard(PcscCardConnector(), serial = requiredEnv("PASSKMP_HW_CARD_SERIAL")) {
+            abort("The inserted card is not PASSKMP_HW_CARD_SERIAL")
+        }
         val correctPin = requiredEnv("PASSKMP_HW_PIN")
         val keyring = PublicKeyring.load(listOf(Path.of(requiredEnv("PASSKMP_HW_PUBKEY"))))
         assumeTrue(readInfo(connector).userPinRetriesLeft > 0, "The test card's PIN is blocked")
@@ -72,31 +75,6 @@ class PcscHardwareTest {
         pin = correctPin
         assertContentEquals(plaintext.bytes, crypto.decrypt(message).throwIfError().bytes)
         assertEquals(retries, readInfo(connector).userPinRetriesLeft)
-    }
-
-    /**
-     * Opens cards like [PcscCardConnector], but aborts the test unless the card has this [serial]. Every connection is
-     * checked, since the card may be swapped between two of them.
-     */
-    private fun onlyCard(serial: String): CardConnector {
-        val pcsc = PcscCardConnector()
-        return CardConnector {
-            pcsc.open().map { transport ->
-                var accepted = false
-                try {
-                    val card = OpenPgpCard(transport)
-                    card.select().throwIfError()
-                    assumeTrue(
-                        card.info().throwIfError().serial == serial,
-                        "The inserted card is not PASSKMP_HW_CARD_SERIAL",
-                    )
-                    accepted = true
-                    transport
-                } finally {
-                    if (!accepted) transport.close()
-                }
-            }
-        }
     }
 
     private fun readInfo(connector: CardConnector): CardInfo = connector.open().throwIfError().use { transport ->

@@ -9,10 +9,20 @@ dependencies:
   - $libs.kotlinx.coroutines.core
 
 test-dependencies:
+  - //card
   - //cardsim
+  - $libs.bouncycastle.pgp
 
 settings:
   android:
     namespace: no.rosbach.pass.git
   kotlin:
     freeCompilerArgs: [-Xreturn-value-checker=full]
+
+# For the hardware test, which uses `card`.
+settings@jvm:
+  kotlin:
+    freeCompilerArgs: [-Xadd-modules=java.smartcardio]
+  jvm:
+    test:
+      freeJvmArgs: [--add-modules=java.smartcardio]

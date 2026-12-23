@@ -28,6 +28,7 @@ Once connected, edit the UI and apply changes with MCP `reload` (or `await_reloa
 - `crypto`: OpenPGP encryption and decryption on Bouncy Castle. No Compose.
 - `card`: OpenPGP smartcard (YubiKey) access over `javax.smartcardio` on JVM.
 - `git`: git history and sync of a store with JGit and MINA SSHD, isolated from the user's git config. No Compose.
+  JGit stays on 7.x, because JGit 8 needs Java 25 bytecode, which Android can't use.
 - `cardsim`: a software OpenPGP card simulator. Only ever used as a `test-dependencies` entry.
 - `shared`: Compose UI shared by the apps.
 - `androidApp`, `desktopApp`: the application entry points.
@@ -38,6 +39,8 @@ Default test run: `./kotlin test -p jvm`.
   `scripts/setup-hw-test-card.sh` turns a spare YubiKey into the test card (it erases that card's OpenPGP keys); the
   owner runs it, never an agent.
 - gpg-dependent tests carry `@Tag("gpg")` and assume `gpg` is on `PATH`.
+- Tests that run the git command line carry `@Tag("git")` and assume `git` is on `PATH`. They run it with a cleared
+  environment, and a home directory and config in a temp directory, never the developer's own.
 - Never use a real key or store in tests, fixtures or docs. Use test keys with
   `uid "pass-kmp test <test@example.invalid>"` and example entry names (`personal/example.com`).
 
