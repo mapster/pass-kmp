@@ -1,6 +1,7 @@
 product: android/app
 
 dependencies:
+  - //git
   - //shared
   - $libs.androidx.activity.compose
   - $compose.preview
@@ -11,3 +12,11 @@ settings:
   android:
     applicationId: no.rosbach.pass
     namespace: no.rosbach.pass
+    minSdk: 26 # core needs java.nio.file
+    resourcePackaging:
+      # The Bouncy Castle and MINA jars repeat these, which packaging rejects as duplicates.
+      excludes:
+        - META-INF/DEPENDENCIES
+        - META-INF/LICENSE.md
+        - META-INF/NOTICE.md
+        - META-INF/versions/9/OSGI-INF/MANIFEST.MF

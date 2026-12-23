@@ -27,6 +27,7 @@ Once connected, edit the UI and apply changes with MCP `reload` (or `await_reloa
 - `core`: store model, `Outcome` and error values, and filesystem access. No Bouncy Castle, Compose or Android UI.
 - `crypto`: OpenPGP encryption and decryption on Bouncy Castle. No Compose.
 - `card`: OpenPGP smartcard (YubiKey) access over `javax.smartcardio` on JVM.
+- `git`: git history and sync of a store with JGit and MINA SSHD, isolated from the user's git config. No Compose.
 - `cardsim`: a software OpenPGP card simulator. Only ever used as a `test-dependencies` entry.
 - `shared`: Compose UI shared by the apps.
 - `androidApp`, `desktopApp`: the application entry points.

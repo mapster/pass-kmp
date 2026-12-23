@@ -5,4 +5,5 @@ modules:
   - core
   - crypto
   - desktopApp
+  - git
   - shared
