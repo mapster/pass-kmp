@@ -49,6 +49,7 @@ import java.security.interfaces.RSAPublicKey
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.io.path.appendText
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
@@ -368,6 +369,59 @@ class GitStoreRepositoryTest {
     }
 
     @Test
+    fun `entries are committed whatever the ignore rules say`() = runBlocking {
+        val rules = listOf("*", "personal/", "*.gpg\n.*", "*\n!.*.tmp-*")
+        for ([index, rule] in rules.withIndex()) {
+            val target = parent.resolve("store$index")
+            server.repository.commitFiles(
+                "main",
+                file(".gitignore", "$rule\n"),
+                file("personal/edited.gpg", "old"),
+                file("personal/deleted.gpg", "old"),
+            )
+            val added = listOf(
+                "example.com.gpg", "personal/example.com.gpg", "personal/new/.gpg-id", ".gpg-id",
+                ".gpg-identities/test.asc", ".passkmp/sites/example.json",
+            )
+
+            tryClone(target = target).throwIfError().use { store ->
+                // As if another tool had written it.
+                target.resolve(".git/info/exclude").appendText("*.gpg\n")
+                for (path in added) target.resolve(path).apply { parent.createDirectories() }.writeText("new")
+                target.resolve("personal/edited.gpg").writeText("new")
+                target.resolve("personal/deleted.gpg").deleteExisting()
+                for (directory in listOf("", "personal/", ".passkmp/")) {
+                    target.resolve("$directory.example.com.tmp-${UUID.randomUUID()}").writeText("partial")
+                }
+                store.commit("Change entries")
+                assertEquals(1.ok(), store.unpushedCommits(), rule)
+            }
+
+            Git.open(target.toFile()).use { git ->
+                val expected = (added + "personal/edited.gpg").associateWith { "new" } + (".gitignore" to "$rule\n")
+                assertEquals(expected, git.repository.files().mapValues { it.value.decodeToString() }, rule)
+            }
+        }
+    }
+
+    @Test
+    fun `other files follow the ignore rules`() = runBlocking {
+        server.repository.commitFiles(
+            "main", file(".gitignore", "build/\n*.log\n"), file("personal/.gitignore", "notes\n"),
+        )
+        clone().use { store ->
+            val files = listOf(
+                "build/a/output", "build/a/example.com.gpg", "trace.log", "personal/notes", "personal/other", "readme",
+            )
+            for (path in files) target.resolve(path).apply { parent.createDirectories() }.writeText("new")
+            store.commit("Add files")
+        }
+
+        val expected = setOf(".gitignore", "personal/.gitignore", "build/a/example.com.gpg", "personal/other", "readme")
+        assertEquals(expected, inspect { repository.files().keys })
+    }
+
+    @Test
     fun `symbolic links from the remote become plain files`() = runBlocking {
         val outside = directory.resolve("outside").createDirectory()
         outside.resolve("secret").writeText("untouched")
@@ -563,6 +617,7 @@ class GitStoreRepositoryTest {
         val exclude = target.resolve(".git/info/exclude")
         val files = listOf(config, attributes, exclude)
         val written = files.map { it.readText() }
+        assertSyncsToDisk()
 
         open().throwIfError().close()
         assertEquals(written, files.map { it.readText() }, "nothing was missing")
@@ -571,6 +626,7 @@ class GitStoreRepositoryTest {
             for (name in listOf("autocrlf", "filemode", "symlinks")) {
                 repository.config.setBoolean("core", null, name, true)
             }
+            for (name in listOf("fsyncObjectFiles", "fsyncRefFiles")) repository.config.unset("core", null, name)
             repository.config.unset("commit", null, "gpgsign")
             repository.config.setString("remote", "origin", "fetch", "+refs/heads/*:refs/remotes/origin/*")
             repository.config.setString("test", null, "key", "kept")
@@ -580,6 +636,7 @@ class GitStoreRepositoryTest {
         exclude.deleteExisting()
         open().throwIfError().close()
 
+        assertSyncsToDisk()
         inspect {
             for (name in listOf("autocrlf", "filemode", "symlinks")) {
                 assertEquals("false", repository.config.getString("core", null, name), name)
@@ -593,6 +650,13 @@ class GitStoreRepositoryTest {
         }
         assertEquals("*.gpg text\n" + written[1], attributes.readText())
         assertTrue(".*.tmp-*" in exclude.readText().lines())
+    }
+
+    /** Whether the data survives a power loss can't be tested, only that JGit is told to sync it. */
+    private fun assertSyncsToDisk() = inspect {
+        for (name in listOf("fsyncObjectFiles", "fsyncRefFiles")) {
+            assertEquals("true", repository.config.getString("core", null, name), name)
+        }
     }
 
     @Test

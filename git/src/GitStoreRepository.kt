@@ -35,6 +35,7 @@ import org.eclipse.jgit.revwalk.RevWalk
 import org.eclipse.jgit.storage.file.FileRepositoryBuilder
 import org.eclipse.jgit.util.FS
 import java.io.IOException
+import java.nio.channels.FileChannel
 import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
@@ -86,10 +87,13 @@ class GitStoreRepository private constructor(
     /**
      * Stages everything and commits it, unless that gives the tree of the last commit. This makes the commit from its
      * parts, because JGit's `CommitCommand` always runs the `post-commit` hook.
+     *
+     * When this returns, the commit is on disk. JGit syncs the objects and the ref, as [writeSettings] tells it to.
      */
     private fun commitAll(message: String): Outcome<Unit, GitIoFailure> {
         val result = git("commit") {
-            val index = Git(repository).add().setAll(true).call()
+            val index = Git(repository).add().setAll(true).setWorkingTreeIterator(StoreTreeIterator(repository)).call()
+            force(repository.indexFile.toPath())
             val head = repository.resolve(Constants.HEAD)
             repository.newObjectInserter().use { inserter ->
                 val tree = index.writeTree(inserter)
@@ -105,7 +109,11 @@ class GitStoreRepository private constructor(
                     },
                 )
                 inserter.flush()
-                moveHead(from = head, to = commit)
+                // Also makes the renames in it durable, before a ref needs what they put in place.
+                forceDirectory(repository.directory.toPath())
+                moveHead(from = head, to = commit).also {
+                    forceDirectory(repository.directory.toPath().resolve(Constants.R_HEADS + branch).parent)
+                }
             }
         }.ifError { return it.err() }
         return if (result == RefUpdate.Result.FAST_FORWARD) Unit.ok()
@@ -214,9 +222,11 @@ class GitStoreRepository private constructor(
                     // Detached when no branch is at the remote's HEAD.
                     val branch = branchOf(repository).ifError { return RemoteHasNoBranch.err() }
                     repository.config.setString(REMOTE_SECTION, ORIGIN, "url", url)
+                    repository.config.save()
                     writeSettings(repository, branch)
                     // Only now, since the settings decide what the files become.
                     checkOut(repository)
+                    forceGitFiles(repository.directory.toPath())
                     branch
                 }
             }.ifError { return it.err() }
@@ -227,6 +237,7 @@ class GitStoreRepository private constructor(
                 try {
                     Files.deleteIfExists(directory)
                     Files.move(temp, directory, StandardCopyOption.ATOMIC_MOVE)
+                    forceDirectory(temp.parent)
                 } catch (_: DirectoryNotEmptyException) {
                     return CloneTargetNotEmpty.err()
                 } catch (_: FileAlreadyExistsException) {
@@ -268,18 +279,29 @@ class GitStoreRepository private constructor(
             return name.removePrefix(Constants.R_HEADS).ok()
         }
 
-        /** Makes git keep files as they are, and start no other program. Writes only what is missing. */
+        /**
+         * Makes git keep files as they are, start no other program and sync what it writes to disk. Writes only what is
+         * missing.
+         */
         private fun writeSettings(repository: Repository, branch: String) {
             val config = repository.config
-            for ([section, name] in DISABLED) {
-                if (config.getString(section, null, name) != "false") config.setBoolean(section, null, name, false)
+            var changed = false
+            for ([key, value] in SETTINGS) {
+                val [section, name] = key
+                if (config.getString(section, null, name) == "$value") continue
+                config.setBoolean(section, null, name, value)
+                changed = true
             }
             // Without a leading `+`, so that a rewritten remote can't replace the tracking branch.
             val refSpec = "${Constants.R_HEADS}$branch:${trackingRef(branch)}"
             if (config.getStringList(REMOTE_SECTION, ORIGIN, "fetch").toList() != listOf(refSpec)) {
                 config.setString(REMOTE_SECTION, ORIGIN, "fetch", refSpec)
+                changed = true
             }
-            config.save()
+            if (changed) {
+                config.save()
+                force(repository.directory.toPath().resolve(Constants.CONFIG))
+            }
 
             val info = Files.createDirectories(repository.directory.toPath().resolve("info"))
             appendIfMissing(info.resolve("attributes"), ATTRIBUTES)
@@ -304,6 +326,28 @@ class GitStoreRepository private constructor(
             for (file in inside + refs) {
                 val isLock = file.name.endsWith(".lock") && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
                 if (isLock) Files.delete(file)
+            }
+        }
+
+        /**
+         * Syncs what JGit wrote into [gitDirectory] before the settings told it to. The objects are left out, as they
+         * came in a pack, which JGit always syncs.
+         */
+        private fun forceGitFiles(gitDirectory: Path) {
+            val objects = gitDirectory.resolve(Constants.OBJECTS)
+            val paths = Files.walk(gitDirectory).use { it.toList() }.filterNot { it.startsWith(objects) }
+            for (path in paths) if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) force(path)
+            for (path in paths) if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) forceDirectory(path)
+        }
+
+        private fun force(file: Path) = FileChannel.open(file, StandardOpenOption.WRITE).use { it.force(true) }
+
+        /** Makes renames in [directory] durable. Best effort: not every system supports it, such as Windows. */
+        private fun forceDirectory(directory: Path) {
+            try {
+                FileChannel.open(directory, StandardOpenOption.READ).use { it.force(true) }
+            } catch (_: IOException) {
+                // The files are in place; only their survival of a power loss right now is less certain.
             }
         }
 
@@ -348,18 +392,20 @@ class GitStoreRepository private constructor(
         private const val ORIGIN = "origin"
         private const val REMOTE_SECTION = "remote"
 
-        /** With `core.filemode`, JGit would start `sh`. */
-        private val DISABLED = listOf(
-            "core" to "autocrlf",
-            "core" to "filemode",
-            "core" to "symlinks",
-            "commit" to "gpgsign",
+        /** With `core.filemode`, JGit would start `sh`. The index isn't covered by a setting, see [commitAll]. */
+        private val SETTINGS = mapOf(
+            ("core" to "autocrlf") to false,
+            ("core" to "filemode") to false,
+            ("core" to "symlinks") to false,
+            ("core" to "fsyncObjectFiles") to true,
+            ("core" to "fsyncRefFiles") to true,
+            ("commit" to "gpgsign") to false,
         )
 
         /** These take precedence over any `.gitattributes`. Entries are binary, also when armored. */
         private const val ATTRIBUTES = "* -filter\n*.gpg -text -filter\n"
 
-        /** The temp files of `PasswordStore`. */
+        /** The temp files of `PasswordStore`, for other git tools. [StoreTreeIterator] ignores them here. */
         private const val EXCLUDE = ".*.tmp-*\n"
     }
 }
