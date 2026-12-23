@@ -88,7 +88,7 @@ if ! printf 'key 1\nkeytocard\n1\nkey 1\nkey 2\nkeytocard\n2\nkey 2\nkey 3\nkeyt
     echo "  GNUPGHOME=$GNUPGHOME gpg --edit-key $fpr"
     echo "  key 1, keytocard, 1 (Signature); key 1; key 2, keytocard, 2 (Encryption); key 2;"
     echo "  key 3, keytocard, 3 (Authentication); save"
-    read -r -p "Press ECardUnavailableReasonnter when done (the temporary GNUPGHOME is deleted afterwards). "
+    read -r -p "Press Enter when done (the temporary GNUPGHOME is deleted afterwards). "
 fi
 
 echo
