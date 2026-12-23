@@ -9,6 +9,8 @@ import no.rosbach.pass.core.errors.StoreAccessError
 import no.rosbach.pass.core.errors.StoreIoFailure
 import no.rosbach.pass.core.errors.StoreMoveError
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileVisitResult
@@ -19,6 +21,7 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileAttribute
 import java.nio.file.attribute.PosixFilePermissions
@@ -61,7 +64,10 @@ class PasswordStore(val root: Path) {
         }
     }
 
-    /** Creates parent directories, writes to a temp file next to the target, then atomically moves it into place. */
+    /**
+     * Creates parent directories, writes to a temp file next to the target, then atomically moves it into place. The
+     * content is forced to disk before the move, so a crash leaves the old entry or the new one, never a partial one.
+     */
     fun write(name: EntryName, ciphertext: Ciphertext): Outcome<Unit, StoreIoFailure> {
         val target = pathOf(name, "write").ifError { return it.err() }
         return io<Unit>("write") { writeAtomically(target, name, ciphertext) }
@@ -74,10 +80,24 @@ class PasswordStore(val root: Path) {
         try {
             // Private from the start, and the move keeps it so, also when replacing a more readable entry.
             Files.createFile(temp, *ownerOnly("rw-------"))
-            Files.write(temp, ciphertext.bytes)
+            FileChannel.open(temp, StandardOpenOption.WRITE).use { channel ->
+                val buffer = ByteBuffer.wrap(ciphertext.bytes)
+                while (buffer.hasRemaining()) channel.write(buffer)
+                channel.force(true)
+            }
             Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally {
             Files.deleteIfExists(temp)
+        }
+        forceDirectory(target.parent)
+    }
+
+    /** Makes a move into [dir] durable. Best effort: not every system supports it, such as Windows. */
+    private fun forceDirectory(dir: Path) {
+        try {
+            FileChannel.open(dir, StandardOpenOption.READ).use { it.force(true) }
+        } catch (_: IOException) {
+            // The entry is in place; only its survival of a power loss right now is less certain.
         }
     }
 

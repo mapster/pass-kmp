@@ -80,6 +80,10 @@ class PassDecryptorTest {
     private fun assertDecrypts(message: ByteArray, allowUnprotected: Boolean = false, expected: ByteArray = plaintext) =
         assertContentEquals(expected, decrypt(message, allowUnprotected).throwIfError().bytes)
 
+    private fun decryptWithLimit(message: ByteArray, maxContentBytes: Int) = runBlocking {
+        PassDecryptor(CardSession(SimCardConnector(card), pins), maxContentBytes).decrypt(Ciphertext(message))
+    }
+
     private fun assertCardUntouched() {
         assertEquals(0, pinRequests)
         assertTrue(card.transmitted.isEmpty())
@@ -89,6 +93,12 @@ class PassDecryptorTest {
         val out = ByteArrayOutputStream()
         PGPLiteralDataGenerator().open(out, PGPLiteralData.BINARY, "", content.size.toLong(), Date())
             .use { it.write(content) }
+        return out.toByteArray()
+    }
+
+    private fun compressed(packets: ByteArray, algorithm: Int = CompressionAlgorithmTags.ZIP): ByteArray {
+        val out = ByteArrayOutputStream()
+        PGPCompressedDataGenerator(algorithm).open(out).use { it.write(packets) }
         return out.toByteArray()
     }
 
@@ -146,11 +156,44 @@ class PassDecryptorTest {
     @Test
     fun `compressed messages decrypt`() {
         for (algorithm in listOf(CompressionAlgorithmTags.ZIP, CompressionAlgorithmTags.ZLIB)) {
-            val compressed = ByteArrayOutputStream()
-            PGPCompressedDataGenerator(algorithm).open(compressed).use { it.write(literal()) }
-
-            assertDecrypts(message(compressed.toByteArray()))
+            assertDecrypts(message(compressed(literal(), algorithm)))
         }
+    }
+
+    @Test
+    fun `content larger than the limit is UnsupportedMessage`() {
+        val tooLarge = UnsupportedMessage("Content is larger than the limit").err()
+
+        assertEquals(tooLarge, decryptWithLimit(message(literal(ByteArray(1001))), 1000))
+        val expanding = message(compressed(literal(ByteArray(1_000_000))))
+        assertTrue(expanding.size < 10_000)
+        assertEquals(tooLarge, decryptWithLimit(expanding, 10_000))
+    }
+
+    @Test
+    fun `content of exactly the limit decrypts`() {
+        val content = ByteArray(1000) { it.toByte() }
+
+        for (packets in listOf(literal(content), compressed(literal(content)))) {
+            assertContentEquals(content, decryptWithLimit(message(packets), 1000).throwIfError().bytes)
+        }
+    }
+
+    @Test
+    fun `a failed integrity check comes before the limit`() {
+        val message = message(literal(ByteArray(1001)))
+        message[message.size - 30] = (message[message.size - 30].toInt() xor 1).toByte()
+
+        assertEquals(IntegrityCheckFailed.err(), decryptWithLimit(message, 1000))
+    }
+
+    @Test
+    fun `compressed packets other than content are refused without being read`() {
+        // Bouncy Castle collects consecutive signature packets in memory. The truncated one here fails if it's read.
+        val truncatedSignature = byteArrayOf(0xC2.toByte(), 100, 4)
+        val signatures = message(compressed(truncatedSignature))
+
+        assertIs<UnsupportedMessage>(assertIs<Outcome.Err<*>>(decrypt(signatures)).error)
     }
 
     @Test
@@ -338,13 +381,26 @@ class PassDecryptorTest {
     fun `the plaintext buffer zeroes every array it used`() {
         val buffer = SecretBuffer(initialCapacity = 2)
         val first = buffer.backingArrayForTest
-        buffer.readFrom(byteArrayOf(1, 2, 3).inputStream())
+        buffer.readFrom(byteArrayOf(1, 2, 3).inputStream(), limit = 3).throwIfError()
         val second = buffer.backingArrayForTest
 
         assertContentEquals(ByteArray(2), first)
         assertContentEquals(byteArrayOf(1, 2, 3), buffer.toByteArray())
         buffer.close()
         assertContentEquals(ByteArray(second.size), second)
+    }
+
+    @Test
+    fun `the plaintext buffer stops reading at the limit and is zeroed on close`() {
+        val buffer = SecretBuffer(initialCapacity = 2)
+        val input = ByteArray(100) { 1 }.inputStream()
+
+        assertEquals(
+            UnsupportedMessage("Content is larger than the limit").err(),
+            buffer.use { it.readFrom(input, limit = 3) },
+        )
+        assertEquals(96, input.available()) // one byte past the limit tells that there is more
+        assertTrue(buffer.backingArrayForTest.all { it == 0.toByte() })
     }
 
     private val TestKey.encryptionHexId get() = encryptionKeyId.toHexString(HexFormat.UpperCase)

@@ -17,6 +17,8 @@ import no.rosbach.pass.crypto.card.CardInfo
 import no.rosbach.pass.crypto.card.OpenPgpCard
 import no.rosbach.pass.crypto.pin.PinPurpose
 import org.bouncycastle.bcpg.AEADEncDataPacket
+import org.bouncycastle.bcpg.BCPGInputStream
+import org.bouncycastle.bcpg.PacketTags
 import org.bouncycastle.bcpg.SymmetricEncDataPacket
 import org.bouncycastle.bcpg.SymmetricEncIntegrityPacket
 import org.bouncycastle.openpgp.PGPCompressedData
@@ -31,8 +33,14 @@ import org.bouncycastle.openpgp.operator.bc.BcKeyFingerprintCalculator
 import java.io.IOException
 import java.io.InputStream
 
-/** Decrypts entries with the card behind [session]. Messages are untrusted input. */
-class PassDecryptor(private val session: CardSession) {
+/**
+ * Decrypts entries with the card behind [session]. Messages are untrusted input: a small one can expand enormously, so
+ * content larger than [maxContentBytes] is [UnsupportedMessage].
+ */
+class PassDecryptor(
+    private val session: CardSession,
+    private val maxContentBytes: Int = 16 * 1024 * 1024,
+) {
     /**
      * Decrypts [ciphertext], armored or binary. Whatever can be judged from the packets is checked before asking for
      * the PIN. A message without integrity protection is [NotIntegrityProtected] unless [allowUnprotected]; a failed
@@ -117,7 +125,8 @@ class PassDecryptor(private val session: CardSession) {
         CardPublicKeyDataDecryptorFactory(card, info).use { factory ->
             SecretBuffer().use { buffer ->
                 try {
-                    buffer.readFrom(recipient.getDataStream(factory))
+                    // Needs no limit: this is no larger than the ciphertext. Only what is inside can expand.
+                    buffer.readFrom(recipient.getDataStream(factory)).ifError { return it.err() }
                     if (recipient.isIntegrityProtected && !recipient.verify()) {
                         IntegrityCheckFailed.err()
                     } else {
@@ -135,12 +144,11 @@ class PassDecryptor(private val session: CardSession) {
     /** Reads the literal data in the decrypted [packets]. Errors must not reveal content, so they have no message. */
     private fun readContent(packets: ByteArray): Outcome<Plaintext, DecryptError> =
         try {
-            var content = firstPacket(packets.inputStream())
-            if (content is PGPCompressedData) content = firstPacket(content.dataStream)
+            var content = firstPacket(packets.inputStream()).ifError { return it.err() }
+            if (content is PGPCompressedData) content = firstPacket(content.dataStream).ifError { return it.err() }
             when (content) {
                 is PGPLiteralData -> SecretBuffer().use { buffer ->
-                    buffer.readFrom(content.inputStream)
-                    Plaintext(buffer.toByteArray()).ok()
+                    buffer.readFrom(content.inputStream, maxContentBytes).map { Plaintext(buffer.toByteArray()) }
                 }
                 null -> MalformedMessage("No content").err()
                 else -> UnsupportedMessage("Content is ${content::class.java.simpleName}").err()
@@ -154,9 +162,21 @@ class PassDecryptor(private val session: CardSession) {
             malformedContent(e).err()
         }
 
-    private fun firstPacket(input: InputStream): Any? {
-        val objects = PGPObjectFactory(input, BcKeyFingerprintCalculator())
-        return generateSequence { objects.nextObject() }.firstOrNull { it !is PGPMarker }
+    /**
+     * The first packet that isn't a marker, or `null` at the end of [input]. Only literal and compressed data are
+     * parsed, since they are streams. Bouncy Castle reads other packets into memory, however large they expand.
+     */
+    private fun firstPacket(input: InputStream): Outcome<Any?, DecryptError> {
+        val packets = BCPGInputStream.wrap(input)
+        val objects = PGPObjectFactory(packets, BcKeyFingerprintCalculator())
+        while (true) {
+            when (val tag = packets.nextPacketTag()) {
+                PacketTags.MARKER -> check(objects.nextObject() is PGPMarker)
+                PacketTags.LITERAL_DATA, PacketTags.COMPRESSED_DATA, END_OF_INPUT -> return objects.nextObject().ok()
+                in UNSUPPORTED_CONTENT -> return UnsupportedMessage("Content is packet type $tag").err()
+                else -> return MalformedMessage("Unreadable content: packet type $tag").err()
+            }
+        }
     }
 
     private val PGPPublicKeyEncryptedData.keyId: Long get() = keyIdentifier.keyId
@@ -164,6 +184,22 @@ class PassDecryptor(private val session: CardSession) {
     private fun malformed(e: Exception) = MalformedMessage("${e::class.java.simpleName}: ${e.message}")
 
     private fun malformedContent(e: Exception) = MalformedMessage("Unreadable content: ${e::class.java.simpleName}")
+
+    private companion object {
+        /** What [BCPGInputStream.nextPacketTag] returns at the end. */
+        const val END_OF_INPUT = -1
+
+        /** Packets that can start a valid message, signed or encrypted once more, which `pass` never writes. */
+        val UNSUPPORTED_CONTENT = setOf(
+            PacketTags.SIGNATURE,
+            PacketTags.ONE_PASS_SIGNATURE,
+            PacketTags.PUBLIC_KEY_ENC_SESSION,
+            PacketTags.SYMMETRIC_KEY_ENC_SESSION,
+            PacketTags.SYMMETRIC_KEY_ENC,
+            PacketTags.SYM_ENC_INTEGRITY_PRO,
+            PacketTags.AEAD_ENC_DATA,
+        )
+    }
 }
 
 /** A growing buffer for decrypted bytes that zeroes every array it used, on growth and on [close]. */
@@ -174,13 +210,15 @@ internal class SecretBuffer(initialCapacity: Int = 4096) : AutoCloseable {
     internal val backingArrayForTest: ByteArray get() = bytes
 
     /**
-     * Appends all of [input]. Reads single bytes, because Bouncy Castle's stream for integrity-protected data copies
-     * larger reads through a buffer that can't be zeroed.
+     * Appends all of [input], or stops with an error when the buffer would exceed [limit] bytes. Reads single bytes,
+     * because Bouncy Castle's stream for integrity-protected data copies larger reads through a buffer that can't be
+     * zeroed.
      */
-    fun readFrom(input: InputStream) {
+    fun readFrom(input: InputStream, limit: Int = Int.MAX_VALUE): Outcome<Unit, UnsupportedMessage> {
         while (true) {
             val byte = input.read()
-            if (byte < 0) return
+            if (byte < 0) return Unit.ok()
+            if (size >= limit) return UnsupportedMessage("Content is larger than the limit").err()
             if (size == bytes.size) {
                 val old = bytes
                 bytes = old.copyOf(maxOf(size * 2, 16))
