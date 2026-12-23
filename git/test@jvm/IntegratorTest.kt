@@ -42,6 +42,7 @@ import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.relativeTo
 import kotlin.io.path.setPosixFilePermissions
+import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -280,6 +281,22 @@ class IntegratorTest {
         )
         assertEquals(expected, conflicts())
         assertEquals(listOf(null, "a", null), expected.map { it.entry?.path })
+    }
+
+    @Test
+    fun `a conflict with a commit that has no valid committer`() {
+        start(file("a.gpg", "a"))
+        local("a.gpg" to "local", at = 1_000)
+        val valid = parse(remote("a.gpg" to "remote", at = 2_000))
+        val lines = valid.rawBuffer.decodeToString().lines()
+        val malformed = lines.joinToString("\n") { if (it.startsWith("committer ")) "committer nobody" else it }
+        val tip = repository.newObjectInserter().use { inserter ->
+            inserter.insert(Constants.OBJ_COMMIT, malformed.encodeToByteArray()).also { inserter.flush() }
+        }
+
+        val result = assertIs<Integration.Conflicted>(unchanged { integrate(tip = tip) }.throwIfError())
+
+        assertEquals(listOf(ConflictedFile("a.gpg", edited("local", 1_000), edited("remote", 0))), result.files)
     }
 
     @Test
@@ -742,6 +759,72 @@ class IntegratorTest {
 
         assertEquals(tip, head)
         assertStore("b.gpg" to "b2", "example.com.gpg" to "1", "other.gpg" to "2")
+    }
+
+    @Test
+    fun `a directory renamed to another case has no old file left when the new ones are written`() {
+        start(file("Personal/Deep/c.gpg", "c"), file("Personal/a.gpg", "a"), file("Personal/b.gpg", "b"))
+        val old = head
+        remote(
+            "Personal/a.gpg" to null, "Personal/b.gpg" to null, "Personal/Deep/c.gpg" to null,
+            "personal/a.gpg" to "a2", "personal/b.gpg" to "b2", "personal/deep/c.gpg" to "c",
+        )
+        val tip = interrupt()
+        // Without its content, the first file can't be written, so this stops there.
+        val first = checkNotNull(repository.resolve("${tip.name}:personal/a.gpg"))
+        deleteObject(first)
+        val result = InterruptedIntegration(repository, caseInsensitive = true).finish()
+
+        assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(result).error)
+        // If one were left, a case-insensitive system would keep the old name of the directory for the new files.
+        assertEquals(emptyMap(), disk())
+        assertTrue(Files.notExists(target.resolve("Personal")))
+        assertEquals(old, head)
+
+        // It is finished the next time, although neither the old nor the new files are there.
+        repository.newObjectInserter().use {
+            assertEquals(first, it.insert(Constants.OBJ_BLOB, "a2".encodeToByteArray()))
+            it.flush()
+        }
+        assertEquals(Unit.ok(), InterruptedIntegration(repository, caseInsensitive = true).finish())
+        assertEquals(tip, head)
+        assertStore("personal/a.gpg" to "a2", "personal/b.gpg" to "b2", "personal/deep/c.gpg" to "c")
+    }
+
+    @Test
+    fun `a file changed since keeps its old name when its directory is renamed to another case`() {
+        start(file("Personal/a.gpg", "a"), file("Personal/b.gpg", "b"))
+        remote(
+            "Personal/a.gpg" to null, "Personal/b.gpg" to null, "personal/a.gpg" to "a2", "personal/b.gpg" to "b2",
+        )
+        interrupt()
+        write("Personal/a.gpg" to "mine")
+
+        assertEquals(Unit.ok(), InterruptedIntegration(repository, caseInsensitive = true).finish())
+
+        assertEquals(mapOf("Personal/a.gpg" to "mine", "personal/b.gpg" to "b2"), disk())
+    }
+
+    @Test
+    fun `an integration with a file that is too large to load is finished`() {
+        val size = 50 * 1024 * 1024 + 1 // more than JGit loads at once
+        start(file(".gitattributes", "*.txt text eol=crlf\n"), file("a.gpg", "a"))
+        val text = ByteArray(size) { 'a'.code.toByte() }
+        val big = mapOf("big.gpg" to ByteArray(size), "big.txt" to text + "\n".encodeToByteArray())
+        val tip = repository.commitFiles(
+            "remote", file(".gitattributes", "*.txt text eol=crlf\n"), file("a.gpg", "a2"),
+            *big.map { [path, content] -> RemoteFile(path, content) }.toTypedArray(),
+        )
+        // They were written before the interruption.
+        target.resolve("big.gpg").writeBytes(big.getValue("big.gpg"))
+        target.resolve("big.txt").writeBytes(text + "\r\n".encodeToByteArray())
+        InterruptedIntegration(repository, caseInsensitive = false).begin(tip)
+
+        reopen()
+
+        assertEquals(tip, head)
+        assertEquals("a2", target.resolve("a.gpg").readText())
+        assertClean()
     }
 
     @Test

@@ -192,6 +192,7 @@ data class NotAClone(val detail: String) : OpenError
 /**
  * The remote no longer has commits that it had before: its branch was replaced, or set back. Nothing was taken over from
  * it, and nothing was pushed. Every sync ends like this until the remote has them again, or the user makes a new clone.
+ * A branch that was deleted is [RemoteRejected] instead.
  */
 data object RemoteHistoryRewritten : SyncError
 

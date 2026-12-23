@@ -13,6 +13,7 @@ import org.eclipse.jgit.lib.RefUpdate
 import org.eclipse.jgit.lib.Repository
 import org.eclipse.jgit.revwalk.RevWalk
 import org.eclipse.jgit.treewalk.TreeWalk
+import java.io.BufferedInputStream
 import java.io.IOException
 import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.Files
@@ -98,7 +99,18 @@ internal class InterruptedIntegration(private val repository: Repository, privat
         for (path in (changed - new.keys - renamed.values.toSet()).sortedDescending()) {
             if (deleteOld(path, old.getValue(path))) done += path
         }
-        val written = changed.filter { it in new }.toSet()
+        // All of these before the first new file. While a directory has a file left, a case-insensitive system keeps
+        // its old name for the new files too, and the next commit would undo the renaming.
+        val changedSince = renamed.filterNot { [path, oldPath] ->
+            listOf(path, oldPath).all { isReplaceable(it, old.getValue(oldPath), new.getValue(path)) }
+        }.keys
+        for ([path, oldPath] in renamed) {
+            if (path in changedSince) continue
+            val _ = Files.deleteIfExists(root.resolve(oldPath))
+            deleteEmptyParents(oldPath)
+            done += oldPath
+        }
+        val written = changed.filter { it in new && it !in changedSince }.toSet()
         val checkout = Checkout(repository)
         TreeWalk(repository).use { walk ->
             val _ = walk.addTree(newTree)
@@ -106,14 +118,9 @@ internal class InterruptedIntegration(private val repository: Repository, privat
             while (walk.next()) {
                 val path = walk.pathString
                 if (path !in written) continue
-                val oldPath = renamed[path] ?: path
-                if (!isReplaceable(path, oldPath, old[oldPath], new.getValue(path))) continue
-                if (oldPath != path) {
-                    val _ = Files.deleteIfExists(root.resolve(oldPath))
-                    deleteEmptyParents(oldPath)
-                }
+                if (!isReplaceable(path, old[path], new.getValue(path))) continue
                 if (!hasContent(root.resolve(path), new.getValue(path))) checkout.write(walk)
-                done += listOf(path, oldPath)
+                done += path
             }
         }
         for (submodule in submodules) {
@@ -161,21 +168,17 @@ internal class InterruptedIntegration(private val repository: Repository, privat
         }
     }
 
-    /** Whether the file at [path], which was [old] at [oldPath] before, can become [new] without losing anything. */
-    private fun isReplaceable(path: String, oldPath: String, old: ObjectId?, new: ObjectId): Boolean {
+    /** Whether the file at [path], which was [old] before, can become [new] without losing anything. */
+    private fun isReplaceable(path: String, old: ObjectId?, new: ObjectId): Boolean {
         if (isBlocked(path)) return false
         // JGit deletes a file before it writes the new one on a case-insensitive system.
         val mayBeAbsent = old == null || caseInsensitive
-        for (name in setOf(path, oldPath)) {
-            val attributes = attributes(root.resolve(name))
-            val isReplaceable = when {
-                attributes == null -> mayBeAbsent
-                attributes.isDirectory -> mayBeAbsent && hasNoFiles(root.resolve(name))
-                else -> isVersion(name, attributes, new) || old != null && isVersion(name, attributes, old)
-            }
-            if (!isReplaceable) return false
+        val attributes = attributes(root.resolve(path))
+        return when {
+            attributes == null -> mayBeAbsent
+            attributes.isDirectory -> mayBeAbsent && hasNoFiles(root.resolve(path))
+            else -> isVersion(path, attributes, new) || old != null && isVersion(path, attributes, old)
         }
-        return true
     }
 
     /** Whether there is a file where [path] needs a directory. */
@@ -199,19 +202,35 @@ internal class InterruptedIntegration(private val repository: Repository, privat
      */
     private fun isVersion(path: String, attributes: BasicFileAttributes, id: ObjectId): Boolean {
         if (!attributes.isRegularFile) return false
-        val content = Files.readAllBytes(root.resolve(path))
-        val expected = repository.open(id, Constants.OBJ_BLOB).bytes
-        return content.contentEquals(expected) ||
-            !path.endsWith(".gpg") && content.withoutCrLf().contentEquals(expected.withoutCrLf())
+        val file = root.resolve(path)
+        return contentId(file) == id || !path.endsWith(".gpg") && differsOnlyInLineEndings(file, id)
     }
 
-    private fun ByteArray.withoutCrLf(): ByteArray {
-        val [cr, lf] = '\r'.code.toByte() to '\n'.code.toByte()
-        return filterIndexed { index, byte -> byte != cr || getOrNull(index + 1) != lf }.toByteArray()
+    /** Reads both as streams, since JGit refuses to load a large object at once. */
+    private fun differsOnlyInLineEndings(file: Path, id: ObjectId): Boolean =
+        Files.newInputStream(file).buffered().use { content ->
+            repository.open(id, Constants.OBJ_BLOB).openStream().buffered().use { expected ->
+                var byte: Int
+                do {
+                    byte = content.readWithoutCrLf()
+                    if (byte != expected.readWithoutCrLf()) return false
+                } while (byte != -1)
+                true
+            }
+        }
+
+    /** The next byte, with only the LF of a CRLF. -1 at the end. */
+    private fun BufferedInputStream.readWithoutCrLf(): Int {
+        val byte = read()
+        if (byte != '\r'.code) return byte
+        mark(1)
+        if (read() == '\n'.code) return '\n'.code
+        reset()
+        return byte
     }
 
-    private fun hasContent(file: Path, id: ObjectId): Boolean = attributes(file)?.isRegularFile == true &&
-        Files.readAllBytes(file).contentEquals(repository.open(id, Constants.OBJ_BLOB).bytes)
+    private fun hasContent(file: Path, id: ObjectId): Boolean =
+        attributes(file)?.isRegularFile == true && contentId(file) == id
 
     /** Writes the file that [walk] is at. JGit makes a temp file and moves it into place. */
     private fun Checkout.write(walk: TreeWalk) {

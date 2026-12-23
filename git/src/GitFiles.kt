@@ -9,6 +9,7 @@ import org.eclipse.jgit.api.errors.GitAPIException
 import org.eclipse.jgit.api.errors.JGitInternalException
 import org.eclipse.jgit.dircache.DirCache
 import org.eclipse.jgit.dircache.InvalidPathException
+import org.eclipse.jgit.errors.LargeObjectException
 import org.eclipse.jgit.errors.RevWalkException
 import org.eclipse.jgit.lib.CommitBuilder
 import org.eclipse.jgit.lib.Constants
@@ -48,6 +49,9 @@ internal inline fun <T> git(operation: String, block: () -> T): Outcome<T, GitIo
     } catch (e: GitAPIException) {
         e
     } catch (e: JGitInternalException) {
+        e
+    } catch (e: LargeObjectException) {
+        // From loading an object into memory at once.
         e
     } catch (e: InvalidPathException) {
         // A name that git, or this system, doesn't allow.
@@ -132,6 +136,11 @@ internal fun files(repository: Repository, tree: ObjectId): List<TreeFile> = bui
         walk.isRecursive = true
         while (walk.next()) add(TreeFile(walk.pathString, walk.getObjectId(0), walk.getFileMode(0)))
     }
+}
+
+/** The ID that git has for the content of [file], however large that is. */
+internal fun contentId(file: Path): ObjectId = Files.newInputStream(file).use { content ->
+    ObjectInserter.Formatter().use { it.idFor(Constants.OBJ_BLOB, Files.size(file), content) }
 }
 
 /** The directories that this path is in, outermost first. */

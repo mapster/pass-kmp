@@ -20,7 +20,6 @@ import org.eclipse.jgit.lib.FileMode
 import org.eclipse.jgit.lib.IndexDiff
 import org.eclipse.jgit.lib.ObjectChecker
 import org.eclipse.jgit.lib.ObjectId
-import org.eclipse.jgit.lib.ObjectInserter
 import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.Repository
 import org.eclipse.jgit.merge.MergeStrategy
@@ -78,7 +77,8 @@ internal class Resolution(private val choices: Map<ConflictedFile, ConflictSide>
  * them: that may find a conflict too many, but never takes one side's version for granted.
  *
  * [caseInsensitive] says whether the file system takes names that differ only in case, or in Unicode normalisation, for
- * the same one. `Repository.isWorkTreeCaseInsensitive` finds out, once, by looking for `.git` as `.GIT`.
+ * the same one. The latter are always the same on macOS. `Repository.isWorkTreeCaseInsensitive` finds out, once, by
+ * looking for `.git` as `.GIT`.
  */
 internal class Integrator(
     private val repository: Repository,
@@ -89,7 +89,8 @@ internal class Integrator(
 
     /**
      * Integrates [remoteTip], which has been fetched. Call it inside `exclusive`. The working tree must be clean, or
-     * this fails.
+     * this fails. [remoteTip] must build on what the remote had before: after a rewrite, commits that were pushed would
+     * be taken for local ones, and put on top of it again.
      *
      * Local commits are put on top of the remote's. They are merged instead when putting them there one by one would
      * lose something: a parent of a merge commit, or a version that a later local commit replaced.
@@ -333,7 +334,8 @@ internal class Integrator(
             // A merge has changed what differs from all it merged.
             if (commit.parentCount == 0) version != null else commit.parents.all { version(path, parse(it)) != version }
         } ?: commits.first()
-        return Instant.fromEpochSeconds(commit.committerIdent.whenAsInstant.epochSecond)
+        // Not from the committer, which is null when a remote's commit is malformed.
+        return Instant.fromEpochSeconds(commit.commitTime.toLong())
     }
 
     private fun version(path: String, commit: RevCommit): Pair<Int, ObjectId>? =
@@ -369,8 +371,7 @@ internal class Integrator(
         Files.exists(path, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)
 
     private fun hasContent(file: Path, id: ObjectId): Boolean =
-        Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) &&
-            ObjectInserter.Formatter().use { it.idFor(Constants.OBJ_BLOB, Files.readAllBytes(file)) } == id
+        Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && contentId(file) == id
 
     /** Changes the files and the index from [old] to [new], and makes that durable. */
     private fun checkOut(old: ObjectId, new: ObjectId) {
@@ -432,10 +433,16 @@ internal fun unrepresentableNames(repository: Repository, tree: ObjectId, caseIn
 
 /**
  * Paths with the same key are the same file. File systems don't agree on every letter when [caseInsensitive]. This
- * rather takes two names for the same than lets one overwrite the other.
+ * rather takes two names for the same than lets one overwrite the other. On macOS, names that differ in Unicode
+ * normalisation are the same also when case matters.
  */
-internal fun nameKey(path: String, caseInsensitive: Boolean): String {
-    if (!caseInsensitive) return path
-    val folded = Normalizer.normalize(path, Normalizer.Form.NFD).uppercase().lowercase()
-    return Normalizer.normalize(folded, Normalizer.Form.NFD)
+internal fun nameKey(
+    path: String,
+    caseInsensitive: Boolean,
+    isMacOS: Boolean = SystemReader.getInstance().isMacOS,
+): String {
+    if (!caseInsensitive && !isMacOS) return path
+    val normalized = Normalizer.normalize(path, Normalizer.Form.NFD)
+    if (!caseInsensitive) return normalized
+    return Normalizer.normalize(normalized.uppercase().lowercase(), Normalizer.Form.NFD)
 }

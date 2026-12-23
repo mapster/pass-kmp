@@ -50,6 +50,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
+import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.setPosixFilePermissions
 import kotlin.io.path.writeText
 import kotlin.test.Test
@@ -493,6 +494,24 @@ class GitSyncTest {
         assertEquals(3, first.pinRequests.get())
         assertEquals(setOf(Synced(0, 1).ok(), Synced(0, 0).ok()), results.toSet())
         assertEquals(1, results.count { it == Synced(0, 1).ok() })
+    }
+
+    @Test
+    fun `a sync collects no garbage, which could be in the way of a save`() = runBlocking<Unit> {
+        first.inspect {
+            repository.config.setInt("gc", null, "autoPackLimit", 1)
+            repository.config.setBoolean("gc", null, "autoDetach", false)
+            repository.config.save()
+        }
+        fun packs() = first.target.resolve(".git/objects/pack").listDirectoryEntries("*.pack").size
+        val before = packs()
+
+        for (i in 1..3) {
+            pushedByOther("personal/other$i.gpg")
+            first.syncAll()
+        }
+
+        assertEquals(before + 3, packs())
     }
 
     @Test

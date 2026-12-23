@@ -838,6 +838,7 @@ class GitStoreRepositoryTest {
         val files = listOf(config, attributes, exclude)
         val written = files.map { it.readText() }
         assertSyncsToDisk()
+        assertEquals("false", inspect { repository.config.getString("fetch", null, "autogc") })
 
         open().throwIfError().close()
         assertEquals(written, files.map { it.readText() }, "nothing was missing")
@@ -847,6 +848,7 @@ class GitStoreRepositoryTest {
                 repository.config.setBoolean("core", null, name, true)
             }
             for (name in listOf("fsyncObjectFiles", "fsyncRefFiles")) repository.config.unset("core", null, name)
+            repository.config.unset("fetch", null, "autogc")
             repository.config.unset("commit", null, "gpgsign")
             repository.config.setString("remote", "origin", "fetch", "+refs/heads/*:refs/remotes/origin/*")
             repository.config.setString("test", null, "key", "kept")
@@ -862,6 +864,7 @@ class GitStoreRepositoryTest {
                 assertEquals("false", repository.config.getString("core", null, name), name)
             }
             assertEquals("false", repository.config.getString("commit", null, "gpgsign"))
+            assertEquals("false", repository.config.getString("fetch", null, "autogc"))
             assertEquals("kept", repository.config.getString("test", null, "key"))
             assertEquals(
                 listOf("refs/heads/main:refs/remotes/origin/main"),

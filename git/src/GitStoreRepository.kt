@@ -413,7 +413,11 @@ class GitStoreRepository private constructor(
         private const val ORIGIN = "origin"
         private const val REMOTE_SECTION = "remote"
 
-        /** With `core.filemode`, JGit would start `sh`. The index isn't covered by a setting, see [commitAll]. */
+        /**
+         * With `core.filemode`, JGit would start `sh`. The index isn't covered by a setting, see [commitAll]. With
+         * `fetch.autogc`, JGit would collect garbage outside [exclusive]. `gc.auto` wouldn't stop that when there are
+         * many packs.
+         */
         private val SETTINGS = mapOf(
             ("core" to "autocrlf") to false,
             ("core" to "filemode") to false,
@@ -421,6 +425,7 @@ class GitStoreRepository private constructor(
             ("core" to "fsyncObjectFiles") to true,
             ("core" to "fsyncRefFiles") to true,
             ("commit" to "gpgsign") to false,
+            ("fetch" to "autogc") to false,
         )
 
         /** These take precedence over any `.gitattributes`. Entries are binary, also when armored. */
