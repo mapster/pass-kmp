@@ -391,6 +391,69 @@ class ConflictResolutionTest {
     }
 
     @Test
+    fun `a choice is not for a directory there that has lost a file since`() = runBlocking<Unit> {
+        val [one, two] = "$A/one.gpg" to "$A/two.gpg"
+        pushed(A to null, one to "1", two to "2")
+        mine.change(A to "local")
+        assertConflict(mine.sync(), A, one, two)
+
+        pushed(two to null)
+        unchanged { assertConflict(mine.resolve(A to REMOTE, one to REMOTE, two to REMOTE), A, one) }
+        pushed(one to null)
+        unchanged { assertConflict(mine.resolve(A to REMOTE, one to REMOTE), A) }
+
+        assertIs<Synced>(mine.resolve(A to LOCAL).throwIfError())
+        assertStore(ID to "base", A to "local", B to "base", C to "base")
+    }
+
+    @Test
+    fun `a choice is not for a directory here that has lost a file since`() = runBlocking<Unit> {
+        val [one, two] = "$A/one.gpg" to "$A/two.gpg"
+        pushed(A to "remote")
+        mine.change(A to null, one to "1", two to "2")
+        assertConflict(mine.sync(), A, one, two)
+
+        mine.change(two to null)
+        unchanged { assertConflict(mine.resolve(A to LOCAL, one to LOCAL, two to LOCAL), A, one) }
+        mine.change(one to null)
+        unchanged { assertConflict(mine.resolve(A to LOCAL, one to LOCAL), A) }
+
+        assertIs<Synced>(mine.resolve(A to REMOTE).throwIfError())
+        assertStore(ID to "base", A to "remote", B to "base", C to "base")
+    }
+
+    @Test
+    fun `a choice is not for a file there that has gone since, when its directory here is left`() = runBlocking<Unit> {
+        pushed("dir/x.gpg" to "x")
+        mine.syncAll()
+        pushed("dir/x.gpg" to null, "dir" to "file")
+        mine.change("dir/x.gpg" to "x local")
+        assertConflict(mine.sync(), "dir", "dir/x.gpg")
+
+        // The remote has no version of x, as before, but the file that was chosen instead is gone.
+        pushed("dir" to null)
+        unchanged { assertConflict(mine.resolve("dir" to REMOTE, "dir/x.gpg" to REMOTE), "dir/x.gpg") }
+
+        assertIs<Synced>(mine.resolve("dir/x.gpg" to LOCAL).throwIfError())
+        assertStore(ID to "base", A to "base", B to "base", C to "base", "dir/x.gpg" to "x local")
+    }
+
+    @Test
+    fun `a choice is not for a file here that has gone since, when its directory there is left`() = runBlocking<Unit> {
+        pushed("dir/x.gpg" to "x")
+        mine.syncAll()
+        pushed("dir/x.gpg" to "x remote")
+        mine.change("dir/x.gpg" to null, "dir" to "file")
+        assertConflict(mine.sync(), "dir", "dir/x.gpg")
+
+        mine.change("dir" to null)
+        unchanged { assertConflict(mine.resolve("dir" to LOCAL, "dir/x.gpg" to LOCAL), "dir/x.gpg") }
+
+        assertIs<Synced>(mine.resolve("dir/x.gpg" to REMOTE).throwIfError())
+        assertStore(ID to "base", A to "base", B to "base", C to "base", "dir/x.gpg" to "x remote")
+    }
+
+    @Test
     fun `a resolved tree with names this system can't have is refused`() = runBlocking<Unit> {
         pushed(A to "remote")
         mine.change(A to "local", "personal/com1.gpg" to "device")

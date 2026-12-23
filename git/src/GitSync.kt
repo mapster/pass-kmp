@@ -58,12 +58,12 @@ internal class GitSync(
     /** As [run], but settles a conflict with [choices], if they are for the versions of [lastConflict]. */
     suspend fun resolve(choices: Map<String, ConflictSide>): Outcome<SyncResult, SyncError> =
         // Before waiting for another sync, which may find versions that the user hadn't seen when choosing.
-        run(Resolution(choices, seen = lastConflict?.versions.orEmpty()))
+        run(Resolution(choices, seen = lastConflict?.groups.orEmpty()))
 
     /** What [side] had in the file at [path] at the time of [lastConflict], or null if it was deleted. */
     fun conflictVersion(path: String, side: ConflictSide): Outcome<Ciphertext?, GitIoFailure> =
         git("read conflict") {
-            val versions = lastConflict?.versions?.get(path)
+            val versions = lastConflict?.groups?.values?.firstNotNullOfOrNull { it[path] }
                 ?: return GitIoFailure("read conflict", "the file is not in conflict").err()
             val id = versions[side] ?: return null.ok()
             val blob = repository.open(id, Constants.OBJ_BLOB)

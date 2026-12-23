@@ -22,8 +22,10 @@ interface StoreRemote {
      *
      * The choices are between the versions that the last [SyncResult.Conflicted] was about. When a file in conflict has
      * no choice, or either side has changed it since, the result is [SyncResult.Conflicted] again, with what is in
-     * conflict now, and nothing is changed. The same goes for different choices for a file and for what is in a
-     * directory of that name. A choice for a file that isn't in conflict any more is ignored.
+     * conflict now, and nothing is changed. A choice for a file that isn't in conflict any more is ignored.
+     *
+     * A file on one side and a directory of that name on the other are decided together: the file and all that is in
+     * the directory need the same choice, and a change to any of them since means that all have to be chosen again.
      */
     suspend fun resolve(choices: Map<String, ConflictSide>): Outcome<SyncResult, SyncError>
 

@@ -48,9 +48,18 @@ internal sealed interface Integration {
     /** The clone has everything from the remote, [pulled] commits of which are new. */
     data class Done(val pulled: Int) : Integration
 
-    /** Both sides changed these [files], to different things. Nothing was changed. [versions] has the path of each. */
-    data class Conflicted(val files: List<ConflictedFile>, val versions: Map<String, ConflictBlobs>) : Integration
+    /**
+     * Both sides changed these [files], to different things. Nothing was changed. Each of them is in one of [groups],
+     * which are by the path that both sides changed.
+     */
+    data class Conflicted(val files: List<ConflictedFile>, val groups: Map<String, ConflictGroup>) : Integration
 }
+
+/**
+ * Files in conflict that can only be decided together, by path: a file and all that is in the directory of that name on
+ * the other side. Any other file is a group of its own.
+ */
+internal typealias ConflictGroup = Map<String, ConflictBlobs>
 
 /** What each side has in a file in conflict. Null when it was deleted. */
 internal data class ConflictBlobs(val local: ObjectId?, val remote: ObjectId?) {
@@ -60,13 +69,17 @@ internal data class ConflictBlobs(val local: ObjectId?, val remote: ObjectId?) {
     }
 }
 
-/** The user's [choices] for files in conflict, by path, made between the versions in [seen]. */
+/** The user's [choices] for files in conflict, by path, made when [seen] was in conflict. */
 internal class Resolution(
     private val choices: Map<String, ConflictSide>,
-    private val seen: Map<String, ConflictBlobs>,
+    private val seen: Map<String, ConflictGroup>,
 ) {
-    /** The side chosen for the file at [path]. Null when none was, or it was between other versions than [current]. */
-    fun sideFor(path: String, current: ConflictBlobs): ConflictSide? = choices[path]?.takeIf { seen[path] == current }
+    /**
+     * The side chosen for all of [group], which is in conflict at [path] now. Null when a choice is missing or they
+     * differ, and when any file has been added to the group, changed or gone since the choices were made.
+     */
+    fun sideFor(path: String, group: ConflictGroup): ConflictSide? =
+        if (seen[path] == group) group.keys.map { choices[it] }.distinct().singleOrNull() else null
 }
 
 /**
@@ -127,8 +140,11 @@ internal class Integrator(
         val unpushed = commits(from = local, notIn = remote)
         val clashes = clashes(bases, local.tree, remote.tree)
         val files = clashes.map { it.toConflictedFile(unpushed, incoming) }
-        val sides = chosenSides(clashes, resolution)
-            ?: return Integration.Conflicted(files, clashes.associate { it.path to it.blobs }).ok()
+        val groups = clashes.groupBy { it.changed }
+            .mapValues { [_, group] -> group.associate { it.path to it.blobs } }
+        val sides = groups.mapValues { [path, group] ->
+            resolution?.sideFor(path, group) ?: return Integration.Conflicted(files, groups).ok()
+        }
 
         // With the same version of a file in conflict in all three, there is nothing left to disagree about.
         val chosen = sides.mapValues { [_, side] -> if (side == ConflictSide.LOCAL) local.tree else remote.tree }
@@ -254,15 +270,6 @@ internal class Integrator(
             }
         }
     }
-
-    /**
-     * The side that [resolution] has for each path that both changed, or null when it doesn't settle all [clashes]. A
-     * file and the directory of that name can't both be kept, so all that is in the directory needs the same choice.
-     */
-    private fun chosenSides(clashes: List<Clash>, resolution: Resolution?): Map<String, ConflictSide>? =
-        clashes.groupBy { it.changed }.mapValues { [_, group] ->
-            group.map { resolution?.sideFor(it.path, it.blobs) }.distinct().singleOrNull() ?: return null
-        }
 
     /**
      * [tree] with what is at each path in [chosen], a file or a directory, replaced by what is there in the tree that

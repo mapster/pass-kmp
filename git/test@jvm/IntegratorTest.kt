@@ -940,7 +940,7 @@ class IntegratorTest {
                 val conflict = assertIs<Integration.Conflicted>(integrate(tip = theirs).throwIfError())
                 assertEquals(listOf("name.gpg/x.gpg"), conflict.files.map { it.path })
 
-                val resolution = Resolution(mapOf("name.gpg/x.gpg" to side), seen = conflict.versions)
+                val resolution = Resolution(mapOf("name.gpg/x.gpg" to side), seen = conflict.groups)
                 assertDone(1, Integrator(repository, identity, caseInsensitive = false).integrate(theirs, resolution))
 
                 assertEquals(listOf(ours, theirs), parse(head).parents.map { it.id })
