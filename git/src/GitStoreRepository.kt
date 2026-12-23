@@ -29,6 +29,7 @@ import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.dircache.DirCacheCheckout
 import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.lib.PersonIdent
+import org.eclipse.jgit.lib.Ref
 import org.eclipse.jgit.lib.RefUpdate
 import org.eclipse.jgit.lib.Repository
 import org.eclipse.jgit.lib.RepositoryCache
@@ -149,14 +150,15 @@ class GitStoreRepository private constructor(
             try {
                 withContext(Dispatchers.IO) { prepare(target, temp) }.ifError { return it.err() }
                 val hasBranch = withSshConnection(remote, access) { connection ->
-                    // JGit's clone doesn't tell this from other refusals by the remote.
                     val refs = Git.lsRemoteRepository().setRemote(url).setTransportConfigCallback(connection)
-                    val hasHead = Constants.HEAD in refs.callAsMap()
-                    if (hasHead) {
+                    val branch = defaultBranch(refs.callAsMap())
+                    if (branch != null) {
+                        // By its full name, or JGit would follow whatever HEAD the server names this time.
                         Git.cloneRepository().setURI(url).setRemote(ORIGIN).setDirectory(temp.toFile())
+                            .setBranch(branch).setBranchesToClone(listOf(branch))
                             .setNoCheckout(true).setNoTags().setTransportConfigCallback(connection).call().close()
                     }
-                    hasHead
+                    branch != null
                 }.ifError { return it.err() }
                 if (!hasBranch) return RemoteHasNoBranch.err()
 
@@ -209,6 +211,19 @@ class GitStoreRepository private constructor(
             }
         }
 
+        /**
+         * The full name of the branch at the remote's `HEAD`, or null when there is none. When `HEAD` isn't a link, it is
+         * a branch with the same commit. Only a valid name is returned: JGit doesn't check the target of `HEAD`, and
+         * makes a path of it.
+         */
+        private fun defaultBranch(refs: Map<String, Ref>): String? {
+            val head = refs[Constants.HEAD] ?: return null
+            val branches = refs.keys.filter { it.startsWith(Constants.R_HEADS) && Repository.isValidRefName(it) }
+            if (head.isSymbolic) return head.target.name.takeIf { it in branches }
+            return branches.filter { refs.getValue(it).objectId == head.objectId }
+                .minWithOrNull(compareBy({ it != Constants.R_HEADS + Constants.MASTER }, { it }))
+        }
+
         /** Checks that [target] can be cloned to, and creates [temp]. */
         private fun prepare(target: Path, temp: Path): Outcome<Unit, CloneError> = git("clone") {
             if (!isFree(target)) return CloneTargetNotEmpty.err()
@@ -227,7 +242,6 @@ class GitStoreRepository private constructor(
         ): Outcome<GitStoreRepository, CloneError> {
             val branch = git("clone") {
                 build(temp).use { repository ->
-                    // Detached when no branch is at the remote's HEAD.
                     val branch = branchOf(repository).ifError { return RemoteHasNoBranch.err() }
                     repository.config.setString(REMOTE_SECTION, ORIGIN, "url", remote.toUrl())
                     repository.config.save()

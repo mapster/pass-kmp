@@ -52,6 +52,10 @@ class GitTestServer(
     @Volatile
     var configureReceive: ReceivePack.() -> Unit = {}
 
+    /** Changes how a clone or fetch is answered, such as what is advertised. */
+    @Volatile
+    var configureUpload: UploadPack.() -> Unit = {}
+
     private val connectionCount = AtomicInteger()
     private val authenticationCount = AtomicInteger()
     private val server = SshServer.setUpDefaultServer()
@@ -109,7 +113,8 @@ class GitTestServer(
                     return onExit(128)
                 }
                 when (service) {
-                    "git-upload-pack" -> UploadPack(repository).upload(inputStream, outputStream, errorStream)
+                    "git-upload-pack" ->
+                        UploadPack(repository).apply(configureUpload).upload(inputStream, outputStream, errorStream)
                     "git-receive-pack" ->
                         ReceivePack(repository).apply(configureReceive).receive(inputStream, outputStream, errorStream)
                     else -> return onExit(127)

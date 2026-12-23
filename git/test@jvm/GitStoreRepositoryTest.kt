@@ -30,12 +30,16 @@ import org.eclipse.jgit.lib.CommitBuilder
 import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.lib.FileMode
 import org.eclipse.jgit.lib.ObjectId
+import org.eclipse.jgit.lib.ObjectIdRef
 import org.eclipse.jgit.lib.ObjectInserter
 import org.eclipse.jgit.lib.PersonIdent
+import org.eclipse.jgit.lib.Ref
 import org.eclipse.jgit.lib.RefUpdate
 import org.eclipse.jgit.lib.Repository
+import org.eclipse.jgit.lib.SymbolicRef
 import org.eclipse.jgit.lib.TreeFormatter
 import org.eclipse.jgit.revwalk.RevCommit
+import org.eclipse.jgit.transport.UploadPack
 import org.eclipse.jgit.treewalk.TreeWalk
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeFalse
@@ -266,6 +270,73 @@ class GitStoreRepositoryTest {
         assertEquals(RemoteHasNoBranch.err(), tryClone())
 
         assertEquals(emptyList(), parent.listDirectoryEntries())
+    }
+
+    /** Advertises [refs] with `HEAD` as a link to [head], which may be any name. */
+    private fun UploadPack.advertise(refs: List<Ref>, head: String) {
+        val target = refs.find { it.name == head } ?: unpeeled(head, refs.first().objectId)
+        setAdvertisedRefs((refs + SymbolicRef(Constants.HEAD, target)).associateBy { it.name })
+    }
+
+    private fun unpeeled(name: String, id: ObjectId) = ObjectIdRef.Unpeeled(Ref.Storage.LOOSE, name, id)
+
+    @Test
+    fun `the server can't choose a file for the clone to write`() = runBlocking {
+        val tip = server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        val refs = listOf("refs/heads/main", "refs/tags/v1", "refs/other/x").map { unpeeled(it, tip) }
+        // Next to the temp directory that the clone is made in.
+        val victim = parent.resolve("victim").apply { writeText("mine") }
+        val missing = parent.resolve("missing")
+        val heads = listOf(
+            "refs/heads/../../../../victim", "refs/heads/../../../../missing", "refs/../../../victim", "../../victim",
+            "$victim", "refs/heads/", "refs/heads/a.lock", "refs/tags/v1", "refs/other/x",
+        )
+        for (head in heads) {
+            server.configureUpload = { advertise(refs, head) }
+
+            assertEquals(RemoteHasNoBranch.err(), tryClone(), head)
+            assertEquals("mine", victim.readText(), head)
+            assertFalse(missing.exists(), head)
+            assertEquals(listOf(victim), parent.listDirectoryEntries(), head)
+        }
+    }
+
+    @Test
+    fun `a server that changes its mind about the default branch can't choose a file either`() = runBlocking {
+        val tip = server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        val refs = listOf(unpeeled("refs/heads/main", tip))
+        val victim = parent.resolve("victim").apply { writeText("mine") }
+        for ([i, second] in listOf("refs/heads/../../../../victim", "refs/tags/v1").withIndex()) {
+            val target = parent.resolve("store$i")
+            var advertised = 0
+            server.configureUpload = { advertise(refs, if (advertised++ == 0) "refs/heads/main" else second) }
+
+            tryClone(target = target).throwIfError().close()
+
+            assertEquals(2, advertised)
+            assertEquals("mine", victim.readText())
+            Git.open(target.toFile()).use { assertEquals("refs/heads/main", it.repository.fullBranch) }
+        }
+    }
+
+    @Test
+    fun `a remote HEAD that is no link gives a branch at its commit`() = runBlocking {
+        val tip = server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        val later = server.repository.commitFiles("later", file("example.com.gpg", "later"))
+        val victim = parent.resolve("victim").apply { writeText("mine") }
+        // The names that must not be used come first.
+        val refs = listOf(
+            "refs/heads/../../../../victim" to tip, "refs/heads/later" to later, "refs/heads/work" to tip,
+            "refs/tags/v1" to tip,
+        ).map { [name, id] -> unpeeled(name, id) }
+        server.configureUpload = {
+            setAdvertisedRefs((refs + unpeeled(Constants.HEAD, tip)).associateBy { it.name })
+        }
+
+        clone().close()
+
+        assertEquals("refs/heads/work" to tip, inspect { repository.fullBranch to repository.resolve("HEAD") })
+        assertEquals("mine", victim.readText())
     }
 
     @Test
