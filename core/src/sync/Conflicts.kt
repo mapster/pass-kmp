@@ -1,0 +1,34 @@
+package no.rosbach.pass.core.sync
+
+import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.Outcome
+import kotlin.time.Instant
+
+/** The two sides of a conflict: this device and the remote. */
+enum class ConflictSide { LOCAL, REMOTE }
+
+/**
+ * One side's version of a file in conflict. It is [deleted] when that side has no such file. [changedAt] is when that
+ * side last committed a change to it.
+ */
+data class ConflictVersion(val deleted: Boolean, val changedAt: Instant)
+
+/**
+ * A file that both sides changed, and that they now disagree about. [path] is relative to the store, with `/` as the
+ * separator.
+ */
+data class ConflictedFile(val path: String, val local: ConflictVersion, val remote: ConflictVersion) {
+    /** The entry in the file, or null for another file, such as `.gpg-id`. */
+    val entry: EntryName?
+        get() {
+            if (!path.endsWith(ENTRY_SUFFIX)) return null
+            return when (val name = EntryName.parse(path.removeSuffix(ENTRY_SUFFIX))) {
+                is Outcome.Ok -> name.value
+                is Outcome.Err -> null
+            }
+        }
+
+    private companion object {
+        const val ENTRY_SUFFIX = ".gpg"
+    }
+}

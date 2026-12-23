@@ -64,6 +64,9 @@ sealed interface CloneError
 /** Future: typealias OpenError = NotAClone | UnsupportedRemote | GitIoFailure */
 sealed interface OpenError
 
+/** Future: typealias IntegrateError = GitIoFailure | UnrepresentableNames */
+sealed interface IntegrateError
+
 // Store leaves.
 
 /** An entry name failed validation. Standalone: belongs to no set. */
@@ -141,7 +144,7 @@ data class UnsupportedRemote(val reason: String) : OpenError
 
 /** A local file that git needs, such as the known hosts or the repository, could not be read or written. */
 data class GitIoFailure(val operation: String, val detail: String) :
-    RemoteError, OpenError, WriteEntryError, DeleteEntryError, MoveEntryError
+    RemoteError, OpenError, IntegrateError, WriteEntryError, DeleteEntryError, MoveEntryError
 
 /** No SSH connection to [host] could be made, or it was lost or went silent. */
 data class RemoteUnreachable(val host: String) : RemoteError
@@ -172,8 +175,11 @@ data object CloneTargetNotEmpty : CloneError
 /** The remote is empty, or its default branch doesn't exist, so there is nothing to check out. */
 data object RemoteHasNoBranch : CloneError
 
-/** The store has [paths] that can't exist side by side, or at all, on this system. */
-data class UnrepresentableNames(val paths: List<String>) : CloneError
+/**
+ * The remote's store has [paths] that can't exist side by side, or at all, on this system. A path may be that of a
+ * directory. Nothing was changed.
+ */
+data class UnrepresentableNames(val paths: List<String>) : CloneError, IntegrateError
 
 /** The directory doesn't hold a clone made by the app. [detail] says what is missing. */
 data class NotAClone(val detail: String) : OpenError

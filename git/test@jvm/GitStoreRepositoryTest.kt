@@ -16,6 +16,7 @@ import no.rosbach.pass.core.errors.NotAClone
 import no.rosbach.pass.core.errors.RemoteHasNoBranch
 import no.rosbach.pass.core.errors.RemoteUnreachable
 import no.rosbach.pass.core.errors.UnknownHostKey
+import no.rosbach.pass.core.errors.UnrepresentableNames
 import no.rosbach.pass.core.errors.UnsupportedRemote
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.throwIfError
@@ -199,11 +200,11 @@ class GitStoreRepositoryTest {
     }
 
     @Test
-    fun `a checkout that fails leaves nothing behind`() = runBlocking {
-        // JGit refuses to write into a git directory.
-        server.repository.commitFiles("main", file("a/.git/config", "[core]"))
+    fun `a name that can't be checked out is UnrepresentableNames, and leaves nothing behind`() = runBlocking {
+        // No system may have a file inside a git directory.
+        server.repository.commitFiles("main", file("a/.git/config", "[core]"), file("example.com.gpg", "entry"))
 
-        assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(tryClone()).error)
+        assertEquals(UnrepresentableNames(listOf("a/.git/config")).err(), tryClone())
         assertEquals(emptyList(), parent.listDirectoryEntries())
     }
 
@@ -885,10 +886,13 @@ internal fun file(path: String, content: String) = RemoteFile(path, content.enco
 
 /** Commits exactly [files] on top of [branch], without a working tree, and returns the new tip. */
 @IgnorableReturnValue
-internal fun Repository.commitFiles(branch: String, vararg files: RemoteFile): ObjectId {
+internal fun Repository.commitFiles(
+    branch: String,
+    vararg files: RemoteFile,
+    author: PersonIdent = PersonIdent("pass-kmp test", "test@example.invalid"),
+): ObjectId {
     val ref = Constants.R_HEADS + branch
     val parent = resolve(ref)
-    val author = PersonIdent("pass-kmp test", "test@example.invalid")
     val commit = newObjectInserter().use { inserter ->
         // Straight to the tree, since an index refuses the paths that a hostile remote may have.
         val tree = inserter.insertTree(files.map { it.path.split('/') to it })

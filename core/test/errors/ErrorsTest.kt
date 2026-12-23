@@ -258,4 +258,18 @@ class ErrorsTest {
         )
         assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
     }
+
+    private fun describe(error: IntegrateError): String = when (error) {
+        is GitIoFailure -> "GitIoFailure"
+        is UnrepresentableNames -> "UnrepresentableNames"
+    }
+
+    @Test
+    fun `exhaustive when over IntegrateError covers every leaf`() {
+        val leaves: List<IntegrateError> = listOf(
+            GitIoFailure("integrate", "detail"),
+            UnrepresentableNames(listOf("personal/Example.com.gpg", "personal/example.com.gpg")),
+        )
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
 }

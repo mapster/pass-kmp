@@ -13,6 +13,7 @@ import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.NotAClone
 import no.rosbach.pass.core.errors.OpenError
 import no.rosbach.pass.core.errors.RemoteHasNoBranch
+import no.rosbach.pass.core.errors.UnrepresentableNames
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.StoreHistory
@@ -28,6 +29,7 @@ import org.eclipse.jgit.dircache.InvalidPathException
 import org.eclipse.jgit.lib.CommitBuilder
 import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.lib.ObjectId
+import org.eclipse.jgit.lib.ObjectInserter
 import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.RefUpdate
 import org.eclipse.jgit.lib.Repository
@@ -103,33 +105,14 @@ class GitStoreRepository private constructor(
                 val tree = index.writeTree(inserter)
                 if (tree == repository.resolve("${Constants.HEAD}^{tree}")) return Unit.ok()
                 val person = PersonIdent(identity.name, identity.email)
-                val commit = inserter.insert(
-                    CommitBuilder().apply {
-                        setTreeId(tree)
-                        setParentId(head)
-                        author = person
-                        committer = person
-                        this.message = message
-                    },
-                )
+                val commit = insertCommit(inserter, tree, listOf(head), message, author = person, committer = person)
                 inserter.flush()
-                // Also makes the renames in it durable, before a ref needs what they put in place.
-                forceDirectory(repository.directory.toPath())
-                moveHead(from = head, to = commit).also {
-                    forceDirectory(repository.directory.toPath().resolve(Constants.R_HEADS + branch).parent)
-                }
+                moveBranch(repository, from = head, to = commit, reason = "commit")
             }
         }.ifError { return it.err() }
         return if (result == RefUpdate.Result.FAST_FORWARD) Unit.ok()
         else GitIoFailure("commit", "the branch could not be updated: $result").err()
     }
-
-    private fun moveHead(from: ObjectId, to: ObjectId): RefUpdate.Result =
-        repository.updateRef(Constants.HEAD).apply {
-            setExpectedOldObjectId(from)
-            setNewObjectId(to)
-            setRefLogMessage("commit", false)
-        }.update()
 
     companion object {
         /**
@@ -230,6 +213,9 @@ class GitStoreRepository private constructor(
                     repository.config.setString(REMOTE_SECTION, ORIGIN, "url", url)
                     repository.config.save()
                     writeSettings(repository, branch)
+                    val tree = repository.resolve("${Constants.HEAD}^{tree}")
+                    val names = unrepresentableNames(repository, tree, repository.isWorkTreeCaseInsensitive)
+                    if (names.isNotEmpty()) return UnrepresentableNames(names).err()
                     // Only now, since the settings decide what the files become.
                     checkOut(repository)
                     forceGitFiles(repository.directory.toPath())
@@ -258,6 +244,48 @@ class GitStoreRepository private constructor(
             val checkout = DirCacheCheckout(repository, null, repository.lockDirCache(), tree)
             checkout.setFailOnConflict(true)
             if (!checkout.checkout()) throw IOException("Not everything could be checked out")
+        }
+
+        /** Adds a commit to [inserter], which the caller flushes. JGit's own commands would run hooks. */
+        internal fun insertCommit(
+            inserter: ObjectInserter,
+            tree: ObjectId,
+            parents: List<ObjectId>,
+            message: String,
+            author: PersonIdent,
+            committer: PersonIdent,
+        ): ObjectId = inserter.insert(
+            CommitBuilder().apply {
+                setTreeId(tree)
+                setParentIds(parents)
+                this.author = author
+                this.committer = committer
+                this.message = message
+            },
+        )
+
+        /**
+         * Moves the branch that is checked out, if it still is at [from], and makes that durable. The caller checks
+         * the result, as JGit doesn't throw when it refuses. With [force], [to] needn't build on [from].
+         */
+        internal fun moveBranch(
+            repository: Repository,
+            from: ObjectId,
+            to: ObjectId,
+            reason: String,
+            force: Boolean = false,
+        ): RefUpdate.Result {
+            val gitDirectory = repository.directory.toPath()
+            // Also makes the renames in it durable, before a ref needs what they put in place.
+            forceDirectory(gitDirectory)
+            val result = repository.updateRef(Constants.HEAD).apply {
+                setExpectedOldObjectId(from)
+                setNewObjectId(to)
+                isForceUpdate = force
+                setRefLogMessage(reason, false)
+            }.update()
+            forceDirectory(gitDirectory.resolve(checkNotNull(repository.fullBranch)).parent)
+            return result
         }
 
         /** Whether [target] is missing or an empty directory. A link is neither, wherever it leads. */
@@ -388,10 +416,10 @@ class GitStoreRepository private constructor(
             for (path in paths) if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) forceDirectory(path)
         }
 
-        private fun force(file: Path) = FileChannel.open(file, StandardOpenOption.WRITE).use { it.force(true) }
+        internal fun force(file: Path) = FileChannel.open(file, StandardOpenOption.WRITE).use { it.force(true) }
 
         /** Makes renames in [directory] durable. Best effort: not every system supports it, such as Windows. */
-        private fun forceDirectory(directory: Path) {
+        internal fun forceDirectory(directory: Path) {
             try {
                 FileChannel.open(directory, StandardOpenOption.READ).use { it.force(true) }
             } catch (_: IOException) {
@@ -420,7 +448,7 @@ class GitStoreRepository private constructor(
         private fun trackingRef(branch: String) = "${Constants.R_REMOTES}$ORIGIN/$branch"
 
         /** Runs [block], which uses JGit on local files, and translates what it throws. */
-        private inline fun <T> git(operation: String, block: () -> T): Outcome<T, GitIoFailure> {
+        internal inline fun <T> git(operation: String, block: () -> T): Outcome<T, GitIoFailure> {
             val e: Exception = try {
                 return block().ok()
             } catch (e: IOException) {
