@@ -100,4 +100,24 @@ class ErrorsTest {
         )
         assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
     }
+
+    private fun describe(error: SshIdentityError): String = when (error) {
+        is CardUnavailable -> "CardUnavailable"
+        is CardStatusError -> "CardStatusError"
+        is MalformedCardData -> "MalformedCardData"
+        NoAuthenticationKey -> "NoAuthenticationKey"
+        is UnsupportedCardKey -> "UnsupportedCardKey"
+    }
+
+    @Test
+    fun `exhaustive when over SshIdentityError covers every leaf`() {
+        val leaves: List<SshIdentityError> = listOf(
+            CardUnavailable(CardUnavailableReason.NO_CARD),
+            CardStatusError(0x6982),
+            MalformedCardData("detail"),
+            NoAuthenticationKey,
+            UnsupportedCardKey("detail"),
+        )
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
 }

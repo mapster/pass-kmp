@@ -16,7 +16,7 @@ sealed interface StoreMoveError
 sealed interface RecipientsError : WriteEntryError
 
 /** Future: typealias CardIoError = CardUnavailable | CardStatusError | MalformedCardData */
-sealed interface CardIoError : CardFailure
+sealed interface CardIoError : CardFailure, SshIdentityError
 
 /**
  * Future: typealias CardFailure =
@@ -38,6 +38,9 @@ sealed interface ReadEntryError
 
 /** Future: typealias WriteEntryError = RecipientsError | EncryptError | StoreIoFailure */
 sealed interface WriteEntryError
+
+/** Future: typealias SshIdentityError = CardIoError | NoAuthenticationKey | UnsupportedCardKey */
+sealed interface SshIdentityError
 
 // Store leaves.
 
@@ -102,6 +105,20 @@ data class RecipientUntrusted(val spec: String, val primaryFingerprint: Fingerpr
 data class RecipientExpired(val spec: String, val keyId: String, val expiredAt: Instant) : EncryptError
 
 data class RecipientRevoked(val spec: String, val keyId: String) : EncryptError
+
+// SSH and remote leaves.
+
+/** The card has no authentication key, which is the one used for SSH. */
+data object NoAuthenticationKey : SshIdentityError
+
+/** The card has an authentication key of a kind that isn't supported. Only RSA is. */
+data class UnsupportedCardKey(val detail: String) : SshIdentityError
+
+/**
+ * A remote URL that can't be used. Standalone: belongs to no set. [reason] never quotes the URL, since that may hold a
+ * password.
+ */
+data class UnsupportedRemote(val reason: String)
 
 /** Why the card can't be reached, with user-facing copy. Not an error leaf; carried by [CardUnavailable]. */
 enum class CardUnavailableReason(val userMessage: String) {
