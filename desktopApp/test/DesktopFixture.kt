@@ -10,6 +10,7 @@ import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKeys
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.map
@@ -33,12 +34,14 @@ import no.rosbach.pass.git.ssh.CardSshSigner
 import no.rosbach.pass.git.ssh.KnownHosts
 import no.rosbach.pass.git.transport.GitAccess
 import no.rosbach.pass.gitsim.GitTestServer
+import no.rosbach.pass.gitsim.RemoteFile
 import no.rosbach.pass.gitsim.commitFiles
 import no.rosbach.pass.gitsim.file
 import no.rosbach.pass.ipc.Command
 import no.rosbach.pass.ipc.sendCommand
 import no.rosbach.pass.tray.AppTray
 import no.rosbach.pass.tray.TrayAction
+import org.eclipse.jgit.lib.ObjectId
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -48,11 +51,18 @@ import kotlin.io.path.writeBytes
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** The app in [directory], with a simulated card with the PIN 123456, and a store that isn't a clone. */
-internal class DesktopFixture(directory: Path, private val clipboard: () -> DesktopClipboard) : AutoCloseable {
+/** The app in [directory], which stays as it is until a function here changes it. Its simulated card has [pin]. */
+internal class DesktopFixture(
+    directory: Path,
+    pin: String,
+    private val clipboard: () -> DesktopClipboard,
+) : AutoCloseable {
+    /** With the PIN 123456. */
+    constructor(directory: Path, clipboard: () -> DesktopClipboard) : this(directory, "123456", clipboard)
+
     val paths = AppPaths(directory)
     val socket: Path = directory.resolve("passkmp.sock")
-    private val sim = SimCardConnector(SoftwareOpenPgpCard(testKey))
+    private val sim = SimCardConnector(SoftwareOpenPgpCard(testKey, pin))
 
     @Volatile
     private var opening = CountDownLatch(0)
@@ -101,9 +111,7 @@ internal class DesktopFixture(directory: Path, private val clipboard: () -> Desk
     /** Makes a store that is set up, with an entry for each of [names] that holds [content]. */
     fun setUp(names: List<String>, content: String = "password\nlogin: me\n", clipboardSeconds: Int = 45) {
         val session = CardSession(sim, noPin)
-        val crypto = PassCrypto(PublicKeyring.of(testKey.publicRing), setOf(testKey.primaryFingerprint), session)
-        val entry = Plaintext(content.encodeToByteArray())
-            .use { crypto.encrypt(it, listOf(testKey.recipient), allowExpired = false) }.throwIfError()
+        val entry = encrypt(content)
         for (name in names) {
             paths.store.resolve("$name.gpg").apply { parent.createDirectories() }.writeBytes(entry.bytes)
         }
@@ -116,6 +124,27 @@ internal class DesktopFixture(directory: Path, private val clipboard: () -> Desk
             )
         }.throwIfError()
     }
+
+    private fun encrypt(content: String): Ciphertext {
+        val session = CardSession(sim, noPin)
+        val crypto = PassCrypto(PublicKeyring.of(testKey.publicRing), setOf(testKey.primaryFingerprint), session)
+        return Plaintext(content.encodeToByteArray())
+            .use { crypto.encrypt(it, listOf(testKey.recipient), allowExpired = false) }.throwIfError()
+    }
+
+    /** Starts a server with an empty repository in [directory], which knows the card. */
+    fun serve(directory: Path): GitTestServer {
+        val identity = runBlocking { CardSshIdentity.read(CardSession(sim, noPin)) }.throwIfError()
+        return GitTestServer(directory, identity.publicKey).also { server = it }
+    }
+
+    /** Has another device push a commit, after which the store has exactly [entries], from names to contents. */
+    fun push(entries: Map<String, String>): ObjectId = checkNotNull(server).repository.commitFiles(
+        "main",
+        file(".gpg-id", testKey.recipient + "\n"),
+        file(".gpg-identities/test.asc", testKey.publicArmored().decodeToString()),
+        *entries.map { [name, content] -> RemoteFile("$name.gpg", encrypt(content).bytes) }.toTypedArray(),
+    )
 
     /** Makes a store that is a clone from a new server, which the app only knows if it [isHostKnown]. */
     fun setUpClone(isHostKnown: Boolean) {
@@ -154,17 +183,20 @@ internal class DesktopFixture(directory: Path, private val clipboard: () -> Desk
     }
 
     /**
-     * Shows the windows as `main` does, in a session of `scripts/ui-session.sh`, and waits until the store is open.
+     * Shows the windows as `main` does, in a session of `scripts/ui-session.sh`, and waits until the store is open, or
+     * until setup has begun if it isn't [isSetUp].
      *
      * In a new session, any X11 program, `xev` too, misses the first key that `xdotool` sends. So that one is sent
      * here.
      */
-    fun startWithWindows(createTray: ((TrayAction) -> Unit) -> AppTray? = { null }) {
+    fun startWithWindows(isSetUp: Boolean = true, createTray: ((TrayAction) -> Unit) -> AppTray? = { null }) {
         key("Shift_L")
         prepareWindows()
         val desktop = start(createTray = createTray)
         windows = thread(name = "windows") { application(exitProcessOnExit = false) { DesktopWindows(desktop) } }
-        until("the app is ready") { desktop.state is AppState.Ready }
+        until("the app is ready") {
+            if (isSetUp) desktop.state is AppState.Ready else desktop.state is AppState.SettingUp
+        }
     }
 
     fun send(command: Command) = assertTrue(sendCommand(socket, command))
@@ -172,7 +204,8 @@ internal class DesktopFixture(directory: Path, private val clipboard: () -> Desk
     /**
      * Opens the popup and waits until it has been drawn, and has the focus for good. When a window is shown, it gets
      * the focus, loses it and gets it back. What is typed in between is lost before it gets to Java. That takes a few
-     * milliseconds, but longer for the first window of a process. [ask] asks for it [times] times.
+     * milliseconds, but longer for the first window of a process, and over 100 when the computer is busy. So this waits
+     * until the popup, too, has found that it gets keys. [ask] asks for it [times] times.
      */
     fun quick(times: Int = 1, ask: () -> Unit = { send(Command.QUICK) }) {
         val before = popup.showings
@@ -190,7 +223,7 @@ internal class DesktopFixture(directory: Path, private val clipboard: () -> Desk
     private fun untilFocused() {
         var since = System.nanoTime()
         until("the popup has the focus") {
-            if (!popup.isVisible || !hasFocus("passkmp-quick")) since = System.nanoTime()
+            if (!popup.isVisible || popup.isPresenting || !hasFocus("passkmp-quick")) since = System.nanoTime()
             System.nanoTime() - since > 100_000_000
         }
     }

@@ -62,7 +62,8 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
   environment, and a home directory and config in a temp directory, never the developer's own.
 - Tests that open a window carry `@Tag("sway")` and `assumeTrue(System.getenv("PASSKMP_UI_SESSION") == "1")`. Run them
   with `scripts/ui-session.sh ./kotlin test -p jvm -m <module> --include-tag sway`, which sets it. All of those in
-  `desktopApp` need `UI_SESSION_TIMEOUT=180`.
+  `desktopApp` need `UI_SESSION_TIMEOUT=240`. `DesktopEndToEndTest` is the whole app, from setup to quitting.
+- What needs a real YubiKey, or a person, is in `docs/manual-test-desktop.md`. The owner does it, never an agent.
 - Never use a real key or store in tests, fixtures or docs. Use test keys with
   `uid "pass-kmp test <test@example.invalid>"` and example entry names (`personal/example.com`).
 

@@ -1,11 +1,73 @@
-# Kotlin Multiplatform project
+# pass-kmp
 
-This project is targeting Android, Desktop (fast UI development with Compose Hot Reload), built with
-the [Kotlin Toolchain](https://kotlin-toolchain.org/latest/).
+An app for the stores of [pass](https://www.passwordstore.org/), "the standard unix password manager", whose key is on a
+YubiKey. It needs no gpg, git or ssh on the computer: it talks to the YubiKey and to the git host by itself.
 
-- [/androidApp](./androidApp) contains the Android application.
+It is under development, and is written in Kotlin Multiplatform with Compose.
+
+## What works
+
+On **Linux**, with Sway in mind:
+
+- A popup that finds an entry as you type, with the ones you use most first. Enter copies the password, Shift+Enter the
+  login, and Ctrl+Enter the URL.
+- The clipboard is emptied after 45 seconds, and when the app quits.
+- A main window to look through the store, unlock an entry, and change the settings.
+- A setup that clones the store over SSH with the YubiKey's authentication key, and asks which keys to trust.
+- Sync with the git host, in the background when the PIN is remembered, or when you ask for it.
+- The PIN is remembered for 15 minutes without use. It is forgotten when the computer sleeps, or logind locks the session.
+- A tray icon, and warnings before a key expires.
+
+The YubiKey must have RSA keys for encryption and authentication in its OpenPGP application, and `pcscd` must be running.
+
+## What doesn't, yet
+
+- **Adding, changing or deleting entries.** The app only reads the store, so use `pass` for that.
+- Resolving conflicts, and generating passwords.
+- **macOS and Windows are untested.** The code for them is there, but there is no global shortcut, and sleep doesn't forget
+  the PIN.
+- The Android app is only an empty window.
+- One-time passwords, and keys that aren't RSA.
+- `swaylock` alone doesn't make the app forget the PIN. `loginctl lock-session` does.
+
+## Getting started
+
+`scripts/install-local.sh` builds the desktop app and installs it in `~/.local`, or in the directory that you give it. It
+downloads what the build needs. The app needs no other Java. Run the script again to update, and restart the app after that.
+
+Then run `passkmp`. The first time, it asks for:
+
+1. your YubiKey. It shows the SSH key of that, which your git host must know.
+2. the address of the repository, such as `git@example.com:store.git`, and your PIN.
+3. whether the git host's fingerprint is the right one, and whether you trust the keys that the store is encrypted to.
+
+It keeps a clone of its own in `~/.local/share/passkmp`, and leaves `~/.password-store` alone.
+
+In Sway's config, this opens the popup with a key, and has the app ready from login:
+
+    bindsym $mod+p exec passkmp --quick
+    exec passkmp --background
+
+If `~/.local/bin` isn't in the `PATH` that Sway has, write the whole path, as in `~/.local/bin/passkmp`.
+
+`passkmp` without arguments opens the main window. When the app isn't running, the command starts it, and stays for as
+long as the app runs. Otherwise it returns at once. The app stays running when its window is closed. Ctrl+Q ends it.
+
+If it says that gpg is holding your YubiKey, run `gpgconf --kill scdaemon`. To let both use it, put `disable-ccid` and
+`pcsc-shared` in `~/.gnupg/scdaemon.conf`, each on a line of its own.
+
+To remove the app, quit it and run `rm -r ~/.local/lib/passkmp ~/.local/bin/passkmp`. That leaves its files in
+`~/.local/share/passkmp`.
+
+On macOS the script installs the app without the `passkmp` command.
+
+## Development
+
+The project is built with the [Kotlin Toolchain](https://kotlin-toolchain.org/latest/).
+
 - [/desktopApp](./desktopApp) contains the desktop (JVM) application.
 - [/quick](./quick) contains the `passkmp` command for Linux, which opens the desktop app's windows without a delay.
+- [/androidApp](./androidApp) contains the Android application.
 - [/ui](./ui) holds the Compose UI that the applications share. [src](./ui/src) is for common code; a sibling
   `src@<platform>` folder (for example `src@android`) holds code compiled only for the platform named in the folder.
 - [/app](./app) holds what the applications do, without any UI.
@@ -23,38 +85,13 @@ Run each module from the command line:
 - Android app: `./kotlin run -m androidApp`
 - Desktop app: `./kotlin run -m desktopApp`
 
-The desktop app stays running when its window is closed. Ctrl+Q ends it. Started again, it asks the one that runs to
-open its window, or the search popup with `./kotlin run -m desktopApp -- --quick`. With `-- --background`, it opens
-nothing.
+Started again, the desktop app asks the one that runs to open its window, or the popup with
+`./kotlin run -m desktopApp -- --quick`. With `-- --background`, it opens nothing.
 
-Its files are in `~/.local/share/passkmp` on Linux. Set `PASSKMP_HOME` to a directory of its own when you try something
-out, so that it leaves your own setup alone.
-
-### Installing on Linux
-
-`scripts/install-local.sh` builds the desktop app and installs it in `~/.local`, or in the directory that you give it.
-Run it again to update, and restart the app after that. The app needs no other Java.
-
-In Sway's config, this opens the search popup with a key, and has the app ready from login:
-
-    bindsym $mod+p exec passkmp --quick
-    exec passkmp --background
-
-If `~/.local/bin` isn't in the `PATH` that Sway has, write the whole path, as in `~/.local/bin/passkmp`.
-
-`passkmp` without arguments opens the main window. When the app isn't running, the command starts it, and stays for as
-long as the app runs. Otherwise it returns at once.
-
-To remove it, quit the app and run `rm -r ~/.local/lib/passkmp ~/.local/bin/passkmp`. That leaves the app's files in
-`~/.local/share/passkmp`.
-
-On macOS the script installs the app without the `passkmp` command. That has never been tried.
+Set `PASSKMP_HOME` to a directory of its own when you try something out, so that it leaves your own setup alone.
 
 ### Testing
 
-Run the project's tests with `./kotlin test`, or `./kotlin test -m <module>` for a single module.
-
----
-
-Learn more
-about [Kotlin Multiplatform](https://www.jetbrains.com/help/kotlin-multiplatform-dev/get-started.html), [Kotlin Toolchain](https://kotlin-toolchain.org/latest/), [Compose Multiplatform](https://kotlinlang.org/compose-multiplatform/), [Kotlin/Wasm](https://kotl.in/wasm/), [Ktor](https://ktor.io/).
+Run the project's tests with `./kotlin test`, or `./kotlin test -m <module>` for a single module. [AGENTS.md](./AGENTS.md)
+says how to run those that need a private display. What takes a person with a YubiKey is in
+[docs/manual-test-desktop.md](./docs/manual-test-desktop.md).
