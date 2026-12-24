@@ -38,7 +38,12 @@ class PopupTest {
         override fun put(text: CharArray, secret: Boolean): Outcome<Unit, ClipboardBusy> =
             clipboard.put(text, secret).also { copies++ }
 
+        /** How many times the popup has heard of a copy. */
+        @Volatile
+        var holds = 0
+
         override fun offerAgain() = clipboard.offerAgain().also { offers++ }
+        override fun hold() = clipboard.hold().also { holds++ }
     }
 
     private val system = FakeAwtClipboard()
@@ -90,6 +95,13 @@ class PopupTest {
         val search = popup.search
         until("the entry is found") { search.state.value.hits.isNotEmpty() }
         search.choose(EntryField.PASSWORD)
+    }
+
+    /** Copies, and waits until the popup knows. A text that is taken before that is gone, which is an error at once. */
+    private fun copy() {
+        val holds = clipboard.holds
+        choose()
+        until("it is copied") { system.text() == "password" && clipboard.holds > holds }
     }
 
     /** Lets the UI thread do what it has been asked to, also what that asks for. */
@@ -267,8 +279,7 @@ class PopupTest {
     @Test
     fun `a new copy survives that the clipboard is taken just after it`() {
         open(withPin = true)
-        choose()
-        until("it is copied") { system.text() == "password" && app.phase == QuickPhase.Searching }
+        copy()
         onUi {
             assertTrue(popup.isVisible)
             system.takenByAnother()
@@ -333,8 +344,7 @@ class PopupTest {
     fun `a new copy that is taken back is offered again, and then closes it`() {
         open(withPin = true)
         val offers = clipboard.offers
-        choose()
-        until("it is copied") { system.text() == "password" }
+        copy()
         takeBack()
 
         until("it is closed") { !popup.isVisible }
@@ -346,8 +356,7 @@ class PopupTest {
     @Test
     fun `a new copy that is taken back every time doesn't close it, and can be tried again`() {
         open(withPin = true)
-        choose()
-        until("it is copied") { system.text() == "password" }
+        copy()
 
         repeat(4) { takeBack() }
 

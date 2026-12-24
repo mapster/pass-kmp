@@ -7,6 +7,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -133,8 +134,12 @@ class BrowserTest {
         settle { state.hits.size == 3 }
     }
 
+    /** Waits for what goes on, which may still write a file, before the directory is deleted. */
     @AfterTest
-    fun stop() = scope.cancel()
+    fun stop() = runBlocking {
+        scope.cancel()
+        settle { scope.coroutineContext.job.isCompleted }
+    }
 
     private fun write(name: String) {
         val file = paths.store.resolve("$name.gpg")

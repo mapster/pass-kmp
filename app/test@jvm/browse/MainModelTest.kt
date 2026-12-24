@@ -4,9 +4,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import no.rosbach.pass.app.AppPaths
@@ -71,9 +73,10 @@ class MainModelTest {
     private lateinit var settings: SettingsFile
     private lateinit var model: MainModel
 
+    /** Waits for what goes on, as the store must not be in use when it closes, nor the directory when it is deleted. */
     @AfterEach
-    fun close() {
-        scope.cancel()
+    fun close() = runBlocking {
+        withTimeout(10.seconds) { scope.coroutineContext.job.cancelAndJoin() }
         for (each in open.reversed()) each.close()
     }
 

@@ -21,8 +21,10 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.AppState
 import no.rosbach.pass.app.PassApp
@@ -60,6 +62,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /** The whole app, with a real SSH server and a simulated card. */
 @OptIn(ExperimentalTestApi::class)
@@ -75,11 +78,12 @@ class AppScreenTest {
     private lateinit var app: PassApp
     private var quits = 0
 
+    /** Waits for what goes on, as the store must not be in use when it closes, nor the directory when it is deleted. */
     @AfterTest
-    fun stop() {
-        scope.cancel()
+    fun stop() = runBlocking {
+        withTimeout(10.seconds) { scope.coroutineContext.job.cancelAndJoin() }
         app.close()
-        server?.close()
+        server?.close() ?: Unit
     }
 
     /** A server with one entry that [testKey] can read. */

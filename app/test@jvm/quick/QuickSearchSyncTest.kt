@@ -5,8 +5,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -68,11 +69,12 @@ class QuickSearchSyncTest {
     private lateinit var card: CardAccess
     private lateinit var model: QuickSearch
 
+    /** Waits for what goes on, as the store must not be in use when it closes, nor the directory when it is deleted. */
     @AfterEach
-    fun close() {
+    fun close() = runBlocking {
         release.countDown()
+        withTimeout(10.seconds) { scope.coroutineContext.job.cancelAndJoin() }
         for (each in open.reversed()) each.close()
-        scope.cancel()
     }
 
     /** With a clone that hasn't been synced, and no PIN cached. */
