@@ -617,6 +617,21 @@ class QuickSearchTest {
         assertEquals(before[1], selected)
     }
 
+    @Test
+    fun `moving on from a deleted entry before the list has followed goes to the next one`() = runBlocking {
+        val before = names
+        model.move(1)
+        searching = CountDownLatch(1)
+        delete(before[1])
+
+        model.move(1)
+        assertEquals(before[2], selected)
+        searching.countDown()
+
+        settle { names == before - before[1] }
+        assertEquals(before[2], selected)
+    }
+
     // The PIN prompt.
 
     @Test
@@ -842,21 +857,48 @@ class QuickSearchTest {
     }
 
     @Test
-    fun `when the PIN is accepted elsewhere after a wrong one, the copy goes on too`() = runBlocking {
+    fun `when the PIN is accepted elsewhere after a wrong one, Enter tries again with it, and nothing else does`() =
+        runBlocking {
+            model.choose(EntryField.PASSWORD)
+            enterPin("654321")
+            settle { (state.phase as? QuickPhase.Pin)?.error != null }
+            val own = prompt()
+            val elsewhere = useCardElsewhere()
+            settle { card.prompt.value != null }
+            assertSame(own, prompt())
+
+            val _ = submitTo(assertNotNull(card.prompt.value))
+
+            settle { state.phase == QuickPhase.Failed(WrongPin(2)) }
+            assertWiped(submitTo(own))
+            giveItAChance()
+            assertEquals(QuickPhase.Failed(WrongPin(2)), state.phase)
+            assertEquals(emptyList(), copied)
+            assertTrue(elsewhere.isCompleted)
+
+            model.choose(EntryField.PASSWORD)
+            assertIs<QuickPhase.Working>(state.phase)
+            awaitCopied(OTHER_MAIL)
+        }
+
+    @Test
+    fun `a copy that failed on a wrong PIN doesn't replace what is copied later`() = runBlocking {
         model.choose(EntryField.PASSWORD)
         enterPin("654321")
         settle { (state.phase as? QuickPhase.Pin)?.error != null }
-        val own = prompt()
-        val elsewhere = useCardElsewhere()
+
+        // As the main window does.
+        val clipboard = SecretClipboard(system, settings.current, scope, clock)
+        val copier = EntryCopier(store, card, clipboard, usage, scope)
+        val later = scope.async { copier.copy(EntryName.parse(WORK).throwIfError(), EntryField.LOGIN) }
         settle { card.prompt.value != null }
-        assertSame(own, prompt())
-
         val _ = submitTo(assertNotNull(card.prompt.value))
+        settle { later.isCompleted }
+        later.await().throwIfError()
 
-        awaitCopied(OTHER_MAIL)
-        awaitSearching()
-        assertWiped(submitTo(own))
-        assertTrue(elsewhere.isCompleted)
+        giveItAChance()
+        assertEquals("me", system.text)
+        assertEquals(emptyList(), copied)
     }
 
     // Opening it again while something goes on.

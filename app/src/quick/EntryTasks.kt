@@ -35,8 +35,11 @@ internal interface EntryTask {
  *
  * When no PIN is remembered, a task asks for that at once, without waiting for the card, and the PIN is kept until the
  * card is ready. It is only ever used for that task, and wiped if the task ends without it. When there is no card, it
- * is wiped too, and asked for again once there is one. After a wrong PIN, another PIN starts the task again. When the
- * card accepts a PIN for something else meanwhile, the task goes on with that, and no longer asks.
+ * is wiped too, and asked for again once there is one. After a wrong PIN, another PIN starts the task again.
+ *
+ * When the card accepts a PIN for something else meanwhile, a task that is waiting for its first PIN goes on with that.
+ * One that has failed never starts again without the user, who may have copied something else since. It no longer asks
+ * for another PIN then, and only the error is left.
  *
  * The tasks run in [scope]. Everything else here is only called while holding [lock]. [onChange] is called with it held
  * when [phase] may have changed, and must call [followCard] before it reads that. Call it, too, when something changes
@@ -168,8 +171,8 @@ internal class EntryTasks(
     private fun followCardAfterFailure() {
         val failed = failure ?: return
         if (!failed.retry.isNeedless()) return
+        failure = Failure(failed.error, failed.task, retry = null)
         failed.retry?.discard()
-        start(failed.task, prompt = null)
     }
 
     /** Whether it asks for a PIN although one is remembered. */

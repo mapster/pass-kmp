@@ -497,7 +497,7 @@ class BrowserTest {
     }
 
     @Test
-    fun `when the PIN is accepted elsewhere, unlocking goes on without asking for it`() = runBlocking {
+    fun `after a wrong PIN, a PIN for something else unlocks nothing until the user tries again`() = runBlocking {
         browser.select(name(MAIL))
         browser.unlock()
         enterPin("654321")
@@ -507,7 +507,14 @@ class BrowserTest {
 
         card.prompt.value?.submit(Pin("123456".toCharArray()))
 
-        settle { state.entry != null && state.phase == QuickPhase.Searching }
+        settle { state.phase == QuickPhase.Failed(WrongPin(2)) }
+        giveItAChance()
+        assertNull(state.entry)
+        assertEquals(QuickPhase.Failed(WrongPin(2)), state.phase)
+
+        browser.unlock()
+        assertIs<QuickPhase.Working>(state.phase)
+        settle { state.entry != null }
     }
 
     private companion object {

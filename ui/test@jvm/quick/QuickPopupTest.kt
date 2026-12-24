@@ -399,6 +399,29 @@ class QuickPopupTest {
     }
 
     @Test
+    fun `when the PIN is accepted elsewhere after a wrong one, Enter tries again without asking for it`() {
+        runComposeUiTest {
+            show()
+            typeText("sh\n654321\n")
+            await { (model.state.value.phase as? QuickPhase.Pin)?.error == WrongPin(2) }
+            typeText("739")
+            val _ = fixture.useCardElsewhere()
+            fixture.enterPinElsewhere()
+
+            await { model.state.value.phase is QuickPhase.Failed }
+            pinField().assertDoesNotExist()
+            onNodeWithText("Enter tries again. Esc goes back.").assertIsDisplayed()
+            typeText("739164")
+            assertNotReadable("739164", "sh")
+            assertEquals(emptyList(), fixture.copied)
+
+            typeText("\n")
+            await { fixture.copied.isNotEmpty() }
+            assertEquals(listOf("personal/shop"), fixture.copied)
+        }
+    }
+
+    @Test
     fun `during a copy with a remembered PIN typing goes nowhere, and Esc stops it`() {
         runComposeUiTest {
             show()

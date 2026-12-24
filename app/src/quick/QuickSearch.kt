@@ -183,7 +183,7 @@ class QuickSearch(
      *
      * After an error it is about the entry that failed. [EntryField.PASSWORD], which is what Enter gives, then tries
      * the same field again, unless the entry has no such field. After a wrong PIN, only another PIN tries again, by
-     * answering the prompt. Nothing does when the PIN is blocked.
+     * answering the prompt, until a PIN is remembered. Nothing does when the PIN is blocked.
      */
     fun choose(field: EntryField): Unit = synchronized(lock) {
         val failure = copies.failure
@@ -269,8 +269,11 @@ class QuickSearch(
 
         /** When the entry that was selected is gone, the one that comes in its place is selected. */
         fun answered(answer: SearchAnswer): Own {
-            val isGone = anchor != null && answer.hits.none { it.name == anchor }
-            val kept = if (isGone) copy(anchor = null, offset = selectedIndex) else this
+            val kept = when {
+                anchor == null -> this
+                answer.hits.any { it.name == selected } -> copy(anchor = selected, offset = 0)
+                else -> copy(anchor = null, offset = selectedIndex)
+            }
             return kept.copy(answer = answer).settled()
         }
 

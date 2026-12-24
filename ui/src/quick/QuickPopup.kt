@@ -293,7 +293,7 @@ private fun CopyFailed(error: CopyError) = Hint(
     text = error.message(),
     detail = when {
         // The PIN is blocked.
-        error == PinBlocked || error is WrongPin -> "Esc goes back."
+        error == PinBlocked || error == WrongPin(0) -> "Esc goes back."
         error is FieldMissing -> "Enter copies the password. Esc goes back."
         else -> "Enter tries again. Esc goes back."
     },
