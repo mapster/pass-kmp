@@ -20,6 +20,7 @@ import java.awt.Frame
 import java.awt.Window
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -35,7 +36,7 @@ class PopupWindowTest {
     @TempDir
     lateinit var directory: Path
 
-    private val app by lazy { DesktopFixture(directory, ::AwtClipboard) }
+    private val app by lazy { DesktopFixture(directory) { TakenClipboard(AwtClipboard()) } }
     private val processes = mutableListOf<Process>()
 
     /** Eight letters each, without the same one twice. */
@@ -387,7 +388,8 @@ class PopupWindowTest {
             copyWhileElsewhere(i)
 
             app.quick()
-            assertEquals("password", paste(), "Round $i")
+            // Sway may have taken the clipboard back, and then it takes a moment until the text is offered again.
+            until("the text is there in round $i", seconds = 2) { paste() == "password" }
             type(word)
             until("$word is found in round $i") { isFound(word) }
             EventQueue.invokeAndWait { app.popup.hide() }
@@ -397,6 +399,7 @@ class PopupWindowTest {
 
     /** Copies, and goes to the other window before the card is ready. */
     private fun copyWhileElsewhere(round: Int) {
+        until("the popup leaves the focus to others") { !app.popup.isPresenting }
         val card = app.slowCard()
         key("Return")
         until("the copy goes on in round $round") { app.phase is QuickPhase.Working }
@@ -404,6 +407,39 @@ class PopupWindowTest {
         until("the other window has the focus") { focusedApp() == "other" }
         card.countDown()
         until("the copy waits in round $round") { app.popup.waiting != null }
+    }
+
+    /** Another program takes the clipboard after the next [takes] offers, without a focus event, as Sway does. */
+    private inner class TakenClipboard(private val clipboard: AwtClipboard) : DesktopClipboard by clipboard {
+        override fun offerAgain(): Boolean = clipboard.offerAgain().also {
+            if (takes.getAndUpdate { maxOf(0, it - 1) } > 0) copyElsewhere()
+        }
+    }
+
+    private val takes = AtomicInteger()
+
+    @Test
+    fun `a text that is taken back during the hand-over gets there all the same`() {
+        start()
+        app.quick()
+        key("Return")
+        enterPin()
+        until("it is closed") { !app.popup.isVisible }
+        openOtherWindow()
+        for (i in 1..3) {
+            copyElsewhere()
+            app.quick()
+            copyWhileElsewhere(i)
+            takes.set(i)
+
+            app.quick()
+            until("the text is there after it was taken $i times", seconds = 2) { paste() == "password" }
+
+            assertEquals(0, takes.get())
+            type(words[i])
+            until("${words[i]} is found") { isFound(words[i]) }
+            EventQueue.invokeAndWait { app.popup.hide() }
+        }
     }
 
     @Test

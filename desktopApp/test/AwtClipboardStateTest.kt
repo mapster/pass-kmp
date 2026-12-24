@@ -31,6 +31,7 @@ class AwtClipboardStateTest {
         assertEquals(Unit.ok(), clipboard.clearOwn())
 
         assertEquals("", system.text())
+        assertFalse(clipboard.hasText)
     }
 
     @Test
@@ -64,10 +65,13 @@ class AwtClipboardStateTest {
     fun `what is held can be offered again after another program took the clipboard`() {
         assertEquals(Unit.ok(), put("one"))
         clipboard.hold()
+        assertTrue(clipboard.hasText)
         system.takenByAnother()
+        assertFalse(clipboard.hasText)
 
         assertTrue(clipboard.offerAgain())
 
+        assertTrue(clipboard.hasText)
         assertEquals("one", system.text())
         // It is still held.
         system.takenByAnother()

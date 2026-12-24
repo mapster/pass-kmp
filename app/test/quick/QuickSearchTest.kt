@@ -38,6 +38,7 @@ import no.rosbach.pass.core.errors.CardFailure
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
+import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.core.errors.EntryNotFound
 import no.rosbach.pass.core.errors.FieldMissing
 import no.rosbach.pass.core.errors.PinEntryCancelled
@@ -116,6 +117,7 @@ class QuickSearchTest {
     private val system = FakeClipboard()
     private val paths by lazy { AppPaths(directory) }
     private val copied = mutableListOf<String>()
+    private val events = mutableListOf<Copied>()
 
     private lateinit var settings: SettingsFile
     private lateinit var card: CardAccess
@@ -159,7 +161,12 @@ class QuickSearchTest {
         val copier = EntryCopier(store, card, clipboard, usage, scope)
         val sync = StoreSync(store, card, settings, KnownHosts(paths.knownHosts))
         return QuickSearch(store, sync, copier, card, usage, settings, scope).also { model ->
-            scope.launch { model.copied.collect { copied += it.entry.path } }
+            scope.launch {
+                model.copied.collect {
+                    events += it
+                    copied += it.entry.path
+                }
+            }
         }
     }
 
@@ -419,6 +426,38 @@ class QuickSearchTest {
 
         assertEquals(1, copied.size)
         assertEquals("secret", system.text)
+    }
+
+    @Test
+    fun `a copy that others didn't get can be tried again`() = runBlocking {
+        unlock()
+        model.choose(EntryField.LOGIN)
+        settle { copied.size == 1 && state.phase == QuickPhase.Searching }
+        val login = system.text
+        system.clearOwn().throwIfError()
+
+        model.notDelivered(events.last())
+
+        assertEquals(QuickPhase.Failed(ClipboardBusy), state.phase)
+        // The same field as before.
+        model.choose(EntryField.PASSWORD)
+        settle { copied.size == 2 }
+        assertEquals(login, system.text)
+        awaitSearching()
+    }
+
+    @Test
+    fun `a copy that others didn't get says nothing during the next one`() = runBlocking {
+        unlock()
+        model.choose(EntryField.PASSWORD)
+        settle { copied.size == 1 && state.phase == QuickPhase.Searching }
+        val first = events.last()
+        model.choose(EntryField.LOGIN)
+
+        model.notDelivered(first)
+
+        settle { copied.size == 2 }
+        assertEquals(QuickPhase.Searching, state.phase)
     }
 
     @Test

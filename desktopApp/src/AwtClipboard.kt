@@ -17,6 +17,9 @@ import java.io.IOException
 
 /** A [SystemClipboard] for a system that may only pass on what is copied while the app has the focus. */
 interface DesktopClipboard : SystemClipboard {
+    /** Whether what [put] put there last is still on the clipboard. */
+    val hasText: Boolean
+
     /**
      * Keeps what [put] put there last for [offerAgain], until [release], or until it is cleared or replaced, also when
      * another program takes the clipboard before that. Does nothing when one has already.
@@ -79,6 +82,9 @@ class AwtClipboard(
         last = null
         return Unit.ok()
     }
+
+    override val hasText: Boolean
+        @Synchronized get() = last?.isOnClipboard == true
 
     @Synchronized
     override fun hold() {

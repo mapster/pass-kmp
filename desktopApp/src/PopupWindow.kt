@@ -77,6 +77,9 @@ import kotlin.time.TimeSource
  * the copy waited for the card, it stays open and shows [waiting]. Once it has the focus, [clipboard] offers the text
  * again, also when it was asked for by [show], and then it stays open for the new search. The text is cleared in time
  * all the same, and then a popup that only waits closes too.
+ *
+ * Sway sometimes takes the clipboard back a moment after that, for what it had before, and no event tells. So when the
+ * text is gone at the end of that moment, it is offered again. If that doesn't help either, [search] shows an error.
  */
 class Popup(
     val search: QuickSearch,
@@ -90,8 +93,8 @@ class Popup(
     /** What came of showing the window. */
     private enum class Result { READY, NO_KEYS, NO_FOCUS }
 
-    /** Something copied from [entry]. The popup closes once others have it, unless there is a new search since. */
-    private data class Pending(val entry: EntryName, val closes: Boolean)
+    /** The popup closes once others have what was copied, unless there is a new search since. */
+    private data class Pending(val copy: Copied, val closes: Boolean)
 
     var isVisible: Boolean by mutableStateOf(false)
         private set
@@ -125,7 +128,11 @@ class Popup(
     private var closing: Job? = null
 
     /** Gets the window on the screen with the focus. Null once it has that, or won't get it. */
+    @Volatile
     private var presenting: Job? = null
+
+    /** Whether it still sees to it that the window gets the focus, and would take it back from another. */
+    internal val isPresenting: Boolean get() = presenting != null
 
     init {
         // At once, or a copy could be missed.
@@ -166,7 +173,7 @@ class Popup(
             }
         } while (showings != request)
         presenting = null
-        if (focus.value != Focus.HERE) copied?.let { waitForFocus(it.entry) }
+        if (focus.value != Focus.HERE) copied?.let { waitForFocus(it.copy) }
         closeWithoutFocus()
     }
 
@@ -215,14 +222,16 @@ class Popup(
         focus.value = Focus.HERE
         stopClosing()
         if (copied == null) return
-        if (clipboard.offerAgain()) finishCopySoon() else finishCopy()
+        // When that fails, it is tried again.
+        val _ = clipboard.offerAgain()
+        finishCopySoon()
     }
 
     internal fun onFocusLost() {
         // The window from before it was hidden may still tell.
         if (focus.value == Focus.NOT_YET) return
         focus.value = Focus.GONE
-        copied?.let { waitForFocus(it.entry) }
+        copied?.let { waitForFocus(it.copy) }
         closeWithoutFocus()
     }
 
@@ -246,18 +255,18 @@ class Popup(
         // Otherwise it was asked for between the copy and this.
         val closes = copy.opening == search.openings.value
         if (!copiesNeedFocus) return if (closes) hide() else Unit
-        copied = Pending(copy.entry, closes)
+        copied = Pending(copy, closes)
         // Until it is finished, as the clipboard may be taken before the popup hears that the focus is gone.
         clipboard.hold()
-        if (focus.value == Focus.HERE) finishCopySoon() else waitForFocus(copy.entry)
+        if (focus.value == Focus.HERE) finishCopySoon() else waitForFocus(copy)
     }
 
-    private fun waitForFocus(name: EntryName) {
+    private fun waitForFocus(copy: Copied) {
         stopClosing()
         // Otherwise the focus is on its way.
         if (presenting != null) return
-        copied = Pending(name, closes = true)
-        waiting = name
+        copied = Pending(copy, closes = true)
+        waiting = copy.entry
     }
 
     private fun onCleared() {
@@ -277,7 +286,28 @@ class Popup(
         clipboard.release()
     }
 
-    private fun finishCopySoon() = later(HAND_OVER, ::finishCopy)
+    /** Finishes the copy once others have had the time to get it. It has the focus until then, or this is stopped. */
+    private fun finishCopySoon(offersLeft: Int = 3): Unit = later(HAND_OVER) {
+        when {
+            // The time of the text may have run out just now.
+            clipboard.hasText || secrets.clearsAt.value == null -> finishCopy()
+            offersLeft > 0 -> {
+                LOG.info("The clipboard was taken back, so the text is offered again")
+                val _ = clipboard.offerAgain()
+                finishCopySoon(offersLeft - 1)
+            }
+            else -> failCopy()
+        }
+    }
+
+    private fun failCopy() {
+        val failed = copied ?: return
+        LOG.warn("The clipboard was taken back every time, so the copy failed")
+        forgetCopy()
+        // There is nothing to clear any more.
+        secrets.clearNow()
+        search.notDelivered(failed.copy)
+    }
 
     private fun closeWithoutFocus() {
         if (copied != null) return

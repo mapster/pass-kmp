@@ -62,7 +62,8 @@ class PopupTest {
         until("the PIN is asked for") { app.phase is QuickPhase.Pin }
         (app.phase as QuickPhase.Pin).prompt.submit(Pin("123456".toCharArray()))
         until("it is closed") { !popup.isVisible }
-        onUi { leave() }
+        // So that only a new copy puts something there.
+        onUi { leave(); system.takenByAnother() }
         show()
     }
 
@@ -277,6 +278,101 @@ class PopupTest {
 
         assertEquals("password", system.text())
         until("it is closed") { !popup.isVisible }
+    }
+
+    /** As Sway does at times, without a focus event. Not before there is something to take. */
+    private fun takeBack() {
+        until("there is something on the clipboard") { system.native != null }
+        onUi { system.takenByAnother() }
+    }
+
+    /** Asks for the popup while a copy waits, and leaves it just when it gets the focus and offers the text. */
+    private fun showWithCopy() {
+        val _ = waitWithCopy()
+        system.takenByAnother()
+        onUi { popup.show() }
+        settle()
+        onUi { popup.onScreen(false) }
+        until("it is visible") { popup.isVisible }
+        onUi { appear() }
+    }
+
+    @Test
+    fun `a text that is taken back without a focus event is offered again`() {
+        open(withPin = true)
+        showWithCopy()
+
+        repeat(3) { takeBack() }
+
+        until("it is offered again") { system.text() == "password" }
+        Thread.sleep(300)
+        assertEquals("password", system.text())
+        assertTrue(popup.isVisible)
+        assertEquals(QuickPhase.Searching, app.phase)
+    }
+
+    @Test
+    fun `a text that is taken back every time is a copy that failed`() {
+        open(withPin = true)
+        showWithCopy()
+        val offers = clipboard.offers
+
+        repeat(4) { takeBack() }
+
+        until("it says so") { app.phase == QuickPhase.Failed(ClipboardBusy) }
+        assertEquals(offers + 3, clipboard.offers)
+        assertTrue(popup.isVisible)
+        assertNull(app.desktop.secrets?.clearsAt?.value)
+        assertEquals(null, system.native)
+        // Nothing is left to offer.
+        onUi { popup.onFocusLost(); popup.onFocusGained() }
+        assertEquals(offers + 3, clipboard.offers)
+    }
+
+    @Test
+    fun `a new copy that is taken back is offered again, and then closes it`() {
+        open(withPin = true)
+        val offers = clipboard.offers
+        choose()
+        until("it is copied") { system.text() == "password" }
+        takeBack()
+
+        until("it is closed") { !popup.isVisible }
+
+        assertEquals("password", system.text())
+        assertEquals(offers + 1, clipboard.offers)
+    }
+
+    @Test
+    fun `a new copy that is taken back every time doesn't close it, and can be tried again`() {
+        open(withPin = true)
+        choose()
+        until("it is copied") { system.text() == "password" }
+
+        repeat(4) { takeBack() }
+
+        until("it says so") { app.phase == QuickPhase.Failed(ClipboardBusy) }
+        assertTrue(popup.isVisible)
+        popup.search.choose(EntryField.PASSWORD)
+        until("it is closed") { !popup.isVisible }
+        assertEquals("password", system.text())
+    }
+
+    @Test
+    fun `a text whose time runs out while it is handed over isn't offered again, and nothing failed`() {
+        open(withPin = true)
+        showWithCopy()
+        val offers = clipboard.offers
+
+        onUi {
+            system.takenByAnother()
+            app.desktop.secrets?.clearNow()
+        }
+        Thread.sleep(600)
+
+        assertEquals(offers, clipboard.offers)
+        assertEquals(null, system.native)
+        assertEquals(QuickPhase.Searching, app.phase)
     }
 
     @Test

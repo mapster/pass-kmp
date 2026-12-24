@@ -38,6 +38,7 @@ class DesktopAppTest {
             Unit.ok().also { this.text = text.concatToString() }
 
         override fun clearOwn(): Outcome<Unit, ClipboardBusy> = Unit.ok().also { text = null }
+        override val hasText get() = text != null
         override fun hold() = Unit
         override fun release() = Unit
         override fun offerAgain() = text != null

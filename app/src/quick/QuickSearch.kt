@@ -26,6 +26,7 @@ import no.rosbach.pass.app.store.StoreSync
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.CardIoError
+import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.core.errors.CopyError
 import no.rosbach.pass.core.errors.FieldMissing
 import no.rosbach.pass.core.errors.OpenError
@@ -216,10 +217,18 @@ class QuickSearch(
         }
 
         override fun onSuccess() {
-            check(mutableCopied.tryEmit(Copied(checkNotNull(entry), mutableOpenings.value)))
+            check(mutableCopied.tryEmit(Copied(checkNotNull(entry), field, mutableOpenings.value)))
             // On its own, so that nothing which stops a copy stops this.
             scope.launch { sync.inBackground() }
         }
+    }
+
+    /**
+     * Shows that [copy] failed after all, as another program took the clipboard before others could get the text. It
+     * can be tried again like any other. During another copy this does nothing, since that takes its place.
+     */
+    fun notDelivered(copy: Copied): Unit = synchronized(lock) {
+        if (copies.isIdle) copies.failed(Copy(copy.entry, copy.field), ClipboardBusy)
     }
 
     /**
@@ -300,8 +309,8 @@ class QuickSearch(
     }
 }
 
-/** That something was copied from [entry], when [QuickSearch.openings] was [opening]. */
-data class Copied(val entry: EntryName, val opening: Int)
+/** That [field] of [entry] was copied, when [QuickSearch.openings] was [opening]. */
+data class Copied(val entry: EntryName, val field: EntryField, val opening: Int)
 
 /**
  * What the popup shows. [selected] is an index in [hits], or 0 when there are none. [profile] is the one that [hits]
