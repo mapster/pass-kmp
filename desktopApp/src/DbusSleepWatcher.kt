@@ -27,9 +27,14 @@ internal class DbusSleepWatcher(address: String, private val sessionId: String?,
     AutoCloseable {
     private val bus = BusConnection(SYSTEM_BUS, address, ::start)
 
+    init {
+        bus.open()
+    }
+
     private fun start(bus: DBusConnection) {
         val dbus = bus.getRemoteObject(BUS, "/org/freedesktop/DBus", DBus::class.java)
-        val signals = SleepSignals({ dbus.GetNameOwner(LOGIND) }, onAway)
+        val signals = SleepSignals({ orNull { dbus.GetNameOwner(LOGIND) } }, onAway)
+        signals.lookUp()
         // The rules can't have the sender, as dbus-java compares that with the unique name of whoever sent it.
         val sleep = DBusMatchRuleBuilder.create().withType(LogindManager.PrepareForSleep::class.java).build()
         val _ = bus.addSigHandler<LogindManager.PrepareForSleep>(sleep) { signals.onSleep(it.source, it.begins) }
@@ -62,12 +67,20 @@ internal class DbusSleepWatcher(address: String, private val sessionId: String?,
 }
 
 /**
- * Decides which signals count. Any program on the bus can send one that looks right, so only those from logind do. Its
- * unique name comes from [findLogind]. The bus itself fills in who sent a signal, and never gives a name twice.
+ * Decides which signals count. Any program on the bus can send one that looks right, so only those from logind do. The
+ * bus itself fills in who sent a signal, and never gives a name twice.
+ *
+ * logind's unique name comes from [findLogind], or null when that fails. Then a signal counts, whoever sent it:
+ * forgetting the PIN once too often is harmless, and keeping it isn't.
  */
 internal class SleepSignals(private val findLogind: () -> String?, private val onAway: () -> Unit) {
     @Volatile
     private var logind: String? = null
+
+    /** Finds logind before there is a signal, so that the first one doesn't have to wait for the bus. */
+    fun lookUp() {
+        logind = findLogind()
+    }
 
     /** [begins] is false when the computer has woken up. */
     fun onSleep(sender: String?, begins: Boolean) {
@@ -79,10 +92,11 @@ internal class SleepSignals(private val findLogind: () -> String?, private val o
     }
 
     private fun isLogind(sender: String?): Boolean {
-        if (sender == null) return false
+        if (sender != null && sender == logind) return true
         // Asked again for another one, as logind may have been restarted.
-        if (sender != logind) logind = findLogind()
-        return sender == logind
+        val found = findLogind() ?: return true
+        logind = found
+        return sender == found
     }
 }
 

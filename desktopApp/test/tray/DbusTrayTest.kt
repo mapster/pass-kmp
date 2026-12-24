@@ -3,6 +3,7 @@ package no.rosbach.pass.tray
 import no.rosbach.pass.DesktopFixture.Companion.until
 import org.freedesktop.dbus.connections.impl.DBusConnection
 import org.freedesktop.dbus.connections.impl.DBusConnectionBuilder
+import org.freedesktop.dbus.exceptions.DBusExecutionException
 import org.freedesktop.dbus.types.UInt32
 import org.freedesktop.dbus.types.Variant
 import org.junit.jupiter.api.AfterEach
@@ -14,11 +15,14 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 
@@ -43,7 +47,8 @@ class DbusTrayTest {
         session.close()
     }
 
-    private fun startTray() = DbusTray(session.address) { chosen += it }.also { open += it }
+    private fun startTray(pauses: List<Duration> = listOf(50.milliseconds, 100.milliseconds)) =
+        DbusTray(session.address, pauses) { chosen += it }.also { open += it }
 
     private fun status(pin: Boolean = false, attention: Boolean = false) = TrayStatus("a <b> & c", pin, attention)
 
@@ -124,9 +129,9 @@ class DbusTrayTest {
         session.startMako()
         val tray = startTray()
 
-        tray.notify(NoticeKind.KEY, "Key", "")
-        tray.notify(NoticeKind.COPIED, "Copied personal/one", "Clears in 45 seconds")
-        tray.notify(NoticeKind.COPIED, "Copied personal/a<b>&c", "Clears in 45 seconds")
+        tray.notify(Notice(NoticeKind.KEY, "Key", ""))
+        tray.notify(Notice(NoticeKind.COPIED, "Copied personal/one", "Clears in 45 seconds"))
+        tray.notify(Notice(NoticeKind.COPIED, "Copied personal/a<b>&c", "Clears in 45 seconds"))
 
         until("both are there") {
             session.notifications.toSet() == setOf("1: Key", "2: Copied personal/a<b>&c")
@@ -137,7 +142,7 @@ class DbusTrayTest {
     fun `after mako was restarted, its numbers are for others`() {
         val mako = session.startMako()
         val tray = startTray()
-        tray.notify(NoticeKind.KEY, "Key", "")
+        tray.notify(Notice(NoticeKind.KEY, "Key", ""))
         until("it is there") { session.notifications == listOf("1: Key") }
         session.stop(mako)
         until("mako is gone") { !session.hasOwner(TraySession.NOTIFICATIONS) }
@@ -147,7 +152,7 @@ class DbusTrayTest {
             "Notify", "susssasa{sv}i", "other", "0", "", "Other", "", "0", "0", "-1",
         )
 
-        tray.notify(NoticeKind.KEY, "Key again", "")
+        tray.notify(Notice(NoticeKind.KEY, "Key again", ""))
 
         until("both are there") { session.notifications.toSet() == setOf("1: Other", "2: Key again") }
     }
@@ -155,6 +160,7 @@ class DbusTrayTest {
     /** A notification daemon that keeps the bodies it gets, and waits for [answer]. */
     private class FakeDaemon(private val capabilities: List<String>, private val answer: CountDownLatch) :
         NotificationsInterface {
+        val titles = CopyOnWriteArrayList<String>()
         val bodies = CopyOnWriteArrayList<String>()
         override fun getObjectPath() = "/org/freedesktop/Notifications"
         override fun GetCapabilities(): List<String> = answer.await().let { capabilities }
@@ -163,9 +169,51 @@ class DbusTrayTest {
             hints: Map<String, Variant<*>>, timeout: Int,
         ): UInt32 {
             answer.await()
+            titles += summary
             bodies += body
             return UInt32(1)
         }
+    }
+
+    /** A watcher that answers with an error so many times. */
+    private class FakeWatcher(private val failures: Int) : WatcherInterface {
+        val calls = AtomicInteger()
+        override fun getObjectPath() = "/StatusNotifierWatcher"
+        override fun RegisterStatusNotifierItem(service: String) {
+            if (calls.incrementAndGet() <= failures) throw DBusExecutionException("Not now")
+        }
+    }
+
+    private fun startWatcher(failures: Int): Pair<FakeWatcher, DBusConnection> {
+        val bus = DBusConnectionBuilder.forAddress(session.address).withShared(false).build()
+        open += bus
+        val watcher = FakeWatcher(failures)
+        bus.exportObject(watcher)
+        bus.requestBusName(TraySession.WATCHER)
+        return watcher to bus
+    }
+
+    @Test
+    fun `a registration that failed is tried again until it works`() {
+        val [watcher, _] = startWatcher(failures = 2)
+        startTray()
+        until("it is tried until it works") { watcher.calls.get() == 3 }
+        Thread.sleep(500)
+        assertEquals(3, watcher.calls.get())
+    }
+
+    @Test
+    fun `after a few failures it waits for the watcher to appear again`() {
+        val [watcher, bus] = startWatcher(failures = 3)
+        startTray()
+        until("it is tried again twice") { watcher.calls.get() == 3 }
+        Thread.sleep(500)
+        assertEquals(3, watcher.calls.get())
+
+        bus.releaseBusName(TraySession.WATCHER)
+        bus.requestBusName(TraySession.WATCHER)
+
+        until("it is registered") { watcher.calls.get() == 4 }
     }
 
     private fun startDaemon(vararg capabilities: String, answer: CountDownLatch = CountDownLatch(0)): FakeDaemon {
@@ -180,14 +228,14 @@ class DbusTrayTest {
     @Test
     fun `what looks like markup in a name is shown as it is`() {
         val daemon = startDaemon("body", "body-markup")
-        startTray().notify(NoticeKind.KEY, "Key", "a<b>&c")
+        startTray().notify(Notice(NoticeKind.KEY, "Key", "a<b>&c"))
         until("it is there") { daemon.bodies == listOf("a&lt;b&gt;&amp;c") }
     }
 
     @Test
     fun `a daemon without markup gets plain text`() {
         val daemon = startDaemon("body")
-        startTray().notify(NoticeKind.KEY, "Key", "a<b>&c")
+        startTray().notify(Notice(NoticeKind.KEY, "Key", "a<b>&c"))
         until("it is there") { daemon.bodies == listOf("a<b>&c") }
     }
 
@@ -198,7 +246,7 @@ class DbusTrayTest {
         val tray = startTray()
         val _ = session.item
 
-        val asking = measureTime { repeat(3) { tray.notify(NoticeKind.KEY, "Key", "") } }
+        val asking = measureTime { repeat(3) { tray.notify(Notice(NoticeKind.KEY, "Key", "")) } }
         Thread.sleep(100)
         session.activate()
         val closing = measureTime { tray.close() }
@@ -207,5 +255,35 @@ class DbusTrayTest {
         assertEquals(listOf(TrayAction.QUICK), chosen)
         assertTrue(closing < 1.5.seconds, "$closing")
         until("the icon is gone") { session.items.isEmpty() }
+    }
+
+    @Test
+    fun `a daemon that doesn't answer doesn't hold up the icon`() {
+        val _ = startDaemon("body", answer = CountDownLatch(1))
+        session.startWaybar()
+        val tray = startTray()
+        val _ = session.item
+        tray.notify(Notice(NoticeKind.KEY, "Key", ""))
+        tray.notify(Notice(NoticeKind.SYNC, "Sync", ""))
+
+        tray.show(status(attention = true))
+
+        until("the icon has changed", seconds = 1) { session.property("Status") == "s \"NeedsAttention\"" }
+    }
+
+    @Test
+    fun `what is outdated when the daemon answers isn't sent`() {
+        val answer = CountDownLatch(1)
+        val daemon = startDaemon("body", answer = answer)
+        val tray = startTray()
+        tray.notify(Notice(NoticeKind.COPIED, "Copied personal/one", "Clears in 45 seconds", isBrief = true))
+        tray.notify(Notice(NoticeKind.SYNC, "Sync needs you", ""))
+        tray.notify(Notice(NoticeKind.SYNC, "Synced", ""))
+        Thread.sleep(2300)
+        answer.countDown()
+
+        until("the last one is there") { "Synced" in daemon.titles }
+        Thread.sleep(200)
+        assertEquals(listOf("Synced"), daemon.titles)
     }
 }

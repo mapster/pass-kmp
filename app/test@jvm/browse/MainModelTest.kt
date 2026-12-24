@@ -30,6 +30,7 @@ import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
 import no.rosbach.pass.core.errors.NoMatchingKey
 import no.rosbach.pass.core.errors.UnknownHostKey
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.git.CommitIdentity
@@ -151,6 +152,33 @@ class MainModelTest {
         assertEquals(1, server.authentications - AUTHENTICATIONS_BEFORE)
         assertNull(lastError)
         assertNull(model.syncError.value)
+    }
+
+    @Test
+    fun `it can be awaited how a sync went, also by who came while it went on`() = runBlocking {
+        start()
+        commit("personal/example.com", "work/new")
+        val first = model.syncNow()
+        val second = model.syncNow()
+        assertTrue(first.isActive)
+        enterPin()
+
+        assertEquals(SyncResult.Synced(pulled = 1, pushed = 0).ok(), withTimeout(10.seconds) { first.await() })
+        assertEquals(first.await(), second.await())
+        assertFalse(model.isSyncing.value)
+
+        assertEquals(SyncResult.Synced(0, 0).ok(), withTimeout(10.seconds) { model.syncNow().await() })
+    }
+
+    @Test
+    fun `whoever awaits a sync is let go when the model ends`() = runBlocking {
+        start()
+        val going = model.syncNow()
+        until { model.browser.state.value.phase is QuickPhase.Pin }
+        scope.cancel()
+        withTimeout(10.seconds) { going.join() }
+        assertTrue(going.isCancelled)
+        assertFalse(model.isSyncing.value)
     }
 
     @Test

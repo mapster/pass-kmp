@@ -28,6 +28,8 @@ class AwtClipboardTest {
     @BeforeEach
     fun openWindow() {
         assumeTrue(System.getenv("PASSKMP_UI_SESSION") == "1")
+        // AWT remembers for all tests in this process what it finds with the first window.
+        prepareWindows()
         val focused = CountDownLatch(1)
         window = Frame("test").apply {
             setSize(200, 100)

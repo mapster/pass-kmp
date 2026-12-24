@@ -30,8 +30,8 @@ internal class AwtTray private constructor(private val onAction: (TrayAction) ->
     }
 
     /** The system decides whether it takes the place of another. */
-    override fun notify(kind: NoticeKind, title: String, body: String) = EventQueue.invokeLater {
-        icon.displayMessage(title, body, TrayIcon.MessageType.NONE)
+    override fun notify(notice: Notice) = EventQueue.invokeLater {
+        icon.displayMessage(notice.title, notice.body, TrayIcon.MessageType.NONE)
     }
 
     override fun close() = EventQueue.invokeLater { SystemTray.getSystemTray().remove(icon) }

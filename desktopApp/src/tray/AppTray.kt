@@ -27,6 +27,9 @@ internal val TrayStatus.actions: List<TrayAction>
 /** What a notification is about. A new one takes the place of the last one of its kind. */
 enum class NoticeKind { COPIED, KEY, SYNC }
 
+/** A notification, in plain text that can be shown as it is. One that [isBrief] goes away by itself. */
+data class Notice(val kind: NoticeKind, val title: String, val body: String, val isBrief: Boolean = false)
+
 /**
  * The tray icon and notifications. Everything here is best effort: the app works the same without them. All functions
  * return at once, but for [close], which can take a second.
@@ -34,8 +37,7 @@ enum class NoticeKind { COPIED, KEY, SYNC }
 interface AppTray : AutoCloseable {
     fun show(status: TrayStatus)
 
-    /** [title] and [body] are plain text, that can be shown as it is. */
-    fun notify(kind: NoticeKind, title: String, body: String)
+    fun notify(notice: Notice)
 }
 
 /**
@@ -46,7 +48,7 @@ internal fun createTray(os: Os, env: (String) -> String?, onAction: (TrayAction)
     if (os != Os.LINUX) return AwtTray.create(onAction)
     val address = sessionBusAddress(env)
     if (address == null) LOG.info("There is no {}, so there is no tray icon", SESSION_BUS)
-    return address?.let { DbusTray(it, onAction) }
+    return address?.let { DbusTray(it, onAction = onAction) }
 }
 
 private val LOG = LoggerFactory.getLogger(AppTray::class.java)

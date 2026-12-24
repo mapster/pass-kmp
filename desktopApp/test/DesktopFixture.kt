@@ -9,12 +9,17 @@ import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.crypto.Plaintext
+import no.rosbach.pass.core.errors.CardUnavailable
+import no.rosbach.pass.core.map
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.CardSession
 import no.rosbach.pass.crypto.PassCrypto
 import no.rosbach.pass.crypto.card.CardConnector
+import no.rosbach.pass.crypto.card.CardTransport
+import no.rosbach.pass.crypto.card.ResponseApdu
 import no.rosbach.pass.crypto.keys.PublicKeyring
 import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinProvider
@@ -55,6 +60,18 @@ internal class DesktopFixture(directory: Path, private val clipboard: () -> Desk
     /** Keeps the card from being opened until the latch is let go. */
     fun slowCard(): CountDownLatch = CountDownLatch(1).also { opening = it }
 
+    @Volatile
+    private var touch = CountDownLatch(0)
+
+    /** From now on, the card does nothing until the latch is let go. */
+    fun waitForTouch(): CountDownLatch = CountDownLatch(1).also { touch = it }
+
+    fun removeCard() {
+        sim.card = null
+    }
+
+    fun stopServer() = checkNotNull(server).close()
+
     /** How many times the card was opened. */
     @Volatile
     var cardUses = 0
@@ -63,7 +80,14 @@ internal class DesktopFixture(directory: Path, private val clipboard: () -> Desk
     private val connector = CardConnector {
         cardUses++
         opening.await()
-        sim.open()
+        sim.open().map { transport ->
+            object : CardTransport by transport {
+                override fun transmit(apdu: ByteArray): Outcome<ResponseApdu, CardUnavailable> {
+                    touch.await()
+                    return transport.transmit(apdu)
+                }
+            }
+        }
     }
 
     lateinit var desktop: DesktopApp
@@ -175,6 +199,7 @@ internal class DesktopFixture(directory: Path, private val clipboard: () -> Desk
 
     override fun close() {
         opening.countDown()
+        touch.countDown()
         server?.close()
         if (!::desktop.isInitialized) return
         java.awt.EventQueue.invokeAndWait { desktop.quit() }

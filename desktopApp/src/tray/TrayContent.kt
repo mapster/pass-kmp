@@ -5,6 +5,7 @@ import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
 import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.AuthenticationRejected
 import no.rosbach.pass.core.errors.AuthenticationTimedOut
 import no.rosbach.pass.core.errors.CardIoError
@@ -21,11 +22,11 @@ import no.rosbach.pass.core.errors.RemoteUnreachable
 import no.rosbach.pass.core.errors.SyncError
 import no.rosbach.pass.core.errors.UnknownHostKey
 import no.rosbach.pass.core.errors.UnrepresentableNames
+import no.rosbach.pass.core.errors.UseCardError
 import no.rosbach.pass.core.errors.WrongPin
+import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.core.sync.SyncState
-
-/** A notification, before it is sent. */
-internal data class Notice(val kind: NoticeKind, val title: String, val body: String)
+import kotlin.reflect.KClass
 
 /** For an app that isn't ready. Like the other one, it says nothing that is from the store. */
 internal fun trayStatus(state: AppState, pinCached: Boolean): TrayStatus {
@@ -71,15 +72,15 @@ private val SyncError.needsUser: Boolean
 /** For any field of [entry]. */
 internal fun copiedNotice(entry: EntryName, secondsLeft: Long): Notice {
     val seconds = if (secondsLeft == 1L) "1 second" else "$secondsLeft seconds"
-    return Notice(NoticeKind.COPIED, "Copied ${entry.path.forDisplay()}", "Clears in $seconds")
+    return Notice(NoticeKind.COPIED, "Copied ${entry.path.forDisplay()}", "Clears in $seconds", isBrief = true)
 }
 
 /** Decides when there is something new to tell. For one run of the app, and one thread at a time. */
 internal class Notices {
     private var hasToldOfKeys = false
 
-    /** Until a sync works. */
-    private var hasToldOfSync = false
+    /** The kinds of problems with the sync that the user knows of, until a sync works. */
+    private val toldOfSync = mutableSetOf<KClass<*>>()
 
     /** The first of [warnings], which is the most urgent, the first time that there is one. */
     fun forKeys(warnings: List<KeyWarning>): Notice? {
@@ -88,14 +89,58 @@ internal class Notices {
         return Notice(NoticeKind.KEY, "Check the keys of the store", first.message())
     }
 
+    /** For any sync. Tells of each kind of problem that needs the user once, until a sync has worked. */
     fun forSync(sync: SyncState): Notice? {
         // An error stays until a sync has worked, or stopped at a conflict.
-        if (sync.lastError == null && sync.conflicts.isEmpty()) hasToldOfSync = false
-        if (hasToldOfSync || !sync.needsUser) return null
-        hasToldOfSync = true
+        if (sync.lastError == null && sync.conflicts.isEmpty()) toldOfSync.clear()
         // What the last attempt failed with is newer than a conflict, which stays.
-        val problem = sync.lastError?.takeIf { it.needsUser }?.message()
-            ?: "The same entries were changed on two devices. Nothing is lost."
-        return Notice(NoticeKind.SYNC, "Sync needs you", "$problem\nOpen passkmp to see more.")
+        val error = sync.lastError?.takeIf { it.needsUser }
+        return when {
+            error != null -> if (error::class in toldOfSync) null else needsUser(error)
+            sync.conflicts.isNotEmpty() -> if (CONFLICT in toldOfSync) null else hasConflict()
+            else -> null
+        }
+    }
+
+    /** For a sync that the user asked for in the tray. There is always something to tell. */
+    fun forOutcome(outcome: Outcome<SyncResult, UseCardError>): Notice = when (outcome) {
+        is Outcome.Ok -> when (val result = outcome.value) {
+            is SyncResult.Synced -> Notice(NoticeKind.SYNC, "Synced", result.summary(), isBrief = true)
+            is SyncResult.Conflicted -> hasConflict()
+        }
+        is Outcome.Err -> {
+            val error = outcome.error
+            if (error is SyncError && error.needsUser) needsUser(error) else notSynced(error.message())
+        }
+    }
+
+    private fun needsUser(error: SyncError): Notice {
+        toldOfSync += error::class
+        return needsUser(error.message())
+    }
+
+    private fun hasConflict(): Notice {
+        toldOfSync += CONFLICT
+        return needsUser("The same entries were changed on two devices. Nothing is lost.")
+    }
+
+    private fun needsUser(problem: String) =
+        Notice(NoticeKind.SYNC, "Sync needs you", "$problem\nOpen passkmp to see more.")
+
+    private companion object {
+        val CONFLICT = SyncResult.Conflicted::class
+    }
+}
+
+/** For a sync that the user asked for in the tray. */
+internal fun notSynced(why: String) = Notice(NoticeKind.SYNC, "Not synced", why)
+
+private fun SyncResult.Synced.summary(): String {
+    fun Int.commits() = if (this == 1) "1 commit" else "$this commits"
+    return when {
+        pulled == 0 && pushed == 0 -> "Nothing had changed"
+        pushed == 0 -> "Pulled ${pulled.commits()}"
+        pulled == 0 -> "Pushed ${pushed.commits()}"
+        else -> "Pulled ${pulled.commits()} and pushed $pushed"
     }
 }

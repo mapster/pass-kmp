@@ -38,11 +38,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -57,15 +58,16 @@ import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.quick.QuickSearch
+import no.rosbach.pass.app.text.message
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.ipc.Command
 import no.rosbach.pass.ipc.CommandServer
 import no.rosbach.pass.tray.AppTray
-import no.rosbach.pass.tray.Notice
 import no.rosbach.pass.tray.Notices
 import no.rosbach.pass.tray.TrayAction
 import no.rosbach.pass.tray.copiedNotice
+import no.rosbach.pass.tray.notSynced
 import no.rosbach.pass.tray.trayStatus
 import no.rosbach.pass.ui.AppScreen
 import no.rosbach.pass.ui.AppTheme
@@ -158,8 +160,11 @@ class DesktopApp(
         null
     }
 
-    /** Shows the main window when a sync from the tray asks for the PIN, until that sync ends. */
-    private var askingForSync: Job? = null
+    /** What there is to tell in [tray]. Only used on the UI thread. */
+    private val notices = Notices()
+
+    /** Follows a sync from the tray, and tells how it went. */
+    private var followingSync: Job? = null
 
     private val tray: AppTray? = createTray(::handle)
 
@@ -178,14 +183,11 @@ class DesktopApp(
             state as? AppState.Ready
         }.filterNotNull().first()
         val store = ready.store
-        val notices = Notices()
         combine(store.sync?.state ?: flowOf(null), store.keyWarnings, pin) { sync, warnings, isCached ->
             tray.show(trayStatus(sync, warnings, isCached))
             for (notice in listOfNotNull(notices.forKeys(warnings), sync?.let(notices::forSync))) tray.notify(notice)
         }.collect()
     }
-
-    private fun AppTray.notify(notice: Notice) = notify(notice.kind, notice.title, notice.body)
 
     /** Tells the user that other programs can get what was copied from [entry]. */
     private fun tellCopied(entry: EntryName) {
@@ -230,16 +232,31 @@ class DesktopApp(
     }
 
     private fun syncFromTray() {
-        val main = main
         // It says what is wrong, or what is left to do.
-        if (main?.syncState == null) return openMain()
-        main.syncNow()
-        askingForSync?.cancel()
-        askingForSync = ui.launch {
-            main.isSyncing.combine(app.card.prompt) { isSyncing, prompt -> isSyncing to prompt }
-                .takeWhile { [isSyncing, _] -> isSyncing }
-                .collect { [_, prompt] -> if (prompt != null && popup?.isVisible != true) openMain() }
+        val main = main ?: return openMain()
+        main.syncProblem?.let { problem ->
+            tray?.notify(notSynced(problem.message()))
+            return openMain()
         }
+        followingSync?.cancel()
+        followingSync = ui.launch {
+            val showing = launch { showCardHints() }
+            val outcome = main.syncNow().await()
+            showing.cancel()
+            tray?.notify(notices.forOutcome(outcome))
+        }
+    }
+
+    /** Opens the main window when the PIN is asked for or the card seems to wait for a touch, as it says so there. */
+    private suspend fun showCardHints() {
+        app.card.prompt.combine(app.card.busySince) { prompt, since -> prompt to since.takeIf { prompt == null } }
+            .distinctUntilChanged()
+            .collectLatest { [prompt, busySince] ->
+                if (prompt == null && busySince == null) return@collectLatest
+                if (prompt == null) delay(TOUCH_AFTER)
+                // The popup says the same.
+                if (popup?.isVisible != true) openMain()
+            }
     }
 
     /**
@@ -382,6 +399,8 @@ class DesktopApp(
         /** More than all steps take: 1 second for the tray, [JOIN_TIME], what the clipboard takes, 2 for the card. */
         internal val CLOSING_TIME = 8.seconds
         private val JOIN_TIME = 3.seconds
+        /** A card that takes longer probably waits for a touch. It doesn't say so. */
+        private val TOUCH_AFTER = 1.5.seconds
         private const val HURRY_MILLIS = 500L
         private const val CLEARING_TRIES = 5
         private const val CLEARING_PAUSE_MILLIS = 100L

@@ -43,7 +43,7 @@ class TrayWindowTest {
         session.close()
     }
 
-    private fun startApp() = app.startWithWindows { onAction -> DbusTray(session.address, onAction) }
+    private fun startApp() = app.startWithWindows { onAction -> DbusTray(session.address, onAction = onAction) }
 
     @Test
     fun `Activate shows the popup, whose copy is told about`() {
@@ -106,7 +106,7 @@ class TrayWindowTest {
     @Test
     fun `without a session bus the app starts, and only the tray is missing`() {
         app.setUp(listOf("personal/example.com"))
-        app.startWithWindows { onAction -> DbusTray("unix:path=${directory.resolve("no bus")}", onAction) }
+        app.startWithWindows { onAction -> DbusTray("unix:path=${directory.resolve("no bus")}", onAction = onAction) }
 
         app.quick()
         app.send(Command.OPEN)

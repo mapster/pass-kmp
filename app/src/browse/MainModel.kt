@@ -1,7 +1,9 @@
 package no.rosbach.pass.app.browse
 
 import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +60,10 @@ class MainModel(
     val syncState: StateFlow<SyncState>? get() = store.sync?.state
     val syncProblem: OpenError? get() = store.syncProblem
 
+    /** What the user started, while it goes on. Guarded by [starting], with [mutableIsSyncing]. */
+    private var going: Deferred<Outcome<SyncResult, UseCardError>>? = null
+    private val starting = Any()
+
     private val mutableIsSyncing = MutableStateFlow(false)
 
     /** Whether something that the user started here is going on, from before [syncState] says so. */
@@ -75,26 +81,51 @@ class MainModel(
         }
     }
 
-    /** These three do as in [StoreSync], and nothing while another of them goes on. They return at once. */
+    /**
+     * These three do as in [StoreSync], and nothing while another of them goes on. They return at once, with how the
+     * one that goes on will go. That is cancelled when [scope] is.
+     */
+    @IgnorableReturnValue
     fun syncNow() = start { sync.now() }
 
+    @IgnorableReturnValue
     fun trustHost(key: UnknownHostKey) = start { sync.trustHost(key) }
 
+    @IgnorableReturnValue
     fun useConnectedCard() = start { sync.useConnectedCard() }
 
-    private fun start(action: suspend () -> Outcome<SyncResult, UseCardError>) {
-        if (!mutableIsSyncing.compareAndSet(expect = false, update = true)) return
-        mutableSyncError.value = null
-        scope.launch {
-            try {
-                val error = (action() as? Outcome.Err)?.error
-                // What the sync itself failed with is in its state.
-                mutableSyncError.value =
-                    error?.takeUnless { it == PinEntryCancelled || it == syncState?.value?.lastError }
-            } finally {
-                mutableIsSyncing.value = false
-            }
+    @IgnorableReturnValue
+    private fun start(
+        action: suspend () -> Outcome<SyncResult, UseCardError>,
+    ): Deferred<Outcome<SyncResult, UseCardError>> {
+        val result = CompletableDeferred<Outcome<SyncResult, UseCardError>>()
+        synchronized(starting) {
+            going?.let { return it }
+            going = result
+            mutableIsSyncing.value = true
         }
+        mutableSyncError.value = null
+        // Not `async`, which would keep an unexpected exception to itself.
+        val job = scope.launch {
+            val outcome = action()
+            // What the sync itself failed with is in its state.
+            mutableSyncError.value = (outcome as? Outcome.Err)?.error
+                ?.takeUnless { it == PinEntryCancelled || it == syncState?.value?.lastError }
+            end()
+            val _ = result.complete(outcome)
+        }
+        // Also when it was cancelled before it began.
+        val _ = job.invokeOnCompletion {
+            if (result.isCompleted) return@invokeOnCompletion
+            end()
+            result.cancel()
+        }
+        return result
+    }
+
+    private fun end() = synchronized(starting) {
+        going = null
+        mutableIsSyncing.value = false
     }
 
     /** Saves the settings as [SettingsFile.update] does. The key warnings follow them. */

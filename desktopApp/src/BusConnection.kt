@@ -8,26 +8,33 @@ import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * A connection of its own to the D-Bus bus at [address], which the log calls [name]. It is made in the background, and
- * then [onConnected] is called with it.
+ * A connection of its own to the D-Bus bus at [address], which the log calls [name]. [open] makes it in the background,
+ * and then [onConnected] is called with it.
  *
- * Everything that waits for the bus or for another program runs on one thread here, which nothing else waits for. So a
- * bus that is missing or never answers costs only what it is for. There is no second attempt: when the session bus is
- * gone, so is the session.
+ * Everything that waits for the bus or for another program runs on threads here, which nothing else waits for. So a bus
+ * that is missing or never answers costs only what it is for. There is no second attempt: when the session bus is gone,
+ * so is the session.
  */
 internal class BusConnection(
     private val name: String,
     private val address: String,
     private val onConnected: (DBusConnection) -> Unit,
 ) : AutoCloseable {
-    private val worker = ThreadPoolExecutor(
+    private val worker = oneThread()
+
+    /** For [usePatiently]. */
+    private val patient = oneThread()
+
+    private fun oneThread() = ThreadPoolExecutor(
         1, 1, 0, TimeUnit.SECONDS, LinkedBlockingQueue(),
         { thread(start = false, isDaemon = true, name = name, block = it::run) },
         // After it was closed.
@@ -40,9 +47,8 @@ internal class BusConnection(
     /** Only for [worker]. */
     private var bus: DBusConnection? = null
 
-    init {
-        worker.execute { attempt("connect", ::connect) }
-    }
+    /** Call it once, before anything else. Returns at once. */
+    fun open() = worker.execute { attempt("connect", ::connect) }
 
     private fun connect() {
         MethodCall.setDefaultTimeout(ANSWER_TIME.inWholeMilliseconds)
@@ -60,9 +66,17 @@ internal class BusConnection(
     }
 
     /** Runs [block] after everything that was asked for before, if there is a connection. Returns at once. */
-    fun use(block: (DBusConnection) -> Unit) = worker.execute {
-        val bus = bus?.takeIf { it.isConnected && !isClosed } ?: return@execute
-        attempt("use") { block(bus) }
+    fun use(block: (DBusConnection) -> Unit) = worker.execute { bus?.let { useNow(it, block) } }
+
+    /** As [use], after a [pause]. */
+    fun useLater(pause: Duration, block: (DBusConnection) -> Unit) =
+        CompletableFuture.delayedExecutor(pause.inWholeMilliseconds, TimeUnit.MILLISECONDS).execute { use(block) }
+
+    /** As [use], for a program that may take its time. Only others of these wait for it, on a thread of their own. */
+    fun usePatiently(block: (DBusConnection) -> Unit) = use { bus -> patient.execute { useNow(bus, block) } }
+
+    private fun useNow(bus: DBusConnection, block: (DBusConnection) -> Unit) {
+        if (bus.isConnected && !isClosed) attempt("use") { block(bus) }
     }
 
     /**
@@ -82,6 +96,7 @@ internal class BusConnection(
         isClosed = true
         worker.execute { attempt("close") { bus?.disconnect() } }
         worker.shutdown()
+        patient.shutdown()
         val _ = worker.awaitTermination(1, TimeUnit.SECONDS)
     }
 

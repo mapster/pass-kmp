@@ -30,17 +30,34 @@ class DbusSleepWatcherTest {
 
     @Test
     fun `signals from others don't count`() {
-        var logind: String? = ":1.1"
-        val signals = SleepSignals({ logind }) { away.incrementAndGet() }
+        val signals = SleepSignals({ ":1.1" }) { away.incrementAndGet() }
         signals.onSleep(":1.2", begins = true)
         signals.onLock(":1.2")
         signals.onLock(null)
         assertEquals(0, away.get())
+    }
 
-        logind = null
+    @Test
+    fun `once logind was looked up, its signals count without asking the bus`() {
+        var lookups = 0
+        val signals = SleepSignals({ ":1.1".also { lookups++ } }) { away.incrementAndGet() }
+        signals.lookUp()
+        signals.onSleep(":1.1", begins = true)
+        signals.onLock(":1.1")
+        assertEquals(2, away.get())
+        assertEquals(1, lookups)
+    }
+
+    @Test
+    fun `when logind can't be looked up, a signal counts to be safe`() {
+        val signals = SleepSignals({ null }) { away.incrementAndGet() }
+        signals.lookUp()
+        signals.onSleep(":1.2", begins = true)
+        assertEquals(1, away.get())
         signals.onLock(null)
-        signals.onLock(":1.2")
-        assertEquals(0, away.get())
+        assertEquals(2, away.get())
+        signals.onSleep(":1.2", begins = false)
+        assertEquals(2, away.get())
     }
 
     @Test
