@@ -10,6 +10,7 @@ import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.NotAClone
 import no.rosbach.pass.core.errors.OpenError
@@ -18,6 +19,7 @@ import no.rosbach.pass.core.errors.UnknownHostKey
 import no.rosbach.pass.core.errors.UnsupportedRemote
 import no.rosbach.pass.core.errors.UseCardError
 import no.rosbach.pass.core.ifError
+import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.core.sync.SyncService
 import no.rosbach.pass.git.ssh.CardSshIdentity
@@ -98,15 +100,26 @@ class StoreSync(
      * Uses the authentication key of the connected card from now on, and syncs. When there is no card, or it has no key
      * that can be used, nothing changes. When it is the sync that fails, the card stays chosen, also if the server
      * doesn't accept it: the user may have to add its key there first.
+     *
+     * When it is another card than before, the cached PIN is forgotten, and the sync asks for one. The new card would
+     * count the old card's PIN as a failed attempt.
      */
     suspend fun useConnectedCard(): Outcome<SyncResult, UseCardError> {
         val sync = syncable().ifError { return it.err() }
         return syncing.withLock {
             val identity = CardSshIdentity.read(card.session).ifError { return it.err() }
-            withContext(Dispatchers.IO) { settings.update { it.copy(cardIdentity = identity.toLine()) } }
-                .ifError { return it.err() }
+            withContext(Dispatchers.IO) { choose(identity) }.ifError { return it.err() }
             sync(sync)
         }
+    }
+
+    /** Doesn't suspend, so that a cancellation can't leave the new card with the PIN of the old one. */
+    private fun choose(identity: CardSshIdentity): Outcome<Unit, AppFileUnusable> {
+        val line = identity.toLine()
+        val isAnother = settings.current.value.cardIdentity != line
+        settings.update { it.copy(cardIdentity = line) }.ifError { return it.err() }
+        if (isAnother) card.clearPin()
+        return Unit.ok()
     }
 
     private fun interval() = settings.current.value.syncAfterMinutes.minutes

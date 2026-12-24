@@ -84,6 +84,10 @@ class StoreSyncTest {
     private val knownHosts by lazy { KnownHosts(paths.knownHosts) }
     private val reader = SimCardConnector(SoftwareOpenPgpCard(testKey))
 
+    /** What the user answers when asked for the PIN. */
+    @Volatile
+    private var pin = "123456"
+
     /** How many times the card was opened, and the user was asked for the PIN. */
     private val cardUses = AtomicInteger()
     private val prompts = AtomicInteger()
@@ -97,7 +101,7 @@ class StoreSyncTest {
                 card.prompt.collect { prompt ->
                     if (prompt == null) return@collect
                     prompts.incrementAndGet()
-                    prompt.submit(Pin("123456".toCharArray()))
+                    prompt.submit(Pin(pin.toCharArray()))
                 }
             }
         }
@@ -437,6 +441,30 @@ class StoreSyncTest {
         assertEquals(Synced(pulled = 0, pushed = 0).ok(), sync.useConnectedCard())
 
         assertEquals(other.toLine(), settings.current.value.cardIdentity)
+    }
+
+    @Test
+    fun `another card that is chosen isn't sent the PIN of the old one`() = runBlocking {
+        start()
+        val other = SoftwareOpenPgpCard(otherKey, pin = "654321", serial = "0000BEEF")
+        reader.card = other
+        server.acceptedKey = CardSshIdentity.read(card.session).throwIfError().publicKey
+        pin = "654321"
+
+        assertEquals(Synced(pulled = 0, pushed = 0).ok(), sync.useConnectedCard())
+
+        assertEquals(1, prompts.get())
+        assertEquals(3, other.userPinRetriesLeft)
+    }
+
+    @Test
+    fun `choosing the same card again keeps its PIN`() = runBlocking {
+        start()
+
+        assertEquals(Synced(pulled = 0, pushed = 0).ok(), sync.useConnectedCard())
+
+        assertEquals(0, prompts.get())
+        assertTrue(card.pinCached.value)
     }
 
     @Test
