@@ -10,7 +10,8 @@ enum class PinPurpose { DECRYPT, AUTHENTICATE }
  * A request for the user PIN. [lastKnownRetriesLeft] is the card's PW1 retry counter, when known.
  *
  * With [cachedOnly] the user must not be asked: only a PIN that is already cached will do, and without one the answer
- * is `null`. It is for work in the background, which nobody expects a prompt from.
+ * is `null`. It is for work in the background, which nobody expects a prompt from. Such a request doesn't count as use
+ * of the PIN, so it never keeps an idle one cached for longer.
  */
 data class PinRequest(val purpose: PinPurpose, val lastKnownRetriesLeft: Int?, val cachedOnly: Boolean = false)
 
@@ -34,7 +35,7 @@ interface PinProvider {
 
 /** How long [CachingPinProvider] keeps an accepted PIN. */
 sealed interface PinCachePolicy {
-    /** Cache until no cached PIN has been handed out for [idle]. */
+    /** Cache until the user hasn't used the PIN for [idle]. Requests that are `cachedOnly` don't count. */
     data class IdleTimeout(val idle: Duration) : PinCachePolicy
 
     /** Cache until [CachingPinProvider.clear] or a rejection. */

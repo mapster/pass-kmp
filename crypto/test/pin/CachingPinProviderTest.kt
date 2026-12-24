@@ -47,7 +47,9 @@ class CachingPinProviderTest {
     private val clock = FakeClock()
     private val delegate = CountingDelegate()
 
-    private fun provider(policy: PinCachePolicy) = CachingPinProvider(delegate, policy, time, clock)
+    private var expired = 0
+
+    private fun provider(policy: PinCachePolicy) = CachingPinProvider(delegate, policy, time, clock) { expired++ }
 
     /** Requests a PIN, checks it and reports it accepted, as a card session would after a 9000. */
     private fun CachingPinProvider.unlock() {
@@ -229,6 +231,102 @@ class CachingPinProviderTest {
         assertNull(runSync { p.requestPin(request.copy(cachedOnly = true)) })
         assertTrue(internal.chars.all { it == '\u0000' })
         assertEquals(1, delegate.requests)
+    }
+
+    @Test
+    fun `a PIN that only background use has touched expires on time`() {
+        val p = provider(PinCachePolicy.IdleTimeout(15.minutes))
+        p.unlock()
+
+        repeat(2) {
+            time += 7.minutes
+            val pin = assertNotNull(runSync { p.requestPin(request.copy(cachedOnly = true)) })
+            p.pinAccepted(pin)
+        }
+        assertTrue(p.isCached)
+
+        time += 1.minutes
+        assertFalse(p.isCached)
+        assertEquals(1, delegate.requests)
+    }
+
+    @Test
+    fun `the user's own use still restarts the idle time after background use`() {
+        val p = provider(PinCachePolicy.IdleTimeout(15.minutes))
+        p.unlock()
+        time += 14.minutes
+        p.pinAccepted(assertNotNull(runSync { p.requestPin(request.copy(cachedOnly = true)) }))
+
+        p.unlock()
+
+        time += 14.minutes
+        assertTrue(p.isCached)
+        assertEquals(1, delegate.requests)
+    }
+
+    @Test
+    fun `a PIN that expires while it is in use isn't cached again`() {
+        for (cachedOnly in listOf(false, true)) {
+            for (noticed in listOf(false, true)) {
+                val p = provider(PinCachePolicy.IdleTimeout(15.minutes))
+                p.unlock()
+                val before = expired
+                val pin = assertNotNull(runSync { p.requestPin(request.copy(cachedOnly = cachedOnly)) })
+
+                clock.now += 1.hours // the computer was suspended
+                if (noticed) assertFalse(p.isCached)
+                p.pinAccepted(pin)
+
+                assertFalse(p.isCached, "cachedOnly=$cachedOnly, noticed=$noticed")
+                assertEquals(1, expired - before)
+            }
+        }
+    }
+
+    @Test
+    fun `expiry is reported once, whoever notices it`() {
+        val notice = listOf<(CachingPinProvider) -> Unit>(
+            { assertFalse(it.isCached) },
+            { assertNotNull(request(it)) },
+            { p -> assertNull(runSync { p.requestPin(request.copy(cachedOnly = true)) }) },
+        )
+        for ([i, look] in notice.withIndex()) {
+            val p = provider(PinCachePolicy.IdleTimeout(15.minutes))
+            p.unlock()
+            assertTrue(p.isCached)
+            assertEquals(i, expired)
+
+            time += 15.minutes
+            look(p)
+            assertFalse(p.isCached)
+            assertEquals(i + 1, expired)
+        }
+    }
+
+    @Test
+    fun `a new PIN is cached when the request noticed that the old one had expired`() {
+        val p = provider(PinCachePolicy.IdleTimeout(15.minutes))
+        p.unlock()
+        time += 15.minutes
+
+        p.unlock()
+
+        assertTrue(p.isCached)
+        assertEquals(2, delegate.requests)
+    }
+
+    @Test
+    fun `clearing and rejection aren't expiry`() {
+        val p = provider(PinCachePolicy.IdleTimeout(15.minutes))
+        assertFalse(p.isCached)
+        p.unlock()
+        p.clear()
+        p.unlock()
+        p.pinRejected()
+        time += 15.minutes
+
+        assertFalse(p.isCached)
+        assertEquals(0, expired)
     }
 
     private fun <T> runSync(block: suspend () -> T): T {

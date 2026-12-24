@@ -1,6 +1,7 @@
 package no.rosbach.pass.app.card
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,9 +24,9 @@ import kotlin.time.Instant
  * The card, with one PIN cache, for everything in the app. Everything must go through this one [session], which lets
  * one user at a time have the card, and which the cache depends on.
  *
- * An accepted PIN is kept until it hasn't been used for [Settings.pinIdleMinutes]. A job in [scope] looks for an
- * expired one every 30 seconds, so it is wiped within that time also when nobody asks for it. The card itself isn't
- * locked then, only by [clearPin].
+ * An accepted PIN is kept until the user hasn't used it for [Settings.pinIdleMinutes]; background use doesn't count. A
+ * job in [scope] looks for an expired one every 30 seconds, so it is wiped within that time also when nobody asks for
+ * it. The card is then locked as by [clearPin], once for each PIN that expired.
  */
 class CardAccess(
     connector: CardConnector,
@@ -34,7 +35,9 @@ class CardAccess(
     clock: Clock = Clock.System,
 ) {
     private val prompts = PinPrompts()
-    private val cache = CachingPinProvider(prompts, settings.value.pinPolicy(), clock = clock)
+    private val cache = CachingPinProvider(prompts, settings.value.pinPolicy(), clock = clock) {
+        val _ = lockCard()
+    }
     private val observed = ObservedCardConnector(connector, clock, onClosed = ::checkPin)
 
     /** Also guards that [pinCached] follows [cache]: whoever writes it last has read the cache last. */
@@ -75,14 +78,20 @@ class CardAccess(
      * cached. A prompt that is showing stays.
      *
      * The card is locked afterwards, in [scope], once the [session] is free. That is best effort: there may be no card,
-     * or one too old to be locked, which stays unlocked until it is unplugged.
+     * or one too old to be locked, which stays unlocked until it is unplugged. The returned job ends when that is over,
+     * whether or not the card was locked. Wait for it with a time limit, since a prompt can keep the session busy for as
+     * long as the user likes.
      */
-    fun clearPin() {
+    @IgnorableReturnValue
+    fun clearPin(): Job {
         cache.clear()
         checkPin()
-        scope.launch {
-            val _ = session.withCard { card, _ -> card.lock() }
-        }
+        return lockCard()
+    }
+
+    /** Locks the card once the [session] is free. Doesn't wait, so it can be called within a session. */
+    private fun lockCard(): Job = scope.launch {
+        val _ = session.withCard { card, _ -> card.lock() }
     }
 
     /** Wipes the PIN if it has expired, and updates [pinCached]. */

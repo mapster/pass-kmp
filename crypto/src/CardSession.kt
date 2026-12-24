@@ -77,8 +77,9 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
     }
 
     /**
-     * Opens whatever card is present and runs [block] on [Dispatchers.IO], without asking for the PIN, so [block] can
-     * only read what the card tells anyone. Otherwise like [withUnlockedCard].
+     * Opens whatever card is present and runs [block] on [Dispatchers.IO], without asking for the PIN. [block] can
+     * read what the card tells anyone, and [lock][OpenPgpCard.lock] the card, but can't rely on the PIN being verified.
+     * Otherwise like [withUnlockedCard].
      */
     suspend fun <R> withCard(block: (OpenPgpCard, CardInfo) -> R): Outcome<R, CardIoError> = mutex.withLock {
         withContext(Dispatchers.IO) { openAndRun(block) }

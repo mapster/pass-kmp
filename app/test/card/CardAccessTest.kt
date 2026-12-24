@@ -39,6 +39,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -196,6 +197,82 @@ class CardAccessTest {
     }
 
     @Test
+    fun `clearing the PIN gives a job that ends when the card is locked`() = runBlocking {
+        unlock()
+
+        val locking = access.clearPin()
+
+        assertFalse(access.pinCached.value)
+        assertFalse(locking.isCompleted)
+        waitUntil { locking.isCompleted }
+        assertEquals(listOf(false, true), pinCommands())
+        assertTrue(card.closed)
+    }
+
+    @Test
+    fun `an expired PIN locks the card`() = runBlocking {
+        unlock()
+        pass(15.minutes)
+        finishLocking()
+        assertEquals(listOf(false, true), pinCommands())
+        val before = opened
+
+        // Only once for each PIN.
+        pass(2.hours)
+        finishLocking()
+        assertEquals(listOf(false, true), pinCommands())
+        assertEquals(before + 1, opened, "only finishLocking may have opened the card")
+
+        unlock()
+        pass(15.minutes)
+        finishLocking()
+        assertEquals(listOf(false, true, false, true), pinCommands())
+    }
+
+    @Test
+    fun `a PIN found expired by a background request locks the card`() = runBlocking {
+        unlock()
+        // Nothing has looked at the cache since the PIN expired.
+        scheduler.advanceTimeBy(15.minutes)
+
+        assertEquals(PinEntryCancelled.err(), use(cachedOnly = true).await())
+        finishLocking()
+
+        assertEquals(listOf(false, true), pinCommands())
+        assertFalse(access.pinCached.value)
+    }
+
+    @Test
+    fun `the regular check doesn't touch the card while no PIN has expired`() = runBlocking {
+        pass(2.hours)
+        assertEquals(0, opened)
+
+        unlock()
+        pass(14.minutes)
+        assertEquals(1, opened)
+
+        access.clearPin()
+        finishLocking()
+        val before = opened
+        pass(2.hours)
+        finishLocking()
+        assertEquals(before + 1, opened, "only finishLocking may have opened the card")
+    }
+
+    @Test
+    fun `a rejected PIN doesn't lock the card`() = runBlocking {
+        unlock()
+        val other = SoftwareOpenPgpCard(testKey, pin = "654321")
+        connector.card = other
+        assertEquals(WrongPin(2).err(), use().await())
+
+        pass(2.hours)
+        finishLocking()
+
+        assertTrue(other.transmitted.none { it.contentEquals(LOCK) })
+    }
+
+    @Test
     fun `clearing the PIN without a card doesn't fail`() = runBlocking {
         unlock()
         connector.card = null
@@ -230,11 +307,14 @@ class CardAccessTest {
     @Test
     fun `clearing the PIN while the card uses it keeps it from being cached`() = runBlocking {
         val result = async(Dispatchers.Default) {
-            access.session.withUnlockedCard(emptySet(), PinPurpose.DECRYPT) { _, _ -> access.clearPin() }
+            access.session.withUnlockedCard(emptySet(), PinPurpose.DECRYPT) { _, info ->
+                access.clearPin()
+                info.serial
+            }
         }
         answerPrompt()
 
-        assertEquals(Unit.ok(), result.await())
+        assertEquals("0000ABCD".ok(), result.await())
         assertFalse(access.pinCached.value)
         finishLocking()
         assertEquals(PinEntryCancelled.err(), use(cachedOnly = true).await())
