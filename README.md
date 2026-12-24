@@ -25,7 +25,8 @@ The YubiKey must have RSA keys for encryption and authentication in its OpenPGP 
 ## What doesn't, yet
 
 - **Adding, changing or deleting entries.** The app only reads the store, so use `pass` for that. This version never commits
-  or pushes a change to a file. If something else changes files in the app's own copy, a sync does nothing, and says so.
+  a change to a file. If something else changes files in the app's own copy, a sync does nothing, and says so. Commits
+  that you make there yourself with git are pushed.
 - Resolving conflicts, and generating passwords.
 - **macOS and Windows are untested.** The code for them is there, but there is no global shortcut, and sleep doesn't forget
   the PIN.
