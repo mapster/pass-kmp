@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -30,6 +31,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.launch
@@ -43,9 +45,14 @@ import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.ui.AppTheme
 import no.rosbach.pass.ui.quick.QuickPopup
 import org.slf4j.LoggerFactory
+import java.awt.Component
+import java.awt.Container
 import java.awt.EventQueue
+import java.awt.FocusTraversalPolicy
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
+import java.awt.event.FocusEvent
+import java.awt.event.FocusListener
 import java.awt.event.WindowEvent
 import java.awt.event.WindowFocusListener
 import kotlin.time.Duration
@@ -59,7 +66,8 @@ import kotlin.time.TimeSource
  *
  * Whatever it was doing, [show] ends with a window that has the focus. The window manager gives that to a window that
  * appears. Asking for it leaves the popup without keys under Sway. So a window that is there without the focus, or is
- * still on its way off the screen, is hidden for good and shown again, and once more if that didn't help.
+ * still on its way off the screen, is hidden for good and shown again, and once more if that didn't help. One that has
+ * the focus and still gets no keys then is replaced by a new one, which takes longer to show.
  *
  * It closes when something was copied, and when the focus has been gone for 300 ms while nothing goes on. A shorter
  * loss is common when it has just been shown.
@@ -79,6 +87,9 @@ class Popup(
 ) {
     private enum class Focus { NOT_YET, HERE, GONE }
 
+    /** What came of showing the window. */
+    private enum class Result { READY, NO_KEYS, NO_FOCUS }
+
     /** Something copied from [entry]. The popup closes once others have it, unless there is a new search since. */
     private data class Pending(val entry: EntryName, val closes: Boolean)
 
@@ -93,6 +104,10 @@ class Popup(
     var showings: Int by mutableStateOf(0)
         private set
 
+    /** How many times the window had to be replaced by a new one. */
+    var replacements: Int by mutableStateOf(0)
+        private set
+
     /** The time from the last [show] to the first frame after it, or null until there is one. */
     @Volatile
     var firstFrameAfter: Duration? = null
@@ -100,6 +115,7 @@ class Popup(
 
     private var shownAt = TimeSource.Monotonic.markNow()
     private val focus = MutableStateFlow(Focus.NOT_YET)
+    private val hasKeys = MutableStateFlow(false)
     private val isOnScreen = MutableStateFlow(false)
 
     /** What was copied, until other programs have it. */
@@ -137,33 +153,51 @@ class Popup(
         var request: Int
         do {
             request = showings
-            var triesLeft = 2
-            do {
-                if (!isVisible || focus.value != Focus.HERE) reappear()
-            } while (!keepsFocus() && --triesLeft > 0)
+            if (!isVisible || focus.value != Focus.HERE) reappear()
+            var result = awaitResult()
+            if (result != Result.READY) {
+                reappear()
+                result = awaitResult()
+            }
+            if (result == Result.NO_KEYS) {
+                LOG.warn("The popup gets no keys, and is replaced")
+                reappear(anew = true)
+                val _ = awaitResult()
+            }
         } while (showings != request)
         presenting = null
         if (focus.value != Focus.HERE) copied?.let { waitForFocus(it.entry) }
         closeWithoutFocus()
     }
 
-    private suspend fun reappear() {
+    private suspend fun reappear(anew: Boolean = false) {
         isVisible = false
         val _ = withTimeoutOrNull(1.seconds) { isOnScreen.first { !it } }
+        if (anew) replacements++
         focus.value = Focus.NOT_YET
+        hasKeys.value = false
         isVisible = true
     }
 
-    /** Waits until it is clear whether the window has the focus. It can lose it and get it back when it appears. */
+    /**
+     * Waits until it is clear whether the window has the focus and gets keys. It can lose both and get them back when
+     * it appears, and the keys also when a field gets the focus.
+     */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun keepsFocus(): Boolean {
+    private suspend fun awaitResult(): Result {
         // The first one of a process takes its time.
-        isOnScreen.first { it }
-        val lasting = focus.mapLatest {
-            delay(if (it == Focus.HERE) HERE_FOR else LEFT_FOR)
+        val _ = withTimeoutOrNull(5.seconds) { isOnScreen.first { it } } ?: return Result.NO_FOCUS
+        val lasting = combine(focus, hasKeys) { focus, hasKeys ->
+            when (focus) {
+                Focus.NOT_YET -> null
+                Focus.GONE -> Result.NO_FOCUS
+                Focus.HERE -> if (hasKeys) Result.READY else Result.NO_KEYS
+            }
+        }.mapLatest {
+            delay(if (it == Result.READY) HERE_FOR else LEFT_FOR)
             it
         }
-        return withTimeoutOrNull(1.seconds) { lasting.first { it != Focus.NOT_YET } } == Focus.HERE
+        return withTimeoutOrNull(1.seconds) { lasting.first { it != null } } ?: Result.NO_FOCUS
     }
 
     /** Closes it, and stops what goes on in it, since nobody would see that. */
@@ -171,7 +205,7 @@ class Popup(
         stopClosing()
         presenting?.cancel()
         presenting = null
-        copied = null
+        forgetCopy()
         waiting = null
         isVisible = false
         val _ = search.back()
@@ -196,6 +230,11 @@ class Popup(
         isOnScreen.value = isThere
     }
 
+    /** Whether the part of the window that takes keys has AWT's focus. */
+    internal fun onKeys(areComing: Boolean) {
+        hasKeys.value = areComing
+    }
+
     internal fun onFirstFrame() {
         val time = shownAt.elapsedNow()
         firstFrameAfter = time
@@ -208,12 +247,13 @@ class Popup(
         val closes = copy.opening == search.openings.value
         if (!copiesNeedFocus) return if (closes) hide() else Unit
         copied = Pending(copy.entry, closes)
+        // Until it is finished, as the clipboard may be taken before the popup hears that the focus is gone.
+        clipboard.hold()
         if (focus.value == Focus.HERE) finishCopySoon() else waitForFocus(copy.entry)
     }
 
     private fun waitForFocus(name: EntryName) {
         stopClosing()
-        clipboard.hold()
         // Otherwise the focus is on its way.
         if (presenting != null) return
         copied = Pending(name, closes = true)
@@ -227,8 +267,14 @@ class Popup(
     /** Other programs have what was copied, or can't get it any more. */
     private fun finishCopy() {
         val closes = copied?.closes == true
-        copied = null
+        forgetCopy()
         if (closes) hide()
+    }
+
+    private fun forgetCopy() {
+        if (copied == null) return
+        copied = null
+        clipboard.release()
     }
 
     private fun finishCopySoon() = later(HAND_OVER, ::finishCopy)
@@ -276,7 +322,7 @@ class Popup(
  * never ask for the focus or to come to the front: under Sway, it then gets no keys.
  */
 @Composable
-internal fun PopupWindow(popup: Popup) {
+internal fun PopupWindow(popup: Popup) = key(popup.replacements) {
     val state = rememberWindowState(position = CENTER, size = DpSize(640.dp, 420.dp))
     // It isn't shown before it has its content and its listeners, which would miss that it gets the focus. Letters that
     // are typed while that is still being made can be lost, too.
@@ -292,6 +338,16 @@ internal fun PopupWindow(popup: Popup) {
     ) {
         val field = remember { FocusRequester() }
         DisposableEffect(Unit) {
+            val target = checkNotNull(window.keyTarget()) { "Nothing in the window takes keys" }
+            // When a text field gets or loses the focus, Compose moves AWT's to an invisible component and back. If the
+            // window is hidden meanwhile, AWT forgets which component had it, and asks this policy the next time. The
+            // one that was there chooses the window itself, which takes no keys, and AWT then remembers that for good.
+            window.focusTraversalPolicy = Only(target)
+            val keys = object : FocusListener {
+                override fun focusGained(e: FocusEvent) = popup.onKeys(true)
+                override fun focusLost(e: FocusEvent) = popup.onKeys(false)
+            }
+            target.addFocusListener(keys)
             val focus = object : WindowFocusListener {
                 override fun windowGainedFocus(e: WindowEvent) {
                     popup.onFocusGained()
@@ -310,6 +366,7 @@ internal fun PopupWindow(popup: Popup) {
             window.addComponentListener(showing)
             isMade = true
             onDispose {
+                target.removeFocusListener(keys)
                 window.removeWindowFocusListener(focus)
                 window.removeComponentListener(showing)
             }
@@ -326,6 +383,20 @@ internal fun PopupWindow(popup: Popup) {
             popup.onFirstFrame()
         }
     }
+}
+
+/** The component in this window that Compose gets its keys from. */
+private fun Container.keyTarget(): Component? = components.firstNotNullOfOrNull {
+    if (it.keyListeners.isNotEmpty()) it else (it as? Container)?.keyTarget()
+}
+
+/** Gives the focus to nothing but [target]. */
+private class Only(private val target: Component) : FocusTraversalPolicy() {
+    override fun getComponentAfter(root: Container, component: Component) = target
+    override fun getComponentBefore(root: Container, component: Component) = target
+    override fun getFirstComponent(root: Container) = target
+    override fun getLastComponent(root: Container) = target
+    override fun getDefaultComponent(root: Container) = target
 }
 
 private val CENTER = WindowPosition(Alignment.Center)

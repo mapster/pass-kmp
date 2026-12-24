@@ -39,6 +39,7 @@ class DesktopAppTest {
 
         override fun clearOwn(): Outcome<Unit, ClipboardBusy> = Unit.ok().also { text = null }
         override fun hold() = Unit
+        override fun release() = Unit
         override fun offerAgain() = text != null
     }
 

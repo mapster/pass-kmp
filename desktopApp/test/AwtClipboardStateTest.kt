@@ -3,10 +3,7 @@ package no.rosbach.pass
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.core.ok
-import java.awt.datatransfer.Clipboard
-import java.awt.datatransfer.ClipboardOwner
 import java.awt.datatransfer.DataFlavor
-import java.awt.datatransfer.Transferable
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -16,29 +13,6 @@ import kotlin.test.assertTrue
 
 /** What the clipboard of a session doesn't show, with one that behaves as AWT's do. No display is needed. */
 class AwtClipboardStateTest {
-    private class FakeAwtClipboard : Clipboard("test") {
-        var busy = false
-        var native: Transferable? = null
-
-        override fun setContents(contents: Transferable, owner: ClipboardOwner?) {
-            val oldOwner = this.owner
-            // As sun.awt.datatransfer.SunClipboard does, also when it then fails.
-            this.owner = owner
-            if (!busy) native = contents
-            if (oldOwner != null && oldOwner !== owner) oldOwner.lostOwnership(this, contents)
-            if (busy) throw IllegalStateException("cannot open system clipboard")
-        }
-
-        fun takenByAnother() {
-            val replaced = native
-            native = null
-            owner?.lostOwnership(this, checkNotNull(replaced))
-            owner = null
-        }
-
-        fun text(): Any? = native?.getTransferData(DataFlavor.stringFlavor)
-    }
-
     private val system = FakeAwtClipboard()
     private val clipboard = AwtClipboard(system)
 
@@ -95,10 +69,37 @@ class AwtClipboardStateTest {
         assertTrue(clipboard.offerAgain())
 
         assertEquals("one", system.text())
-        // It isn't held any more.
+        // It is still held.
         system.takenByAnother()
+        assertTrue(clipboard.offerAgain())
+        assertEquals("one", system.text())
+    }
+
+    @Test
+    fun `what was held is wiped when it is let go off the clipboard`() {
+        assertEquals(Unit.ok(), put("one"))
+        val own = checkNotNull(system.native)
+        clipboard.hold()
+        system.takenByAnother()
+
+        clipboard.release()
+
+        assertFails { own.getTransferData(DataFlavor.stringFlavor) }
         assertFalse(clipboard.offerAgain())
         assertEquals(null, system.native)
+    }
+
+    @Test
+    fun `what is let go stays on the clipboard until another program takes that`() {
+        assertEquals(Unit.ok(), put("one"))
+        clipboard.hold()
+        assertTrue(clipboard.offerAgain())
+
+        clipboard.release()
+
+        assertEquals("one", system.text())
+        system.takenByAnother()
+        assertFalse(clipboard.offerAgain())
     }
 
     @Test

@@ -13,7 +13,11 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import java.awt.Component
+import java.awt.Container
 import java.awt.EventQueue
+import java.awt.Frame
+import java.awt.Window
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
@@ -340,6 +344,100 @@ class PopupWindowTest {
         Thread.sleep(500)
         assertTrue(app.popup.isVisible)
         assertEquals(clearsAt, app.desktop.secrets?.clearsAt?.value)
+    }
+
+    @Test
+    fun `after copies that had to wait, it still takes typing`() {
+        start()
+        app.quick()
+        key("Return")
+        enterPin()
+        until("it is closed") { !app.popup.isVisible }
+        openOtherWindow()
+
+        for ([i, word] in words.withIndex()) {
+            copyElsewhere()
+            app.quick()
+            copyWhileElsewhere(i)
+            click()
+            until("it is closed in round $i") { !app.popup.isVisible }
+            assertEquals("password", paste(), "Round $i")
+
+            app.quick()
+            type(word)
+            until("$word is found in round $i") { isFound(word) }
+            key("Escape")
+            until("it is closed in round $i") { !app.popup.isVisible }
+        }
+        assertEquals(0, app.popup.replacements)
+    }
+
+    @Test
+    fun `asked for while copies wait, none of them is lost`() {
+        start()
+        app.quick()
+        key("Return")
+        enterPin()
+        until("it is closed") { !app.popup.isVisible }
+        openOtherWindow()
+
+        for ([i, word] in words.withIndex()) {
+            copyElsewhere()
+            app.quick()
+            copyWhileElsewhere(i)
+
+            app.quick()
+            assertEquals("password", paste(), "Round $i")
+            type(word)
+            until("$word is found in round $i") { isFound(word) }
+            EventQueue.invokeAndWait { app.popup.hide() }
+        }
+        assertEquals(0, app.popup.replacements)
+    }
+
+    /** Copies, and goes to the other window before the card is ready. */
+    private fun copyWhileElsewhere(round: Int) {
+        val card = app.slowCard()
+        key("Return")
+        until("the copy goes on in round $round") { app.phase is QuickPhase.Working }
+        focus("app_id=\"other\"")
+        until("the other window has the focus") { focusedApp() == "other" }
+        card.countDown()
+        until("the copy waits in round $round") { app.popup.waiting != null }
+    }
+
+    @Test
+    fun `a window that can't be made to take keys is replaced`() {
+        start()
+        app.quick()
+        key("Escape")
+        until("it is closed") { !app.popup.isVisible && !hasFocus("passkmp-quick") }
+        EventQueue.invokeAndWait {
+            val window = Window.getWindows().single { (it as? Frame)?.title == "passkmp-quick" && it.isDisplayable }
+            for (component in window.all()) if (component.keyListeners.isNotEmpty()) component.isFocusable = false
+        }
+
+        app.send(Command.QUICK)
+        until("there is another window") { app.popup.replacements == 1 }
+        for (word in words.take(3)) {
+            app.quick()
+            type(word)
+            until("$word is found") { isFound(word) }
+            key("Escape")
+            until("it is closed") { !app.popup.isVisible }
+        }
+
+        assertEquals(1, app.popup.replacements)
+    }
+
+    private fun Container.all(): List<Component> =
+        components.flatMap { listOf(it) + (it as? Container)?.all().orEmpty() }
+
+    /** In the middle of the screen, where the popup is. */
+    private fun click() {
+        val _ = run("swaymsg", "seat", "-", "cursor", "set", "640", "400")
+        val _ = run("swaymsg", "seat", "-", "cursor", "press", "button1")
+        val _ = run("swaymsg", "seat", "-", "cursor", "release", "button1")
     }
 
     private companion object {

@@ -6,15 +6,16 @@ import no.rosbach.pass.app.copy.EntryField
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.ClipboardBusy
-import no.rosbach.pass.core.ok
 import no.rosbach.pass.crypto.pin.Pin
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.awt.EventQueue
+import java.awt.datatransfer.DataFlavor
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -26,20 +27,22 @@ class PopupTest {
     @TempDir
     lateinit var directory: Path
 
-    private class FakeClipboard : DesktopClipboard {
+    /** Counts what [clipboard] is asked for. */
+    private class CountingClipboard(private val clipboard: DesktopClipboard) : DesktopClipboard by clipboard {
         @Volatile
         var copies = 0
 
         @Volatile
         var offers = 0
 
-        override fun put(text: CharArray, secret: Boolean): Outcome<Unit, ClipboardBusy> = Unit.ok().also { copies++ }
-        override fun clearOwn(): Outcome<Unit, ClipboardBusy> = Unit.ok()
-        override fun hold() = Unit
-        override fun offerAgain() = true.also { offers++ }
+        override fun put(text: CharArray, secret: Boolean): Outcome<Unit, ClipboardBusy> =
+            clipboard.put(text, secret).also { copies++ }
+
+        override fun offerAgain() = clipboard.offerAgain().also { offers++ }
     }
 
-    private val clipboard = FakeClipboard()
+    private val system = FakeAwtClipboard()
+    private val clipboard = CountingClipboard(AwtClipboard(system))
     private val app by lazy { DesktopFixture(directory, ::clipboard) }
     private val popup get() = app.popup
 
@@ -49,8 +52,8 @@ class PopupTest {
     private fun onUi(block: () -> Unit) = EventQueue.invokeAndWait(block)
 
     /** Leaves the popup open, with the focus for good, and with the PIN remembered when [withPin]. */
-    private fun open(withPin: Boolean = false) {
-        app.setUp(listOf("personal/example.com"))
+    private fun open(withPin: Boolean = false, clipboardSeconds: Int = 45) {
+        app.setUp(listOf("personal/example.com"), clipboardSeconds = clipboardSeconds)
         val desktop = app.start(copiesNeedFocus = true)
         until("the app is ready") { desktop.state is AppState.Ready }
         show()
@@ -73,9 +76,11 @@ class PopupTest {
     private fun appear() {
         popup.onScreen(true)
         popup.onFocusGained()
+        popup.onKeys(true)
     }
 
     private fun leave() {
+        popup.onKeys(false)
         popup.onScreen(false)
         popup.onFocusLost()
     }
@@ -230,6 +235,123 @@ class PopupTest {
         }
 
         assertTrue(popup.isVisible)
+    }
+
+    @Test
+    fun `a copy survives that the clipboard is taken before it hears that the focus is gone`() {
+        open(withPin = true)
+        val _ = waitWithCopy()
+        system.takenByAnother()
+
+        onUi { popup.show() }
+        settle()
+        onUi { popup.onScreen(false) }
+        until("it is visible") { popup.isVisible }
+        // The focus flickers when a window appears.
+        onUi {
+            appear()
+            system.takenByAnother()
+            popup.onFocusLost()
+            popup.onFocusGained()
+        }
+
+        assertEquals("password", system.text())
+        val own = checkNotNull(system.native)
+        Thread.sleep(300)
+        // Others have it now, so it is no longer kept.
+        onUi { system.takenByAnother() }
+        assertFails { own.getTransferData(DataFlavor.stringFlavor) }
+    }
+
+    @Test
+    fun `a new copy survives that the clipboard is taken just after it`() {
+        open(withPin = true)
+        choose()
+        until("it is copied") { system.text() == "password" && app.phase == QuickPhase.Searching }
+        onUi {
+            assertTrue(popup.isVisible)
+            system.takenByAnother()
+            popup.onFocusLost()
+            popup.onFocusGained()
+        }
+
+        assertEquals("password", system.text())
+        until("it is closed") { !popup.isVisible }
+    }
+
+    @Test
+    fun `a copy that waits is wiped when its time runs out, also when another program has the clipboard`() {
+        open(withPin = true, clipboardSeconds = 5)
+        val _ = waitWithCopy()
+        val own = checkNotNull(system.native)
+        system.takenByAnother()
+        assertEquals("password", own.getTransferData(DataFlavor.stringFlavor))
+
+        until("it is closed") { !popup.isVisible }
+
+        assertFails { own.getTransferData(DataFlavor.stringFlavor) }
+    }
+
+    @Test
+    fun `a copy that waits is wiped when it is closed`() {
+        open(withPin = true)
+        val _ = waitWithCopy()
+        val own = checkNotNull(system.native)
+        system.takenByAnother()
+
+        onUi { popup.hide() }
+
+        assertFails { own.getTransferData(DataFlavor.stringFlavor) }
+    }
+
+    @Test
+    fun `a window that has the focus but gets no keys is shown again, and then replaced`() {
+        open()
+        onUi { popup.hide(); leave(); popup.show() }
+        repeat(2) { round ->
+            until("it is visible in round $round") { popup.isVisible }
+            assertEquals(0, popup.replacements)
+            onUi { popup.onScreen(true); popup.onFocusGained() }
+            until("it is hidden in round $round") { !popup.isVisible }
+            onUi { popup.onScreen(false) }
+        }
+
+        until("there is another one") { popup.isVisible && popup.replacements == 1 }
+        onUi { appear() }
+        Thread.sleep(600)
+        assertTrue(popup.isVisible)
+        assertEquals(1, popup.replacements)
+    }
+
+    @Test
+    fun `keys that are gone for a moment are no reason to show it again`() {
+        open()
+        onUi { popup.show(); popup.onKeys(false) }
+        Thread.sleep(50)
+        onUi { popup.onKeys(true) }
+        repeat(40) {
+            onUi { assertTrue(popup.isVisible) }
+            Thread.sleep(10)
+        }
+    }
+
+    @Test
+    fun `asked for again after a window that never got on the screen, it tries again`() {
+        open()
+        onUi { popup.hide(); leave(); popup.show() }
+        until("it is visible") { popup.isVisible }
+
+        // Longer than it waits for that, twice.
+        Thread.sleep(11_000)
+        assertTrue(popup.isVisible)
+        onUi { popup.onScreen(true) }
+
+        onUi { popup.show() }
+
+        Thread.sleep(300)
+        assertFalse(popup.isVisible)
+        onUi { popup.onScreen(false) }
+        until("it is visible again") { popup.isVisible }
     }
 
     /** Copies while the focus is elsewhere, and returns when that will be cleared. */

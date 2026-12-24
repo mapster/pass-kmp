@@ -18,8 +18,8 @@ import java.io.IOException
 /** A [SystemClipboard] for a system that may only pass on what is copied while the app has the focus. */
 interface DesktopClipboard : SystemClipboard {
     /**
-     * Keeps what [put] put there last for [offerAgain], until it is cleared or replaced, also when another program
-     * takes the clipboard before that. Does nothing when one has already.
+     * Keeps what [put] put there last for [offerAgain], until [release], or until it is cleared or replaced, also when
+     * another program takes the clipboard before that. Does nothing when one has already.
      */
     fun hold()
 
@@ -28,6 +28,9 @@ interface DesktopClipboard : SystemClipboard {
      * what another program has copied since. Returns false when the text is gone, or the clipboard is busy.
      */
     fun offerAgain(): Boolean
+
+    /** Ends [hold]. The text is wiped now if another program has the clipboard, and otherwise when one takes it. */
+    fun release()
 }
 
 /**
@@ -79,7 +82,7 @@ class AwtClipboard(
 
     @Synchronized
     override fun hold() {
-        last?.isHeld = true
+        last?.hold()
     }
 
     @Synchronized
@@ -87,6 +90,11 @@ class AwtClipboard(
         // As a new one, since AWT may be about to tell this one that it was replaced.
         val again = last?.copy() ?: return false
         return replaceWith(again) is Outcome.Ok
+    }
+
+    @Synchronized
+    override fun release() {
+        last?.release()
     }
 
     private fun replaceWith(next: SecretText): Outcome<Unit, ClipboardBusy> {
@@ -114,14 +122,25 @@ class AwtClipboard(
             private set
 
         /** Whether it is kept when it is no longer on the clipboard. */
-        @Volatile
-        var isHeld: Boolean = false
+        private var isHeld = false
 
         private var wiped = false
 
-        /** The same text, or null when that is wiped. */
         @Synchronized
-        fun copy(): SecretText? = if (wiped) null else SecretText(text.copyOf(), secret)
+        fun hold() {
+            isHeld = true
+        }
+
+        @Synchronized
+        fun release() {
+            isHeld = false
+            if (!isOnClipboard) wipe()
+        }
+
+        /** The same text, held if this is, or null when that is wiped. */
+        @Synchronized
+        fun copy(): SecretText? =
+            if (wiped) null else SecretText(text.copyOf(), secret).also { it.isHeld = isHeld }
 
         @Synchronized
         fun wipe() {
@@ -129,6 +148,7 @@ class AwtClipboard(
             wiped = true
         }
 
+        @Synchronized
         override fun lostOwnership(clipboard: Clipboard, contents: Transferable) {
             isOnClipboard = false
             if (!isHeld) wipe()
