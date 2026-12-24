@@ -1,10 +1,17 @@
 package no.rosbach.pass.app.text
 
+import no.rosbach.pass.app.AppPaths
+import no.rosbach.pass.app.Settings
+import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.store.KeyWarning
+import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.errors.*
+import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.keys.SubkeyUsage.AUTHENTICATION
 import no.rosbach.pass.crypto.keys.SubkeyUsage.ENCRYPTION
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.reflect.KClass
@@ -12,10 +19,14 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 class MessagesTest {
+    @TempDir
+    lateinit var directory: Path
+
     private val fingerprint = Fingerprint("0123456789ABCDEF0123456789ABCDEF01234567")
     private val expiry = Instant.parse("2026-12-01T12:00:00Z")
 
@@ -119,15 +130,16 @@ class MessagesTest {
     }
 
     @Test
-    fun `an expired key says when, and what to do`() {
+    fun `an expired key says whose it is, when, and what to do`() {
         assertEquals(
-            "Your encryption subkey expired on 2026-12-01. Renew it and commit the new public key to .gpg-identities/.",
-            KeyWarning.Expired("test@example.invalid", ENCRYPTION, expiry).message(ZoneOffset.UTC),
+            "The encryption subkey of alice@example.com expired on 2026-12-01. Renew it and commit the new public key to " +
+                ".gpg-identities/.",
+            KeyWarning.Expired("alice@example.com", ENCRYPTION, expiry).message(ZoneOffset.UTC),
         )
         assertEquals(
-            "Your authentication subkey expires on 2026-12-01. Renew it and commit the new public key to " +
-                ".gpg-identities/.",
-            KeyWarning.ExpiresSoon("test@example.invalid", AUTHENTICATION, expiry, 30).message(ZoneOffset.UTC),
+            "The authentication subkey of alice@example.com expires on 2026-12-01. Renew it and commit the new public " +
+                "key to .gpg-identities/.",
+            KeyWarning.ExpiresSoon("alice@example.com", AUTHENTICATION, expiry, 30).message(ZoneOffset.UTC),
         )
     }
 
@@ -136,6 +148,36 @@ class MessagesTest {
         val warning = KeyWarning.Expired("test@example.invalid", ENCRYPTION, Instant.parse("2026-12-01T23:30:00Z"))
         assertContains(warning.message(ZoneId.of("Europe/Oslo")), "2026-12-02")
         assertContains(warning.message(ZoneId.of("America/New_York")), "2026-12-01")
+    }
+
+    @Test
+    fun `details are sentences`() {
+        assertEquals(
+            "Git failed (log in). No card has been chosen in the settings.",
+            GitIoFailure("log in", "no card has been chosen in the settings").message(),
+        )
+        assertEquals("The store can't be synced. There is no repository.", NotAClone("There is no repository.").message())
+    }
+
+    @Test
+    fun `what a server says keeps its letters, since it can start with a name`() {
+        assertEquals(
+            "The server refused the request: ssh://git@example.com/store.git: no access.",
+            RemoteRejected("ssh://git@example.com/store.git: no access").message(),
+        )
+        assertEquals("The server refused the request.", RemoteRejected("").message())
+    }
+
+    @Test
+    fun `a setting that is out of range keeps its name`() {
+        val settings = SettingsFile.open(AppPaths(directory)).throwIfError()
+        for ([name, change] in listOf<Pair<String, (Settings) -> Settings>>(
+            "pinIdleMinutes" to { it.copy(pinIdleMinutes = 0) },
+            "trustedKeys" to { it.copy(trustedKeys = setOf("x")) },
+        )) {
+            val error = assertIs<Outcome.Err<AppFileUnusable>>(settings.update(change)).error
+            assertContains(error.message(), ". The setting $name ")
+        }
     }
 
     @Test

@@ -127,7 +127,10 @@ fun RemoteError.message(): String = when (this) {
         "${host.forDisplay()} doesn't accept the SSH key on this YubiKey. Add the key there and try again."
     is AuthenticationTimedOut ->
         "${host.forDisplay()} stopped waiting for the login. Try again, and be quicker with the PIN or the touch."
-    is RemoteRejected -> "The server refused the request. ${detail.sentence()}"
+    // Not a sentence of its own, since what a server says can start with a URL or the name of a hook.
+    is RemoteRejected ->
+        if (detail.isBlank()) "The server refused the request."
+        else "The server refused the request: ${detail.forDisplay().withFullStop()}"
 }
 
 fun CloneError.message(): String = when (this) {
@@ -204,8 +207,10 @@ fun KeyWarning.message(zone: ZoneId = ZoneId.systemDefault()): String = when (th
     is KeyWarning.Revoked ->
         "The ${usage.label} subkey of ${recipient.forDisplay()} was revoked. Commit a new public key to " +
             ".gpg-identities/."
-    is KeyWarning.Expired -> "Your ${usage.label} subkey expired on ${at.date(zone)}. $RENEW"
-    is KeyWarning.ExpiresSoon -> "Your ${usage.label} subkey expires on ${at.date(zone)}. $RENEW"
+    is KeyWarning.Expired ->
+        "The ${usage.label} subkey of ${recipient.forDisplay()} expired on ${at.date(zone)}. $RENEW"
+    is KeyWarning.ExpiresSoon ->
+        "The ${usage.label} subkey of ${recipient.forDisplay()} expires on ${at.date(zone)}. $RENEW"
 }
 
 private const val RENEW = "Renew it and commit the new public key to .gpg-identities/."
@@ -221,8 +226,13 @@ private fun Instant.date(zone: ZoneId): String = toJavaInstant().atZone(zone).to
 private fun address(host: String, port: Int): String =
     host.forDisplay() + if (port == SSH_PORT) "" else " (port $port)"
 
-/** For the details of an error, some of which already end as a sentence. */
-private fun String.sentence(): String = forDisplay().let { if (it.endsWith('.')) it else "$it." }
+/**
+ * For the details of an error, some of which are sentences already. Not for one that can start with a name in lower
+ * case, which must stay as it is.
+ */
+private fun String.sentence(): String = forDisplay().replaceFirstChar { it.uppercaseChar() }.withFullStop()
+
+private fun String.withFullStop(): String = if (endsWith('.')) this else "$this."
 
 /** A server can name as many as it likes. */
 private fun List<String>.shortList(separator: String): String {

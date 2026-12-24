@@ -18,6 +18,7 @@ import kotlin.test.assertNull
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -25,8 +26,11 @@ import kotlin.time.Instant
 class SecretClipboardTest {
     private val scheduler = TestCoroutineScheduler()
     private val scope = CoroutineScope(StandardTestDispatcher(scheduler))
+    /** How far the clock is from the time that the delays go by. */
+    private var clockOffset = Duration.ZERO
     private val clock = object : Clock {
-        override fun now(): Instant = Instant.fromEpochSeconds(1_800_000_000) + scheduler.currentTime.milliseconds
+        override fun now(): Instant =
+            Instant.fromEpochSeconds(1_800_000_000) + scheduler.currentTime.milliseconds + clockOffset
     }
     private val system = FakeClipboard()
     private val settings = MutableStateFlow(Settings())
@@ -85,6 +89,34 @@ class SecretClipboardTest {
         settings.value = Settings(clipboardSeconds = 100)
 
         pass(10.seconds)
+
+        assertNull(system.text)
+    }
+
+    @Test
+    fun `time that the computer slept counts`() {
+        copy("one")
+        pass(10.seconds)
+        clockOffset = 34.seconds
+        pass(999.milliseconds)
+        assertEquals("one", system.text)
+
+        clockOffset = 10.minutes
+        pass(1.seconds)
+
+        assertNull(system.text)
+        assertNull(clipboard.clearsAt.value)
+    }
+
+    @Test
+    fun `a clock that is set back doesn't keep it longer`() {
+        copy("one")
+        pass(10.seconds)
+        clockOffset = -(10.minutes)
+
+        pass(34.seconds)
+        assertEquals("one", system.text)
+        pass(1.seconds)
 
         assertNull(system.text)
     }

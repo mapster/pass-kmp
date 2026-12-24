@@ -30,7 +30,7 @@ data class Settings(
 ) {
     /** What is wrong with these settings, without quoting them, or null when they can be used. */
     internal fun problem(): String? = when {
-        !trustedKeys.all(::isFingerprint) -> "trustedKeys has a key that isn't a fingerprint"
+        !trustedKeys.all(::isFingerprint) -> "the setting trustedKeys has a key that isn't a fingerprint"
         else -> outOfRange("pinIdleMinutes", pinIdleMinutes, PIN_IDLE_MINUTES)
             ?: outOfRange("clipboardSeconds", clipboardSeconds, CLIPBOARD_SECONDS)
             ?: outOfRange("expiryWarningDays", expiryWarningDays, EXPIRY_WARNING_DAYS)
@@ -44,7 +44,7 @@ data class Settings(
         val SYNC_AFTER_MINUTES: IntRange = 1..1440
 
         private fun outOfRange(name: String, value: Int, range: IntRange): String? =
-            if (value in range) null else "$name must be from ${range.first} to ${range.last}"
+            if (value in range) null else "the setting $name must be from ${range.first} to ${range.last}"
 
         private fun isFingerprint(hex: String): Boolean = try {
             Fingerprint(hex).hex == hex

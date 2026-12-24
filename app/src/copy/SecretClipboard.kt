@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.err
@@ -34,6 +35,9 @@ interface SystemClipboard {
 /**
  * Copies to [system], and clears it when [Settings.clipboardSeconds] have passed, whether or not the text was a secret.
  * What another program has copied since is left alone. Can be used from several threads.
+ *
+ * The time is up when either the clock or the running time of the computer says so. The clock counts the time that the
+ * computer slept, and is looked at every second. A clock that is set back doesn't keep the text for longer.
  *
  * The clearing runs in [scope]. When that is cancelled, only [clearNow] and [close] clear.
  */
@@ -76,9 +80,11 @@ class SecretClipboard(
 
     private fun clearAfter(time: Duration) {
         timer?.cancel()
-        mutableClearsAt.value = clock.now() + time
+        val end = clock.now() + time
+        mutableClearsAt.value = end
         timer = scope.launch {
-            delay(time)
+            // Delays don't count the time that the computer sleeps.
+            val _ = withTimeoutOrNull(time) { while (clock.now() < end) delay(CLOCK_INTERVAL) }
             timeIsUp(coroutineContext.job)
         }
     }
@@ -94,5 +100,6 @@ class SecretClipboard(
 
     private companion object {
         val RETRY_INTERVAL = 1.seconds
+        val CLOCK_INTERVAL = 1.seconds
     }
 }
