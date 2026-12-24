@@ -157,6 +157,8 @@ class CommandsTest {
 
     @Test
     fun `the longest path that is taken works`() {
+        // `ClientTest` in `quick` has the same number.
+        assertEquals(102, MAX_SOCKET_PATH_BYTES)
         val room = MAX_SOCKET_PATH_BYTES - "$directory//passkmp.sock".length
         fun socketIn(length: Int) = directory.resolve("x".repeat(length)).resolve("passkmp.sock")
         open += CommandServer(socketIn(room), received::add)

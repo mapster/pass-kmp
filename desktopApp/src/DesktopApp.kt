@@ -174,7 +174,8 @@ class DesktopApp(
         }
         if (next is AppState.Ready) makeModels(next, checkNotNull(secrets))
         state = next
-        LOG.info("The app is {}", next::class.simpleName)
+        if (next is AppState.Broken) LOG.warn("The app can't start: {}", next.error::class.simpleName)
+        else LOG.debug("The app is {}", next::class.simpleName)
         if (next != AppState.Starting && isPopupWanted) {
             isPopupWanted = false
             openPopup()

@@ -33,16 +33,16 @@ import platform.posix.strerror
 fun main(args: Array<String>) {
     val request = Request.of(args.toList()) ?: fail(2, "Usage: passkmp [--quick | --background]")
     val env = { name: String -> getenv(name)?.toKString() }
+    val socket = findSocket(env, ::homeDirectory, ::currentDirectory)
+    socket.problem()?.let { fail(1, it) }
     if (request.wire != null) {
-        val socket = socketPath(env, ::homeDirectory, ::currentDirectory)
-        when (send(socket, request.wire)) {
+        when (send(socket.path, request.wire)) {
             Delivery.SENT -> return
             Delivery.NOBODY_LISTENS -> {}
-            Delivery.NO_ANSWER -> fail(1, "The app is running, but doesn't answer on $socket")
-            Delivery.PATH_TOO_LONG -> fail(1, "The path is too long for a socket: $socket")
+            Delivery.NO_ANSWER -> fail(1, "The app is running, but doesn't answer on ${socket.path}")
         }
     }
-    val executable = resolved("/proc/self/exe") ?: fail(1, "Can't find where this command is: ${error()}")
+    val executable = resolved("/proc/self/exe") ?: fail(1, "Can't find where this command is: ${errnoText()}")
     become(appPath(env, executable), executable, args)
 }
 
@@ -53,7 +53,7 @@ private fun become(app: String, executable: String, args: Array<String>): Nothin
     if (resolved(app) == executable) fail(1, "PASSKMP_APP is this command itself, and not the app: $app")
     val line = listOf(app, *args).map { it.cstr.ptr } + null
     execv(app, allocArrayOf(line))
-    fail(1, "Can't start the app at $app: ${error()}")
+    fail(1, "Can't start the app at $app: ${errnoText()}")
 }
 
 /** As Java finds it: that of the account, whatever `HOME` is, unless the account has none. */
@@ -64,7 +64,7 @@ private fun homeDirectory(): String =
 @OptIn(ExperimentalForeignApi::class)
 private fun currentDirectory(): String = memScoped {
     getcwd(allocArray<ByteVar>(PATH_MAX), PATH_MAX.convert())?.toKString()
-        ?: fail(1, "Can't find the current directory: ${error()}")
+        ?: fail(1, "Can't find the current directory: ${errnoText()}")
 }
 
 /** The path without links in it, or null when there is nothing there. */
@@ -72,7 +72,7 @@ private fun currentDirectory(): String = memScoped {
 private fun resolved(path: String): String? = memScoped { realpath(path, allocArray<ByteVar>(PATH_MAX))?.toKString() }
 
 @OptIn(ExperimentalForeignApi::class)
-private fun error(): String = strerror(errno)?.toKString() ?: "error $errno"
+private fun errnoText(): String = strerror(errno)?.toKString() ?: "error $errno"
 
 @OptIn(ExperimentalForeignApi::class)
 private fun fail(code: Int, message: String): Nothing {

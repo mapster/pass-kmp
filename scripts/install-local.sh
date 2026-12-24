@@ -55,6 +55,15 @@ is_there() {
 }
 
 check_target() {
+    local cut_off
+    if ! is_there "$lib"; then
+        for cut_off in "$prefix"/lib/.passkmp.*/old; do
+            [[ ! -f "$cut_off/$marker" ]] ||
+                fail "An update was cut off, or is still going on. Nothing was changed.
+If none is going on, run this first:
+mv '$cut_off' '$lib'"
+        done
+    fi
     if is_there "$lib" && [[ -L "$lib" || ! -f "$lib/$marker" ]]; then
         fail "$lib is there, and this script didn't make it. Nothing was changed."
     fi
@@ -94,15 +103,17 @@ find_jdk() {
         echo "$JAVA_HOME"
         return
     fi
-    # The build above has downloaded it, if it wasn't there. The newest one, by its name.
-    while IFS= read -r home; do
-        # The one from JetBrains is for hot reload.
-        if is_jdk_25 "$home" && ! grep -q '^IMPLEMENTOR="JetBrains' "$home/release"; then
-            echo "$home"
-            return
-        fi
-    done < <(printf '%s\n' "$cache"/extract.cache/*/* "$cache"/extract.cache/*/*/Contents/Home | sort -r)
-    return 1
+    # The build above has downloaded it, if it wasn't there. The newest one, with its version in front to sort by.
+    home="$(
+        for home in "$cache"/extract.cache/*/* "$cache"/extract.cache/*/*/Contents/Home; do
+            # The one from JetBrains is for hot reload.
+            if is_jdk_25 "$home" && ! grep -q '^IMPLEMENTOR="JetBrains' "$home/release"; then
+                echo "$(sed -n 's/^JAVA_VERSION="\(.*\)"$/\1/p' "$home/release") $home"
+            fi
+        done | sort -V | tail -n 1
+    )"
+    [[ -n "$home" ]] || return 1
+    echo "${home#* }"
 }
 jdk="$(find_jdk)" || fail "Found no JDK 25 with jpackage, neither in JAVA_HOME nor in $cache/extract.cache.
 Set JAVA_HOME to one."
@@ -123,14 +134,17 @@ trap 'exit 143' TERM
 mkdir -p -- "$prefix/lib" "$prefix/bin"
 # Next to where it goes, so that moving it there only changes its name.
 staging="$(mktemp -d "$prefix/lib/.passkmp.XXXXXXXXXX")"
-mkdir -- "$staging/input" "$staging/image"
-cp -- "$jar" "$staging/input/passkmp.jar"
+mkdir -- "$staging/unpacked" "$staging/image"
+# The executable jar has the classes and resources of desktopApp twice: as they are, and in its own jar among the
+# libraries. Logback complains about its configuration then. So this takes the libraries, which are all of the app.
+(cd "$staging/unpacked" && "$jdk/bin/jar" --extract --file "$jar" BOOT-INF/lib)
 
 # What jdeps finds for the app and its libraries, and what they only look up by name. Without java.rmi, there is no SSH.
 modules=java.base,java.desktop,java.smartcardio,java.naming,java.logging,java.management,java.xml,java.rmi
 modules+=,jdk.unsupported,jdk.crypto.ec,jdk.security.auth
 "$jdk/bin/jpackage" --type app-image --name passkmp-app \
-    --input "$staging/input" --main-jar passkmp.jar --dest "$staging/image" --temp "$staging/temp" \
+    --input "$staging/unpacked/BOOT-INF/lib" --main-jar desktopApp-jvm.jar --main-class no.rosbach.pass.MainKt \
+    --dest "$staging/image" --temp "$staging/temp" \
     --add-modules "$modules" --java-options --enable-native-access=ALL-UNNAMED
 
 if [[ "$os" == Linux ]]; then
@@ -150,15 +164,20 @@ fi
 # Again, as the build took a while.
 check_target
 
+# Also from an installation that was replaced before, whose files have been moved and are gone.
 is_running() {
-    local process
+    local process program libs
+    libs="$(cd -P "$prefix/lib" && pwd)"
     for process in /proc/[0-9]*/exe; do
-        [[ "$(readlink -- "$process" 2> /dev/null)" != "$(realpath -- "$launcher")" ]] || return 0
+        program="$(readlink -- "$process" 2> /dev/null)" || continue
+        program="${program% (deleted)}"
+        [[ "$program" != "$libs"/passkmp/bin/passkmp-app && "$program" != "$libs"/.passkmp.*/old/bin/passkmp-app ]] ||
+            return 0
     done
     return 1
 }
 restart=
-if [[ "$os" == Linux && -f "$launcher" ]] && is_running; then restart=yes; fi
+if [[ "$os" == Linux ]] && is_running; then restart=yes; fi
 
 undo() {
     # Only here if something below failed. The command is moved last, so it is still the old one.
@@ -196,7 +215,7 @@ EOF
     fi
     if [[ -n "$restart" ]]; then
         echo
-        echo "The app is still running from the old installation. Quit it with Ctrl+Q, and start it again."
+        echo "The app is still running from an old installation. Quit it with Ctrl+Q, and start it again."
     fi
 else
     echo

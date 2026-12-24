@@ -46,16 +46,40 @@ enum class Request(val wire: String?) {
     }
 }
 
+/** The [path] where the app listens. [decidedBy] is the variable, or else the directory, that it comes from. */
+class AppSocket(val path: String, private val decidedBy: String) {
+    /** Says what is wrong when the app can't listen there, or returns null. */
+    fun problem(): String? {
+        val length = path.encodeToByteArray().size
+        if (length <= MAX_SOCKET_PATH_BYTES) return null
+        return "$decidedBy makes the path of the socket too long: $length bytes, and at most $MAX_SOCKET_PATH_BYTES\n" +
+            path
+    }
+}
+
+/**
+ * What the app takes. `ipc/Commands.kt` in `desktopApp` has the same number, and the reason: Java on macOS. Linux
+ * itself takes 107, but an app that is started for a path between the two can't listen, and would never get a command.
+ */
+private const val MAX_SOCKET_PATH_BYTES = 102
+
 /**
  * Where the app listens, by the rules of `DesktopPaths.socket` in `desktopApp` for Linux. [home] is the user's home
  * directory, and [directory] the current one.
  */
-fun socketPath(env: (String) -> String?, home: () -> String, directory: () -> String): String {
-    val own = env.path("PASSKMP_HOME")?.let { if (it.startsWith("/")) it else "${directory()}/$it" }
-    val parent = own
-        ?: env.xdg("XDG_RUNTIME_DIR")
-        ?: "${env.xdg("XDG_DATA_HOME") ?: "${home()}/.local/share"}/passkmp"
-    return "${parent.trimEnd('/')}/passkmp.sock"
+fun findSocket(env: (String) -> String?, home: () -> String, directory: () -> String): AppSocket {
+    env.path("PASSKMP_HOME")?.let {
+        return socketIn(if (it.startsWith("/")) it else "${directory()}/$it", "PASSKMP_HOME")
+    }
+    env.xdg("XDG_RUNTIME_DIR")?.let { return socketIn(it, "XDG_RUNTIME_DIR") }
+    env.xdg("XDG_DATA_HOME")?.let { return socketIn("$it/passkmp", "XDG_DATA_HOME") }
+    return socketIn("${home()}/.local/share/passkmp", "The home directory")
+}
+
+/** Without the slashes that `Path` in Java leaves out too, so that both find the same length. */
+private fun socketIn(directory: String, decidedBy: String): AppSocket {
+    val names = "$directory/passkmp.sock".split('/').filter { it.isNotEmpty() }
+    return AppSocket(names.joinToString("/", prefix = "/"), decidedBy)
 }
 
 /** `$PASSKMP_APP`, or where `scripts/install-local.sh` puts the app, seen from [executable], which is no link. */
@@ -74,13 +98,15 @@ enum class Delivery {
 
     /** Something listens, but takes nothing. */
     NO_ANSWER,
-    PATH_TOO_LONG,
 }
 
-/** Sends [command] to the app that listens at [socket]. It takes two seconds at most, and makes no file. */
+/**
+ * Sends [command] to the app that listens at [socket], which must be a path that fits in an address. It takes two
+ * seconds at most, and makes no file.
+ */
 @OptIn(ExperimentalForeignApi::class)
 fun send(socket: String, command: String): Delivery = memScoped {
-    val [address, size] = addressOf(socket) ?: return Delivery.PATH_TOO_LONG
+    val [address, size] = addressOf(socket)
     val connection = socket(AF_UNIX, SOCK_STREAM or SOCK_CLOEXEC, 0)
     if (connection < 0) return Delivery.NOBODY_LISTENS
     try {
@@ -113,16 +139,16 @@ private inline fun untilDone(call: () -> Long): Long {
     }
 }
 
-/** Returns null when [path] and the zero after it have no room in an address. */
 @OptIn(ExperimentalForeignApi::class)
-internal fun MemScope.addressOf(path: String): Pair<CPointer<sockaddr>, socklen_t>? {
+internal fun MemScope.addressOf(path: String): Pair<CPointer<sockaddr>, socklen_t> {
     val bytes = path.encodeToByteArray()
+    require(bytes.size < SUN_PATH_BYTES) { "No room for a path of ${bytes.size} bytes" }
     val address = alloc<sockaddr_un>()
-    if (bytes.size >= SUN_PATH_BYTES) return null
     address.sun_family = AF_UNIX.convert()
     bytes.forEachIndexed { i, byte -> address.sun_path[i] = byte }
     address.sun_path[bytes.size] = 0
     return address.ptr.reinterpret<sockaddr>() to sizeOf<sockaddr_un>().convert()
 }
 
+/** With the zero at the end. */
 private const val SUN_PATH_BYTES = 108

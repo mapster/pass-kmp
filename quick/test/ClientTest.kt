@@ -21,6 +21,7 @@ import platform.posix.socket
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -48,14 +49,17 @@ class ClientTest {
     }
 
     private fun socket(vararg env: Pair<String, String>) =
-        socketPath(env.toMap()::get, home = { "/home/me" }, directory = { "/work" })
+        find(*env).path
+
+    private fun find(vararg env: Pair<String, String>) =
+        findSocket(env.toMap()::get, home = { "/home/me" }, directory = { "/work" })
 
     /** A server at [socket] with room for [backlog] + 1 clients that it hasn't accepted. */
     private fun listen(backlog: Int = 10): Int {
         val server = socket(AF_UNIX, SOCK_STREAM or SOCK_CLOEXEC, 0)
         open += server
         memScoped {
-            val [address, size] = checkNotNull(addressOf(socket))
+            val [address, size] = addressOf(socket)
             assertEquals(0, bind(server, address, size))
         }
         assertEquals(0, listen(server, backlog))
@@ -82,7 +86,7 @@ class ClientTest {
     fun `PASSKMP_HOME goes before everything and has nothing added`() {
         val others = arrayOf("XDG_DATA_HOME" to "/data", "XDG_RUNTIME_DIR" to "/run/me")
         assertEquals("/tmp/app/passkmp.sock", socket("PASSKMP_HOME" to "/tmp/app", *others))
-        assertEquals("/tmp/app/passkmp.sock", socket("PASSKMP_HOME" to "/tmp/app/", *others))
+        assertEquals("/tmp/app/passkmp.sock", socket("PASSKMP_HOME" to "//tmp//app/", *others))
         assertEquals("/work/app/passkmp.sock", socket("PASSKMP_HOME" to "app", *others))
     }
 
@@ -104,14 +108,33 @@ class ClientTest {
     }
 
     @Test
-    fun `a path too long for a socket is an error not cut off`() {
-        // With the zero at its end, a path has 108 bytes. The letter takes two.
-        val longest = "/" + "x".repeat(104) + "ø"
-        assertEquals(107, longest.encodeToByteArray().size)
+    fun `the longest path that is taken works`() {
+        // The letter takes two bytes.
+        val longest = "/" + "x".repeat(86) + "ø" + "/passkmp.sock"
+        assertEquals(102, longest.encodeToByteArray().size)
 
+        assertNull(AppSocket(longest, "PASSKMP_HOME").problem())
         assertEquals(Delivery.NOBODY_LISTENS, send(longest, "quick"))
-        assertEquals(Delivery.PATH_TOO_LONG, send("${longest}x", "quick"))
-        memScoped { assertNull(addressOf("${longest}x")) }
+    }
+
+    @Test
+    fun `a path too long for a socket is an error not cut off`() {
+        // 103 bytes, with what is added to each.
+        val own = "/" + "x".repeat(89)
+        val data = own.dropLast("/passkmp".length)
+
+        for ([variable, socket] in listOf(
+            "PASSKMP_HOME" to find("PASSKMP_HOME" to own),
+            "XDG_RUNTIME_DIR" to find("XDG_RUNTIME_DIR" to own),
+            "XDG_DATA_HOME" to find("XDG_DATA_HOME" to data),
+            "The home directory" to findSocket({ null }, { data.dropLast("/.local/share".length) }, { "/work" }),
+        )) {
+            assertEquals(103, socket.path.length)
+            val problem = socket.problem().orEmpty()
+            assertTrue(problem.startsWith("$variable makes the path of the socket too long: 103 bytes"), problem)
+            assertTrue("at most 102" in problem, problem)
+        }
+        assertFailsWith<IllegalArgumentException> { send("/" + "x".repeat(107), "quick") }
     }
 
     @Test

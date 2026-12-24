@@ -82,7 +82,11 @@ private const val MAX_LINE_BYTES = 16
 private const val READ_NANOS = 1_000_000_000L
 private const val FAILURE_PAUSE_MILLIS = 100L
 
-/** What Java takes, on the system with the least room. */
+/**
+ * What Java takes on the system with the least room: macOS has 104 bytes for it, and Java leaves two of them. It is the
+ * same everywhere, so that a path that works on one system works on all. `quick` has the same number in `Client.kt`,
+ * or the `passkmp` command would start an app that can't listen, again and again.
+ */
 internal const val MAX_SOCKET_PATH_BYTES = 102
 
 /**
