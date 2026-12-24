@@ -5,11 +5,13 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.UsageFile
@@ -48,6 +50,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.outputStream
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The models of the popup and of the main window, with a store of their own, and a simulated card with the PIN 123456.
@@ -171,9 +174,10 @@ internal class PopupFixture(
         card.session.withUnlockedCard(emptySet(), PinPurpose.AUTHENTICATE) { _, _ -> }
     }
 
-    override fun close() {
+    /** Waits for what goes on, which may still write a file, so that the directory can be deleted after this. */
+    override fun close() = runBlocking {
         opening.countDown()
-        scope.cancel()
+        withTimeout(10.seconds) { scope.coroutineContext.job.cancelAndJoin() }
     }
 
     private companion object {

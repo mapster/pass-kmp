@@ -6,6 +6,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -126,8 +127,12 @@ class EntryCopierTest {
         copier = EntryCopier(store, card, clipboard, usage, scope)
     }
 
+    /** Waits for what goes on, which may still write a file, before the directory is deleted. */
     @AfterTest
-    fun stop() = scope.cancel()
+    fun stop() = runBlocking {
+        scope.cancel()
+        waitUntil { scope.coroutineContext.job.isCompleted }
+    }
 
     private fun copy(name: String = FULL, field: EntryField = EntryField.PASSWORD): Deferred<Outcome<Unit, CopyError>> =
         scope.async { copier.copy(EntryName.parse(name).throwIfError(), field) }
@@ -156,6 +161,8 @@ class EntryCopierTest {
         val first = copy()
         enterPin()
         assertEquals(Unit.ok(), first.result())
+        // That is recorded in the background.
+        waitUntil { score() > 0 }
         assertTrue(card.pinCached.value)
         system.clearOwn().throwIfError()
         system.given.clear()
