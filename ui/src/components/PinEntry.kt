@@ -2,13 +2,16 @@ package no.rosbach.pass.ui.components
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.placeCursorAtEnd
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,16 +32,20 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.editableText
 import androidx.compose.ui.semantics.focused
 import androidx.compose.ui.semantics.insertTextAtCursor
 import androidx.compose.ui.semantics.isEditable
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.password
 import androidx.compose.ui.semantics.requestFocus
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setText
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import no.rosbach.pass.app.card.PinPrompt
@@ -52,9 +59,10 @@ import no.rosbach.pass.crypto.pin.PinPurpose
  * ## String exposure
  *
  * What is typed goes to the [Pin] as characters, without a `String` on the way. But Compose keeps the text of a field
- * in `String`s and buffers that can't be wiped: one for every change of the text, and those of the undo history. They are
- * let go of as soon as the PIN is sent or the field goes away, and stay in memory until they are collected. The same
- * goes for the key events, and for what an input method or an accessibility service puts in the field.
+ * in `String`s and buffers that can't be wiped: one for every change of the text, and those of the undo history. They
+ * are let go of as soon as the PIN is sent or the field goes away, and stay in memory until they are collected. The
+ * same goes for the key events, and for what an input method or an accessibility service puts in the field, or tries to
+ * put in the search field of the popup before this one has the focus.
  */
 @Composable
 fun PinEntry(prompt: PinPrompt) {
@@ -64,6 +72,15 @@ fun PinEntry(prompt: PinPrompt) {
 /** The PIN that is being typed for [prompt]. */
 internal class PinInput(val prompt: PinPrompt) {
     val text = TextFieldState()
+
+    /** Whether the field has the focus, and so gets what is typed. */
+    var isFocused by mutableStateOf(false)
+
+    /** Adds [char] at the end, for one that was typed before the field had the focus. */
+    fun type(char: Char) = text.edit {
+        append(char)
+        placeCursorAtEnd()
+    }
 
     /** Answers the prompt and empties the field. An empty field is no answer, so that does nothing. */
     fun submit() {
@@ -80,18 +97,38 @@ internal class PinInput(val prompt: PinPrompt) {
     }
 }
 
-/** As the other one, with [focus] on the field. */
+/**
+ * As the other one, with [focus] on the field. [error] is why the last PIN didn't do, and shows above it in place of
+ * the attempts that are left. [subject] says what the PIN is for.
+ */
 @Composable
-internal fun PinEntry(input: PinInput, focus: FocusRequester) = key(input) {
+internal fun PinEntry(
+    input: PinInput,
+    focus: FocusRequester,
+    error: String? = null,
+    subject: @Composable () -> Unit = {},
+) = key(input) {
     DisposableEffect(input) {
         focus.requestFocus()
-        onDispose { input.clear() }
+        onDispose {
+            input.isFocused = false
+            input.clear()
+        }
     }
     Column(
         modifier = Modifier.padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (error != null) {
+            Text(
+                text = error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
         Text(
             text = when (input.prompt.request.purpose) {
                 PinPurpose.DECRYPT -> "YubiKey PIN"
@@ -99,11 +136,17 @@ internal fun PinEntry(input: PinInput, focus: FocusRequester) = key(input) {
             },
             style = MaterialTheme.typography.titleMedium,
         )
+        subject()
         PinField(input, focus)
         val left = input.prompt.request.lastKnownRetriesLeft
-        if (left != null && left < ALL_ATTEMPTS) {
+        if (error == null && left != null && left < ALL_ATTEMPTS) {
             Text(
-                text = if (left == 1) "1 attempt left before the PIN is blocked." else "$left attempts left.",
+                text = when (left) {
+                    // It may have been unblocked since, or be another card.
+                    0 -> "The PIN was blocked the last time."
+                    1 -> "1 attempt left before the PIN is blocked."
+                    else -> "$left attempts left."
+                },
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -114,13 +157,12 @@ internal fun PinEntry(input: PinInput, focus: FocusRequester) = key(input) {
 @Composable
 private fun PinField(input: PinInput, focus: FocusRequester) {
     val colors = MaterialTheme.colorScheme
-    var isFocused by remember { mutableStateOf(false) }
     BasicSecureTextField(
         state = input.text,
         modifier = Modifier
             .width(260.dp)
             .focusRequester(focus)
-            .onFocusChanged { isFocused = it.isFocused }
+            .onFocusChanged { input.isFocused = it.isFocused }
             .onPreviewKeyEvent { event ->
                 val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
                 if (isEnter && event.type == KeyEventType.KeyDown) input.submit()
@@ -132,7 +174,7 @@ private fun PinField(input: PinInput, focus: FocusRequester) {
                 password()
                 isEditable = true
                 editableText = AnnotatedString(DOT.repeat(input.text.text.length))
-                focused = isFocused
+                focused = input.isFocused
                 requestFocus { focus.requestFocus() }
                 setText { input.type(it, replace = true) }
                 insertTextAtCursor { input.type(it, replace = false) }
@@ -141,10 +183,12 @@ private fun PinField(input: PinInput, focus: FocusRequester) {
         cursorBrush = SolidColor(colors.primary),
         onKeyboardAction = { input.submit() },
         decorator = { field ->
-            Column(
-                Modifier
-                    .border(2.dp, if (isFocused) colors.primary else colors.outline, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            Box(
+                modifier = Modifier
+                    .border(2.dp, if (input.isFocused) colors.primary else colors.outline, RoundedCornerShape(8.dp))
+                    .height(48.dp)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.CenterStart,
             ) { field() }
         },
     )

@@ -16,8 +16,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
@@ -54,12 +56,14 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.utf16CodePoint
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -80,10 +84,13 @@ import no.rosbach.pass.app.quick.QuickState
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
+import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.errors.CopyError
 import no.rosbach.pass.core.errors.FieldMissing
 import no.rosbach.pass.core.errors.OpenError
+import no.rosbach.pass.core.errors.PinBlocked
 import no.rosbach.pass.core.errors.PinEntryCancelled
+import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.search.SearchHit
 import no.rosbach.pass.core.search.profile
 import no.rosbach.pass.core.sync.SyncState
@@ -112,7 +119,10 @@ internal val LocalClock = staticCompositionLocalOf<Clock> { Clock.System }
  *
  * Enter copies the password, Shift+Enter the login, and Ctrl+Enter (⌘ on macOS) the URL. Up and Down move, and so do
  * Ctrl with P and N, or K and J. Tab goes to the next profile. Esc goes back, and calls [onClose] when there is nothing
- * to go back from.
+ * to go back from. A click on a row copies its password.
+ *
+ * From the Enter that copies until the search is back, nothing that is typed gets into the search field. It goes to the
+ * PIN field when a PIN is needed, from the first letter on, and nowhere otherwise.
  *
  * [focus] is on the field that is showing, for the search or the PIN. Those take the focus themselves when they appear,
  * but the window has to ask for it whenever it gets the focus itself.
@@ -126,31 +136,38 @@ fun QuickPopup(model: QuickSearch, onClose: () -> Unit, focus: FocusRequester) {
         snapshotFlow { query.text.text.toString() }.collect { query.send() }
     }
 
-    val prompt = (state.phase as? QuickPhase.Pin)?.prompt
-    val pin = remember(prompt) { prompt?.let(::PinInput) }
+    val pins = remember(model) { PinInputs(model) }
+    LaunchedEffect(pins) { model.state.collect { pins.follow() } }
+    val pin = pins.current?.takeIf { it.prompt === (state.phase as? QuickPhase.Pin)?.prompt }
     // Before the next key, so that none is lost between the fields. The PIN field does the same.
-    DisposableEffect(prompt == null) {
-        if (prompt == null) focus.requestFocus()
+    DisposableEffect(pin == null) {
+        if (pin == null) focus.requestFocus()
         onDispose {}
     }
 
     val isMac = LocalIsMac.current
     Surface(
         modifier = Modifier.fillMaxSize().onPreviewKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-            query.send()
-            onKey(event, model, isMac, onClose, pin)
+            if (event.type == KeyEventType.KeyUp) return@onPreviewKeyEvent false
+            val isDown = event.type == KeyEventType.KeyDown
+            if (isDown) query.send()
+            isDown && onKey(event, model, isMac, onClose, pins.follow()) || onTyped(event, model, pins.follow())
         },
         color = MaterialTheme.colorScheme.surface,
     ) {
         Column {
-            SearchField(query.text, state.profile, isEnabled = prompt == null, focus)
+            SearchField(query, state.profile, isEnabled = pin == null, isReadOnly = !state.phase.takesQuery(), focus)
             HorizontalDivider()
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 when (val phase = state.phase) {
-                    QuickPhase.Searching -> if (state.hits.isEmpty()) NothingFound(state) else HitList(state)
+                    QuickPhase.Searching -> if (state.hits.isEmpty()) NothingFound(state) else HitList(state) {
+                        query.send()
+                        model.choose(it)
+                    }
                     is QuickPhase.WaitingForCard -> CardHint(phase.reason)
-                    is QuickPhase.Pin -> if (pin != null) PinEntry(pin, focus)
+                    is QuickPhase.Pin -> if (pin != null) {
+                        PinEntry(pin, focus, phase.error?.message()) { phase.entry?.let { PinSubject(it) } }
+                    }
                     is QuickPhase.Working -> CardWorking(phase.since)
                     is QuickPhase.Failed -> CopyFailed(phase.error)
                 }
@@ -181,22 +198,61 @@ private class QueryInput(private val model: QuickSearch) {
         }
         model.search(text.text.toString())
     }
+
+    /**
+     * Undoes every change that the user makes while no query is wanted, however it is made. Keys are kept away before
+     * this, but what an input method sends is not. It goes by the model, since the screen can be a frame behind.
+     */
+    val guard = InputTransformation { if (!model.state.value.phase.takesQuery()) revertAllChanges() }
 }
+
+/** The PIN that is being typed, for the prompt that [model] shows. Used on the UI thread. */
+private class PinInputs(private val model: QuickSearch) {
+    var current by mutableStateOf<PinInput?>(null)
+        private set
+
+    /** Starts anew when the prompt is another one, maybe before its field shows, and returns [current]. */
+    @IgnorableReturnValue
+    fun follow(): PinInput? {
+        val prompt = (model.state.value.phase as? QuickPhase.Pin)?.prompt
+        if (current?.prompt !== prompt) {
+            current?.clear()
+            current = prompt?.let(::PinInput)
+        }
+        return current
+    }
+}
+
+/** Whether typing is for the search. When the PIN has just been blocked, it may be the PIN once more. */
+private fun QuickPhase.takesQuery(): Boolean =
+    this == QuickPhase.Searching || this is QuickPhase.Failed && !error.isPinBlocked()
+
+private fun CopyError.isPinBlocked() = this == PinBlocked || this is WrongPin
+
+/**
+ * Keeps what is typed from the search field when it isn't for that, and returns whether it did. A letter for [pin] that
+ * comes before the field shows is put there.
+ */
+private fun onTyped(event: KeyEvent, model: QuickSearch, pin: PinInput?): Boolean {
+    if (model.state.value.phase.takesQuery() || pin?.isFocused == true) return false
+    // On the desktop, a letter comes as an event of its own, which is neither down nor up.
+    val char = event.utf16CodePoint.toChar()
+    if (event.type == KeyEventType.Unknown && !char.isISOControl() && char != NO_CHAR) pin?.type(char)
+    return true
+}
+
+/** What AWT gives when a key has no character. */
+private const val NO_CHAR = '\uFFFF'
 
 /** Does what [event] is for, and returns whether that is something. [pin] is the PIN field, when that is showing. */
 private fun onKey(event: KeyEvent, model: QuickSearch, isMac: Boolean, onClose: () -> Unit, pin: PinInput?): Boolean {
-    // Not from what is shown, which can be a frame behind.
-    val prompt = (model.state.value.phase as? QuickPhase.Pin)?.prompt
     when (event.key) {
         Key.Escape -> if (!model.back()) onClose()
-        Key.Enter, Key.NumPadEnter -> when {
-            prompt == null -> event.field(isMac)?.let(model::choose)
-            pin?.prompt == prompt -> pin.submit()
-        }
+        Key.Enter, Key.NumPadEnter -> if (pin != null) pin.submit() else event.field(isMac)?.let(model::choose)
         // Never moves the focus.
-        Key.Tab -> if (prompt == null && event.isOnly()) model.nextProfile()
+        Key.Tab -> if (pin == null && event.isOnly()) model.nextProfile()
         else -> {
-            if (prompt != null) return false
+            if (pin != null) return false
             model.move(event.step() ?: return false)
         }
     }
@@ -223,7 +279,13 @@ private fun KeyEvent.isOnly(shift: Boolean = false, ctrl: Boolean = false, meta:
     isShiftPressed == shift && isCtrlPressed == ctrl && isMetaPressed == meta && !isAltPressed
 
 @Composable
-private fun SearchField(query: TextFieldState, profile: String?, isEnabled: Boolean, focus: FocusRequester) {
+private fun SearchField(
+    query: QueryInput,
+    profile: String?,
+    isEnabled: Boolean,
+    isReadOnly: Boolean,
+    focus: FocusRequester,
+) {
     val colors = MaterialTheme.colorScheme
     val style = MaterialTheme.typography.titleLarge
     Row(
@@ -233,19 +295,21 @@ private fun SearchField(query: TextFieldState, profile: String?, isEnabled: Bool
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BasicTextField(
-            state = query,
+            state = query.text,
             modifier = Modifier
                 .weight(1f)
                 .then(if (isEnabled) Modifier.focusRequester(focus) else Modifier)
                 .semantics { contentDescription = "Search" },
-            // So that nobody can type the PIN here while it is asked for.
+            // So that nobody can type the PIN here. Only reading leaves it the focus, without which no key gets here.
             enabled = isEnabled,
-            textStyle = style.copy(color = if (isEnabled) colors.onSurface else colors.onSurfaceVariant),
+            readOnly = isReadOnly,
+            inputTransformation = query.guard,
+            textStyle = style.copy(color = if (isEnabled && !isReadOnly) colors.onSurface else colors.onSurfaceVariant),
             lineLimits = TextFieldLineLimits.SingleLine,
             cursorBrush = SolidColor(colors.primary),
             decorator = { field ->
                 Box(contentAlignment = Alignment.CenterStart) {
-                    if (query.text.isEmpty()) Text("Search", color = colors.onSurfaceVariant, style = style)
+                    if (query.text.text.isEmpty()) Text("Search", color = colors.onSurfaceVariant, style = style)
                     field()
                 }
             },
@@ -274,16 +338,28 @@ private fun NothingFound(state: QuickState) {
 @Composable
 private fun CopyFailed(error: CopyError) = Hint(
     text = error.message(),
-    detail = (if (error is FieldMissing) "Enter copies the password." else "Enter tries again.") + " Esc goes back.",
+    detail = when {
+        error.isPinBlocked() -> "Esc goes back."
+        error is FieldMissing -> "Enter copies the password. Esc goes back."
+        else -> "Enter tries again. Esc goes back."
+    },
     color = MaterialTheme.colorScheme.error,
 )
 
+/** The entry that the PIN is for, since the search may be another one by now. */
 @Composable
-private fun HitList(state: QuickState) {
+private fun PinSubject(entry: EntryName) = EndOfText(
+    text = AnnotatedString(entry.path.forDisplay()),
+    style = MaterialTheme.typography.bodyMedium
+        .copy(color = MaterialTheme.colorScheme.onSurfaceVariant, textDirection = TextDirection.Ltr),
+)
+
+@Composable
+private fun HitList(state: QuickState, onClick: (EntryName) -> Unit) {
     val list = rememberLazyListState()
     LaunchedEffect(state.hits, state.selected) { list.showRow(state.selected, state.hits.size) }
     LazyColumn(Modifier.fillMaxSize().selectableGroup(), list) {
-        itemsIndexed(state.hits) { i, hit -> HitRow(hit, i == state.selected) }
+        itemsIndexed(state.hits) { i, hit -> HitRow(hit, i == state.selected) { onClick(hit.name) } }
     }
 }
 
@@ -302,7 +378,7 @@ private suspend fun LazyListState.showRow(index: Int, count: Int) {
 }
 
 @Composable
-private fun HitRow(hit: SearchHit, isSelected: Boolean) {
+private fun HitRow(hit: SearchHit, isSelected: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val profile = hit.name.profile
     // The indices of the matches fit this too.
@@ -315,7 +391,10 @@ private fun HitRow(hit: SearchHit, isSelected: Boolean) {
         modifier = Modifier
             .fillMaxWidth()
             .background(if (isSelected) colors.secondaryContainer else colors.surface)
-            .semantics(mergeDescendants = true) { selected = isSelected }
+            // The focus stays in the search field.
+            .focusProperties { canFocus = false }
+            .pointerHoverIcon(PointerIcon.Hand)
+            .selectable(isSelected, onClick = onClick)
             .heightIn(min = 36.dp)
             .padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -373,7 +452,7 @@ private fun EndOfText(text: AnnotatedString, style: TextStyle, modifier: Modifie
         val isWhole = text.maxIntrinsicWidth(Constraints.Infinity) <= constraints.maxWidth
         val start = if (isWhole) 0 else dotsShown.width
         val shown = text.measure(Constraints(maxWidth = (constraints.maxWidth - start).coerceAtLeast(0)))
-        layout(constraints.maxWidth, shown.height) {
+        layout((start + shown.width).coerceAtLeast(constraints.minWidth), shown.height) {
             if (!isWhole) dotsShown.place(0, 0)
             shown.place(start, 0)
         }

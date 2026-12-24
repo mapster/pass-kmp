@@ -61,10 +61,12 @@ import kotlin.io.path.writeBytes
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -100,6 +102,13 @@ class QuickSearchTest {
     @Volatile
     private var missing: CardUnavailableReason? = null
 
+    /** What opening the card waits for, and how often that was done. */
+    @Volatile
+    private var opening = CountDownLatch(0)
+
+    @Volatile
+    private var opened = 0
+
     /** Called before the card gets a command. */
     @Volatile
     private var onCommand: (ByteArray) -> Unit = {}
@@ -117,6 +126,8 @@ class QuickSearchTest {
     fun start() = runBlocking {
         settings = SettingsFile.open(paths).throwIfError()
         val connector = CardConnector {
+            opened++
+            opening.await()
             missing?.let { return@CardConnector CardUnavailable(it).err() }
             sim.open().map { transport ->
                 object : CardTransport by transport {
@@ -138,6 +149,7 @@ class QuickSearchTest {
     @AfterTest
     fun stop() {
         searching.countDown()
+        opening.countDown()
         scope.cancel()
     }
 
@@ -447,26 +459,56 @@ class QuickSearchTest {
         model.move(1)
         model.choose(EntryField.LOGIN)
         enterPin("654321")
-        settle { state.phase == QuickPhase.Failed(WrongPin(2)) }
+        settle { (state.phase as? QuickPhase.Pin)?.error == WrongPin(2) }
+        assertEquals(MAIL, (state.phase as QuickPhase.Pin).entry?.path)
+        assertEquals(2, prompt().request.lastKnownRetriesLeft)
 
+        // Nothing is asked of the card until there is another PIN.
+        val before = opened
+        giveItAChance()
         model.choose(EntryField.PASSWORD)
-        enterPin()
+        model.move(1)
+        model.search("work")
+        giveItAChance()
+        assertEquals(before, opened)
+        assertNull(card.prompt.value)
 
+        enterPin()
         awaitCopied(MAIL)
         assertEquals("me", system.text)
     }
 
     @Test
-    fun `another key than Enter after an error copies that field of the same entry`() = runBlocking {
+    fun `back after a wrong PIN returns to the same search`() = runBlocking {
+        search("mail", OTHER_MAIL, MAIL)
         model.choose(EntryField.PASSWORD)
+        enterPin("654321")
+        settle { (state.phase as? QuickPhase.Pin)?.error != null }
+        val prompt = prompt()
+
+        assertTrue(model.back())
+
+        assertEquals(QuickPhase.Searching, state.phase)
+        assertEquals(listOf(OTHER_MAIL, MAIL), names)
+        assertFalse(model.back())
+        assertWiped(submitTo(prompt))
+    }
+
+    @Test
+    fun `once the PIN is blocked there is only the message`() = runBlocking {
+        model.choose(EntryField.PASSWORD)
+        for (left in 2 downTo 1) {
+            enterPin("654321")
+            settle { (state.phase as? QuickPhase.Pin)?.error == WrongPin(left) }
+        }
         enterPin("654321")
         settle { state.phase is QuickPhase.Failed }
 
-        model.choose(EntryField.LOGIN)
-        enterPin()
+        model.choose(EntryField.PASSWORD)
 
-        settle { copied.size == 1 }
-        assertEquals("me", system.text)
+        assertIs<QuickPhase.Failed>(state.phase)
+        assertTrue(model.back())
+        assertEquals(QuickPhase.Searching, state.phase)
     }
 
     @Test
@@ -499,18 +541,26 @@ class QuickSearchTest {
     }
 
     @Test
-    fun `typing something else stops the copy`() = runBlocking {
+    fun `typing doesn't stop a copy, and isn't searched for`() = runBlocking {
         missing = NO_CARD
-        model.search("mail")
+        search("mail", OTHER_MAIL, MAIL)
         model.choose(EntryField.PASSWORD)
         settle { state.phase is QuickPhase.WaitingForCard }
 
-        model.search("mail")
+        model.search("mail1")
         giveItAChance()
-        assertIs<QuickPhase.WaitingForCard>(state.phase, "that was no change")
 
-        model.search("mai")
-        awaitSearching()
+        assertIs<QuickPhase.WaitingForCard>(state.phase)
+        assertEquals(listOf(OTHER_MAIL, MAIL), names)
+    }
+
+    @Test
+    fun `an entry can be chosen by its name, and is selected then`() = runBlocking {
+        unlock()
+        model.choose(EntryName.parse(WORK).throwIfError())
+        assertEquals(WORK, selected)
+        awaitCopied(WORK)
+        assertEquals("secret", system.text)
     }
 
     // The PIN prompt.
@@ -571,6 +621,145 @@ class QuickSearchTest {
         assertEquals(0, state.selected)
         assertNull(state.profile)
         assertEquals(emptyList(), copied)
+    }
+
+    // The PIN before the card is ready.
+
+    private fun submitTo(prompt: PinPrompt, digits: String = "123456") =
+        Pin(digits.toCharArray()).also(prompt::submit)
+
+    private fun assertWiped(pin: Pin) = assertTrue(pin.chars.all { it == '\u0000' }, "the PIN must be wiped")
+
+    /** Keeps the card from being opened until the latch is let go. */
+    private fun slowCard() = CountDownLatch(1).also { opening = it }
+
+    @Test
+    fun `the PIN is asked for at once and kept until the card is ready`() = runBlocking {
+        val ready = slowCard()
+        model.choose(EntryField.PASSWORD)
+        val phase = assertIs<QuickPhase.Pin>(state.phase)
+        val pin = submitTo(phase.prompt)
+        assertIs<QuickPhase.Working>(state.phase)
+        giveItAChance()
+        assertNull(card.prompt.value)
+        assertContentEquals("123456".toCharArray(), pin.chars)
+
+        ready.countDown()
+
+        awaitCopied(OTHER_MAIL)
+        assertWiped(pin)
+    }
+
+    @Test
+    fun `a PIN that was typed before it turns out that there is no card is wiped`() = runBlocking {
+        missing = NO_CARD
+        val ready = slowCard()
+        model.choose(EntryField.PASSWORD)
+        val first = prompt()
+        val pin = submitTo(first)
+        ready.countDown()
+        settle { state.phase is QuickPhase.WaitingForCard }
+        assertWiped(pin)
+
+        missing = null
+        scheduler.advanceTimeBy(700.milliseconds)
+        val second = prompt()
+        assertNotSame(first, second)
+        assertWiped(submitTo(first))
+        assertEquals(emptyList(), copied)
+
+        val _ = submitTo(second)
+        awaitCopied(OTHER_MAIL)
+    }
+
+    @Test
+    fun `a remembered PIN that is gone when the card comes is asked for`() = runBlocking {
+        unlock()
+        missing = NO_CARD
+        model.choose(EntryField.PASSWORD)
+        settle { state.phase is QuickPhase.WaitingForCard }
+        model.forgetPin()
+
+        missing = null
+        scheduler.advanceTimeBy(700.milliseconds)
+
+        enterPin()
+        settle { copied.size == 1 }
+    }
+
+    @Test
+    fun `a PIN for a copy that was cancelled answers no other prompt`() = runBlocking {
+        val ready = slowCard()
+        model.choose(EntryField.PASSWORD)
+        val old = prompt()
+        val pin = submitTo(old)
+        // It queues for the card behind the copy.
+        val elsewhere = useCardElsewhere()
+
+        assertTrue(model.back())
+        assertWiped(pin)
+        ready.countDown()
+
+        settle { state.phase is QuickPhase.Pin }
+        assertNotSame(old, prompt())
+        assertNull((state.phase as QuickPhase.Pin).entry)
+        assertWiped(submitTo(old))
+        giveItAChance()
+        assertFalse(elsewhere.isCompleted)
+        assertSame(card.prompt.value, prompt())
+        enterPin()
+        settle { elsewhere.isCompleted }
+        assertEquals(emptyList(), copied)
+    }
+
+    @Test
+    fun `a PIN for a copy doesn't answer a sync that asks first`() = runBlocking {
+        val ready = slowCard()
+        // Something has the card, and the sync is next.
+        val before = scope.async(Dispatchers.Default) { card.isPresent() }
+        settle { opened > 0 }
+        val elsewhere = useCardElsewhere()
+        giveItAChance()
+        assertNull(card.prompt.value)
+        model.choose(EntryField.PASSWORD)
+        val own = prompt()
+        ready.countDown()
+        settle { card.prompt.value != null }
+        assertSame(own, prompt(), "the field isn't replaced while the user types")
+
+        val _ = submitTo(own)
+
+        settle { state.phase is QuickPhase.Pin }
+        assertNotSame(own, prompt())
+        assertFalse(elsewhere.isCompleted)
+        // Cancelling the other one lets the copy go on, with its own PIN.
+        prompt().cancel()
+        awaitCopied(OTHER_MAIL)
+        assertTrue(before.isCompleted)
+        assertEquals(PinEntryCancelled.err(), elsewhere.await())
+    }
+
+    @Test
+    fun `a PIN that is kept is wiped when the app stops`() = runBlocking {
+        val ready = slowCard()
+        model.choose(EntryField.PASSWORD)
+        val pin = submitTo(prompt())
+        scope.cancel()
+        ready.countDown()
+        settle { pin.chars.all { it == '\u0000' } }
+    }
+
+    @Test
+    fun `a PIN isn't asked for when nothing is found after all`() = runBlocking {
+        searching = CountDownLatch(1)
+        model.search("work")
+        scheduler.runCurrent()
+        model.search("workzzz")
+        model.choose(EntryField.PASSWORD)
+        val pin = submitTo(prompt())
+        searching.countDown()
+        awaitSearching()
+        assertWiped(pin)
     }
 
     // Opening it again while something goes on.

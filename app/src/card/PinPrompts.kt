@@ -2,7 +2,9 @@ package no.rosbach.pass.app.card
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -10,26 +12,50 @@ import kotlinx.coroutines.withContext
 import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinProvider
 import no.rosbach.pass.crypto.pin.PinRequest
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /**
- * A PIN that is being waited for. Only the first answer counts. Answers may come from any thread, also after the
- * request has ended.
+ * A PIN that is being waited for, or soon will be. Only the first answer counts. Answers may come from any thread, also
+ * after the request has ended. [onAnswer] is called on that thread when the user has given a PIN, or won't.
  */
-class PinPrompt internal constructor(val request: PinRequest) {
+class PinPrompt internal constructor(
+    val request: PinRequest,
+    private val onAnswer: (hasPin: Boolean) -> Unit = {},
+) {
     private val answer = CompletableDeferred<Pin?>()
+
+    /** Set by the one who gets a submitted PIN, and so has to wipe it. */
+    private val taken = AtomicBoolean()
+
+    internal val isAnswered: Boolean get() = answer.isCompleted
+    internal val isTaken: Boolean get() = taken.get()
 
     /** Answers with [pin] and takes ownership of it: it is wiped here if the prompt already has an answer or is gone. */
     fun submit(pin: Pin) {
-        if (!answer.complete(pin)) pin.close()
+        if (answer.complete(pin)) onAnswer(true) else pin.close()
     }
 
     /** Answers that the user won't give a PIN. */
     fun cancel() {
-        val _ = answer.complete(null)
+        if (answer.complete(null)) onAnswer(false)
     }
 
-    /** Waits for the answer. When cancelled, it wipes a PIN that was submitted but not received. */
-    internal suspend fun await(): Pin? = try {
+    /** Ends a prompt that nobody needs any more, and wipes a PIN that was submitted before anyone waited for it. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    internal fun discard() {
+        val _ = answer.complete(null)
+        if (taken.compareAndSet(false, true)) answer.getCompleted()?.close()
+    }
+
+    /**
+     * Waits for the answer, which is null when the prompt was discarded. Call it only once. When cancelled, it wipes a
+     * PIN that was submitted but not received.
+     */
+    internal suspend fun await(): Pin? = if (taken.compareAndSet(false, true)) awaitAnswer() else null
+
+    private suspend fun awaitAnswer(): Pin? = try {
         answer.await()
     } catch (e: CancellationException) {
         cancel()
@@ -37,6 +63,14 @@ class PinPrompt internal constructor(val request: PinRequest) {
         withContext(NonCancellable) { answer.await() }?.close()
         throw e
     }
+}
+
+/**
+ * In the coroutine context of a use of the card, this gives the prompt for its PIN. The prompt may have been shown, and
+ * even answered, before the card is ready. Any other use of the card has another context, so it can't get that PIN.
+ */
+internal class PromptSource(val prompt: (PinRequest) -> PinPrompt) : AbstractCoroutineContextElement(PromptSource) {
+    companion object : CoroutineContext.Key<PromptSource>
 }
 
 /**
@@ -52,8 +86,8 @@ class PinPrompts : PinProvider {
 
     override suspend fun requestPin(request: PinRequest): Pin? {
         if (request.cachedOnly) return null
-        val shown = PinPrompt(request)
-        prompt.value = shown
+        val shown = currentCoroutineContext()[PromptSource]?.prompt(request) ?: PinPrompt(request)
+        if (!shown.isAnswered) prompt.value = shown
         return try {
             shown.await()
         } finally {

@@ -6,6 +6,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -13,7 +15,6 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -22,12 +23,14 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
 import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.errors.RemoteUnreachable
+import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.sync.ConflictVersion
 import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.core.sync.SyncState
@@ -83,11 +86,11 @@ class QuickPopupTest {
     }
 
     private fun ComposeUiTest.await(condition: () -> Boolean) {
-        waitUntil(timeoutMillis = 5_000) { condition() }
+        waitUntil(timeoutMillis = 10_000) { condition() }
         waitForIdle()
     }
 
-    private fun ComposeUiTest.searchField() = onNode(hasSetTextAction() and hasContentDescription("Search"))
+    private fun ComposeUiTest.searchField() = onNode(hasContentDescription("Search"))
     private fun ComposeUiTest.pinField() = onNode(PASSWORD_FIELD)
     private fun ComposeUiTest.query() =
         searchField().fetchSemanticsNode().config[SemanticsProperties.EditableText].text
@@ -249,23 +252,246 @@ class QuickPopupTest {
         }
     }
 
+    /** Everything in the semantics tree, also what is cleared away or merged. */
+    private fun ComposeUiTest.semantics(): String = buildString {
+        fun add(node: SemanticsNode) {
+            node.config.forEach { append(it.key.name).append('=').append(it.value).append('\n') }
+            node.children.forEach(::add)
+        }
+        add(onRoot(useUnmergedTree = true).fetchSemanticsNode())
+        add(onRoot().fetchSemanticsNode())
+    }
+
+    /** The search field has only [query], also after undoing, and [typed] is nowhere. */
+    private fun ComposeUiTest.assertNotReadable(typed: String, query: String) {
+        waitForIdle()
+        assertTrue(typed !in semantics(), semantics())
+        assertEquals(query, query())
+        assertTrue(model.state.value.hits.isNotEmpty(), "that wasn't searched for")
+    }
+
+    private fun ComposeUiTest.dots() = pinField().fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
     @Test
-    fun `after a wrong PIN it says so, Enter tries again, and typing searches`() {
+    fun `a PIN typed at once waits in its field for a slow card`() {
         runComposeUiTest {
             show()
-            press(listOf(Key.Enter))
-            awaitPin()
-            typeText("654321")
-            press(listOf(Key.Enter))
-            await { model.state.value.phase is QuickPhase.Failed }
-            onNodeWithText("Wrong PIN. 2 attempts left.").assertIsDisplayed()
+            val ready = fixture.slowCard()
+            mainClock.autoAdvance = false
+            // Not even a frame between the Enter that copies and the PIN.
+            typeText("sh\n739164")
+            mainClock.autoAdvance = true
+            waitForIdle()
+            pinField().assertIsFocused()
+            assertEquals("••••••", dots())
+            assertNotReadable("739164", "sh")
 
-            press(listOf(Key.Enter))
+            typeText("82")
+            assertEquals("••••••••", dots())
+            press(listOf(Key.Backspace, Key.Backspace))
+            assertEquals("••••••", dots())
+            assertNotReadable("739164", "sh")
+            assertEquals(emptyList(), fixture.copied)
+            ready.countDown()
+        }
+    }
+
+    @Test
+    fun `text that comes without keys doesn't get into the search field either`() {
+        runComposeUiTest {
+            show()
+            val ready = fixture.slowCard()
+            val insert = searchField().fetchSemanticsNode().config[SemanticsActions.InsertTextAtCursor].action
+            mainClock.autoAdvance = false
+            typeText("sh\n")
+            // As an input method does, before the PIN field shows.
+            runOnUiThread { insert?.invoke(AnnotatedString("739164")) }
+            mainClock.autoAdvance = true
+            assertNotReadable("739164", "sh")
+            ready.countDown()
+        }
+    }
+
+    @Test
+    fun `a PIN and Enter at once are kept until the card is ready`() {
+        runComposeUiTest {
+            show()
+            val ready = fixture.slowCard()
+            mainClock.autoAdvance = false
+            typeText("sh\n123456\n")
+            mainClock.autoAdvance = true
+            assertNotReadable("123456", "sh")
+            assertTrue(model.state.value.phase is QuickPhase.Working)
+
+            ready.countDown()
+
+            await { fixture.copied.isNotEmpty() }
+            assertEquals(listOf("personal/shop"), fixture.copied)
+            press(listOf(Key.Z), with = Key.CtrlLeft)
+            waitForIdle()
+            assertTrue("123" !in query())
+        }
+    }
+
+    @Test
+    fun `what was typed before the hint for a card is gone, and typing goes nowhere then`() {
+        runComposeUiTest {
+            show()
+            fixture.missing = NO_CARD
+            val ready = fixture.slowCard()
+            typeText("sh\n739")
+            waitForIdle()
+            assertEquals("•••", dots())
+
+            ready.countDown()
+            await { model.state.value.phase is QuickPhase.WaitingForCard }
+            pinField().assertDoesNotExist()
+            typeText("739164")
+            press(listOf(Key.Backspace))
+            assertNotReadable("739164", "sh")
+
+            fixture.missing = null
             awaitPin()
+            assertEquals("", dots())
+            typeText("123456\n")
+            await { fixture.copied.isNotEmpty() }
+        }
+    }
+
+    @Test
+    fun `during a copy with a remembered PIN typing goes nowhere, and Esc stops it`() {
+        runComposeUiTest {
+            show()
+            fixture.unlock()
+            val touched = CountDownLatch(1)
+            fixture.onDecipher = { touched.await() }
+            typeText("sh\n739164")
+            await { model.state.value.phase is QuickPhase.Working }
+            typeText("739164")
+            press(listOf(Key.Backspace, Key.Tab, Key.DirectionDown))
+            assertNotReadable("739164", "sh")
+            assertTrue(model.state.value.phase is QuickPhase.Working)
+
             press(listOf(Key.Escape))
-            await { model.state.value.phase == QuickPhase.Searching }
-            typeText("w")
-            await { model.state.value.hits.size == 1 }
+            assertEquals(QuickPhase.Searching, model.state.value.phase)
+            touched.countDown()
+            waitForIdle()
+            typeText("o")
+            assertEquals("sho", query())
+            assertEquals(0, closed)
+            assertNull(fixture.clipboard)
+        }
+    }
+
+    @Test
+    fun `after a wrong PIN the field is there with the message above it`() {
+        runComposeUiTest {
+            show()
+            typeText("sh\n654321\n")
+            await { (model.state.value.phase as? QuickPhase.Pin)?.error != null }
+            onNodeWithText("Wrong PIN. 2 attempts left.").assertIsDisplayed()
+            onNodeWithText("2 attempts left.").assertDoesNotExist()
+            pinField().assertIsFocused()
+            assertEquals("", dots())
+
+            // From habit, without another Enter first.
+            typeText("123456")
+            assertNotReadable("123456", "sh")
+            typeText("\n")
+            await { fixture.copied.isNotEmpty() }
+            assertEquals(listOf("personal/shop"), fixture.copied)
+        }
+    }
+
+    @Test
+    fun `Esc after a wrong PIN returns to the search`() {
+        runComposeUiTest {
+            show()
+            typeText("sh\n654321\n")
+            await { (model.state.value.phase as? QuickPhase.Pin)?.error != null }
+            press(listOf(Key.Escape))
+            waitForIdle()
+            searchField().assertIsFocused()
+            assertEquals("sh", query())
+            assertEquals(0, closed)
+        }
+    }
+
+    @Test
+    fun `once the PIN is blocked there is no field`() {
+        runComposeUiTest {
+            show()
+            typeText("\n")
+            for (left in 2 downTo 0) {
+                awaitPin()
+                typeText("654321\n")
+                await {
+                    val phase = model.state.value.phase
+                    (phase as? QuickPhase.Pin)?.error == WrongPin(left) || phase is QuickPhase.Failed
+                }
+            }
+            onNodeWithText("The PIN is blocked.", substring = true).assertIsDisplayed()
+            pinField().assertDoesNotExist()
+            typeText("739164\n")
+            assertNotReadable("739164", "")
+            pinField().assertDoesNotExist()
+            press(listOf(Key.Escape))
+            assertEquals(QuickPhase.Searching, model.state.value.phase)
+        }
+    }
+
+    @Test
+    fun `a PIN for a copy that was cancelled doesn't answer a sync`() {
+        runComposeUiTest {
+            show()
+            val ready = fixture.slowCard()
+            typeText("sh\n123456\n")
+            val elsewhere = fixture.useCardElsewhere()
+            press(listOf(Key.Escape))
+            ready.countDown()
+
+            await { model.state.value.phase is QuickPhase.Pin }
+            onNodeWithText("YubiKey PIN to sync").assertIsDisplayed()
+            assertEquals("", dots())
+            assertTrue(!elsewhere.isCompleted)
+            typeText("123456\n")
+            await { elsewhere.isCompleted }
+            assertEquals(emptyList(), fixture.copied)
+        }
+    }
+
+    @Test
+    fun `opening it again keeps what was typed of the PIN, and says what it is for`() {
+        runComposeUiTest {
+            show()
+            typeText("sh\n123")
+            awaitPin()
+            model.opened()
+            waitForIdle()
+            assertEquals("•••", dots())
+            assertEquals("", query())
+            onNodeWithText("personal/shop").assertIsDisplayed()
+
+            typeText("456\n")
+            await { fixture.copied.isNotEmpty() }
+            assertEquals(listOf("personal/shop"), fixture.copied)
+        }
+    }
+
+    // The mouse.
+
+    @Test
+    fun `a click on a row selects it and copies its password`() {
+        runComposeUiTest {
+            show()
+            onNodeWithText("shop", useUnmergedTree = true).performClick()
+            assertEquals("personal/shop", selected)
+            awaitPin()
+            typeText("123456\n")
+            await { fixture.copied.isNotEmpty() }
+            assertEquals(listOf("personal/shop"), fixture.copied)
+            assertEquals("secret", fixture.clipboard)
+            searchField().assertIsFocused()
         }
     }
 

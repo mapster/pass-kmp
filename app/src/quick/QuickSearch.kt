@@ -15,13 +15,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
-import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.UsageFile
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.card.PinPrompt
+import no.rosbach.pass.app.card.PromptSource
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.EntryField
 import no.rosbach.pass.app.store.KeyWarning
@@ -33,11 +33,16 @@ import no.rosbach.pass.core.errors.CardIoError
 import no.rosbach.pass.core.errors.CopyError
 import no.rosbach.pass.core.errors.FieldMissing
 import no.rosbach.pass.core.errors.OpenError
+import no.rosbach.pass.core.errors.PinBlocked
 import no.rosbach.pass.core.errors.PinEntryCancelled
+import no.rosbach.pass.core.errors.PinTooLong
+import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.search.EntrySearch
 import no.rosbach.pass.core.search.SearchHit
 import no.rosbach.pass.core.search.profile
 import no.rosbach.pass.core.sync.SyncState
+import no.rosbach.pass.crypto.pin.PinPurpose
+import no.rosbach.pass.crypto.pin.PinRequest
 import kotlin.time.Instant
 
 /**
@@ -63,8 +68,8 @@ class QuickSearch(
         Own(Request("", store.listing.value.names, settings.current.value.activeProfile)),
     )
 
-    /** The copy that [Own.isCopying] is about. One that was replaced here changes nothing any more. */
-    private var copying: Job? = null
+    /** The copy that is going on. One that was replaced here changes nothing any more. */
+    private var copying: Copying? = null
 
     private val mutableState = MutableStateFlow(currentState())
 
@@ -112,12 +117,18 @@ class QuickSearch(
     /** Only while holding [lock]. */
     private fun currentState(): QuickState {
         val own = own.value
-        val prompt = card.prompt.value
+        val copying = copying
+        val asked = copying?.prompt?.takeUnless { it.isAnswered }
+        val failure = own.failure
+        val elsewhere = promptElsewhere()
         val phase = when {
-            prompt != null -> QuickPhase.Pin(prompt)
-            own.isCopying ->
+            // Before one from elsewhere, so that the field isn't replaced under the user's fingers.
+            asked != null -> QuickPhase.Pin(asked, copying.name)
+            failure?.retry?.isAnswered == false -> QuickPhase.Pin(failure.retry, failure.name, failure.error)
+            elsewhere != null -> QuickPhase.Pin(elsewhere)
+            copying != null ->
                 copier.waitingFor.value?.let(QuickPhase::WaitingForCard) ?: QuickPhase.Working(card.busySince.value)
-            own.failure != null -> QuickPhase.Failed(own.failure.error)
+            failure != null -> QuickPhase.Failed(failure.error)
             else -> QuickPhase.Searching
         }
         val answer = own.answer
@@ -125,6 +136,10 @@ class QuickSearch(
             answer?.hits.orEmpty(), own.selectedIndex, answer?.profile, phase, store.keyWarnings.value,
         )
     }
+
+    /** A prompt that something else in the app waits for, such as a sync. Only while holding [lock]. */
+    private fun promptElsewhere(): PinPrompt? =
+        card.prompt.value?.takeUnless { it.isAnswered || it === copying?.prompt }
 
     private fun answer(request: Request): Answer {
         val inProfile = request.names.filter { it.profile == request.profile }
@@ -136,20 +151,25 @@ class QuickSearch(
     /** Everything that [state] is made of is read while holding [lock], so the last to write it has the newest. */
     private fun change(block: (Own) -> Own) = synchronized(lock) {
         own.value = block(own.value)
+        copying?.let(::followCard)
         mutableState.value = currentState()
     }
 
     /**
      * Forgets the last search, lists the entries again, and syncs in the background.
      *
-     * The popup may have been open all along, or hidden while something went on. A PIN prompt then stays, with what it
-     * is for, since the user may be typing in it. Anything else that went on is stopped: whoever opens the popup wants
-     * to search, and should not get a copy that they have forgotten about.
+     * The popup may have been open all along, or hidden while something went on. A PIN prompt that shows then stays,
+     * with the copy that it is for, since the user may be typing in it. Anything else that went on is stopped: whoever
+     * opens the popup wants to search, and should not get a copy that they have forgotten about.
      */
     fun opened() {
         synchronized(lock) {
-            if (card.prompt.value == null) stopCopying()
-            change { Own(Request("", store.listing.value.names, it.request.profile), isCopying = it.isCopying) }
+            val isAsking = state.value.phase is QuickPhase.Pin
+            if (!isAsking) stopCopying()
+            change {
+                val failure = it.failure?.takeIf { failure -> isAsking && failure.retry != null }
+                Own(Request("", store.listing.value.names, it.request.profile), failure = failure)
+            }
             mutableOpenings.value++
         }
         // When the store can't be listed, what is known is still there.
@@ -158,12 +178,12 @@ class QuickSearch(
     }
 
     /**
-     * Searches for [query], and selects the best hit. The same query as before changes nothing. Another one also stops
-     * a copy that is going on, and forgets the last error.
+     * Searches for [query], and selects the best hit. The same query as before changes nothing. Another one also
+     * forgets the last error. Does nothing while a copy goes on, or after a wrong PIN: what is typed then isn't a
+     * query.
      */
     fun search(query: String): Unit = synchronized(lock) {
-        if (query == own.value.request.query) return
-        stopCopying()
+        if (query == own.value.request.query || copying != null || own.value.failure?.retry != null) return
         change { it.searching(Request(query, it.request.names, it.request.profile)) }
     }
 
@@ -185,48 +205,117 @@ class QuickSearch(
     }
 
     /** Whether the user can choose from the list, or sees an error in its place. */
-    private fun isListShowing() = copying == null && card.prompt.value == null
+    private fun isListShowing() =
+        copying == null && own.value.failure?.retry == null && promptElsewhere() == null
 
     /**
      * Copies [field] of the selected entry. While the newest query is still being searched for, it waits for that. Does
      * nothing when nothing is found, or while a copy or a PIN prompt is going on.
      *
+     * When no PIN is remembered, it asks for that at once, without waiting for the card, and the PIN is kept until the
+     * card is ready. It is only ever used for this copy, and wiped if that ends without it. When there is no card, it
+     * is wiped too, and asked for again once there is one.
+     *
      * After an error it is about the entry that failed. [EntryField.PASSWORD], which is what Enter gives, then tries
-     * the same field again, unless the entry has no such field.
+     * the same field again, unless the entry has no such field. After a wrong PIN, only another PIN tries again, by
+     * answering the prompt. Nothing does when the PIN is blocked.
      */
     fun choose(field: EntryField): Unit = synchronized(lock) {
         val failure = own.value.failure
-        if (!isListShowing() || failure == null && own.value.isNothingFound) return
+        if (!isListShowing() || failure == null && own.value.isNothingFound || failure.isBlocked()) return
         val isRetry = failure != null && failure.error !is FieldMissing && field == EntryField.PASSWORD
-        val job = scope.launch(start = CoroutineStart.LAZY) {
-            copy(failure?.name, if (isRetry) failure.field else field, coroutineContext.job)
-        }
-        copying = job
-        change { it.copy(isCopying = true, failure = null) }
-        val _ = job.start()
+        start(failure?.name, if (isRetry) failure.field else field)
     }
 
-    /** Copies from [name], or from the entry that is selected once the search is done. */
-    private suspend fun copy(name: EntryName?, field: EntryField, job: Job) {
-        val chosen = name ?: own.first { it.isAnswered }.selected
-        val outcome = chosen?.let { copier.copy(it, field) }
+    /** Selects [name] and copies its password, as for a click on it. Only does something while the list shows. */
+    fun choose(name: EntryName): Unit = synchronized(lock) {
+        if (!isListShowing() || own.value.failure != null) return
+        change { it.selecting(name) }
+        start(name, EntryField.PASSWORD)
+    }
+
+    /** Copies from [name], or from the selected entry. [answered] is a prompt that has a PIN for it already. */
+    private fun start(name: EntryName?, field: EntryField, answered: PinPrompt? = null) {
+        val copy = Copying(name, field)
+        copy.prompt = answered ?: if (card.isPinCached()) null else newPrompt()
+        val source = PromptSource { request -> promptFor(copy, request) }
+        copy.job = scope.launch(source, CoroutineStart.LAZY) { run(copy) }
+        copying = copy
+        change { it.copy(failure = null) }
+        // However it ends, also when it never got to run.
+        val _ = copy.job.invokeOnCompletion { synchronized(lock) { copy.prompt?.discard() } }
+        val _ = copy.job.start()
+    }
+
+    private suspend fun run(copy: Copying) {
+        val name = copy.name ?: own.first { it.isAnswered }.selected
+        change {
+            copy.name = name
+            it
+        }
+        val outcome = name?.let { copier.copy(it, copy.field) }
         synchronized(lock) {
-            if (copying !== job) return
+            if (copying !== copy) return
             copying = null
+            copy.prompt?.discard()
             val error = (outcome as? Outcome.Err)?.error?.takeUnless { it == PinEntryCancelled }
-            change { it.copy(isCopying = false, failure = error?.let { e -> Failure(e, chosen, field) }) }
-            if (chosen == null || outcome !is Outcome.Ok) return
-            check(mutableCopied.tryEmit(chosen))
+            change { it.copy(failure = error?.let { e -> Failure(e, name, copy.field, retryPrompt(e)) }) }
+            if (name == null || outcome !is Outcome.Ok) return
+            check(mutableCopied.tryEmit(name))
         }
         // On its own, so that nothing which stops a copy stops this.
         scope.launch { sync.inBackground() }
     }
 
+    /** One that shows before the card asks for the PIN. */
+    private fun newPrompt() =
+        PinPrompt(PinRequest(PinPurpose.DECRYPT, card.session.lastKnownRetriesLeft)) { change { it } }
+
+    /** The prompt for a [request] by the card session, which may have a PIN already. */
+    private fun promptFor(copy: Copying, request: PinRequest): PinPrompt = synchronized(lock) {
+        change { it }
+        val shown = copy.prompt?.takeUnless { it.isTaken }
+        if (shown != null) return shown
+        // The remembered PIN is gone.
+        val prompt = PinPrompt(request) { change { it } }
+        copy.prompt = prompt
+        if (copying === copy) change { it } else prompt.discard()
+        prompt
+    }
+
+    /** While there is no card, nothing is asked for, and a PIN from before that is gone. Only while holding [lock]. */
+    private fun followCard(copy: Copying) {
+        val isWaiting = copier.waitingFor.value != null
+        if (isWaiting == copy.isWaiting) return
+        copy.isWaiting = isWaiting
+        copy.prompt?.discard()
+        copy.prompt = if (isWaiting || card.isPinCached()) null else newPrompt()
+    }
+
+    /** The prompt for another PIN after [error], if that would help. The copy starts again once it has one. */
+    private fun retryPrompt(error: CopyError): PinPrompt? {
+        val retriesLeft = when (error) {
+            is WrongPin -> error.retriesLeft.takeIf { it > 0 } ?: return null
+            PinTooLong -> card.session.lastKnownRetriesLeft
+            else -> return null
+        }
+        return PinPrompt(PinRequest(PinPurpose.DECRYPT, retriesLeft)) { hasPin -> retry(hasPin) }
+    }
+
+    private fun retry(hasPin: Boolean): Unit = synchronized(lock) {
+        val failure = own.value.failure ?: return
+        if (hasPin) start(failure.name, failure.field, failure.retry) else change { it.copy(failure = null) }
+    }
+
+    private fun Failure?.isBlocked() = this != null && (error == PinBlocked || error == WrongPin(0))
+
     /** Only while holding [lock]. What the job does after this counts for nothing. */
     private fun stopCopying() {
-        copying?.cancel()
+        val stopped = copying ?: return
         copying = null
-        change { it.copy(isCopying = false) }
+        stopped.prompt?.discard()
+        stopped.job.cancel()
+        change { it }
     }
 
     /**
@@ -234,10 +323,13 @@ class QuickSearch(
      * whoever it is for, a copy, or an error that is showing. The search stays as it is.
      */
     fun back(): Boolean = synchronized(lock) {
-        val prompt = card.prompt.value
-        if (prompt == null && copying == null && own.value.failure == null) return false
+        val phase = state.value.phase
+        val elsewhere = promptElsewhere()
+        if (elsewhere == null && copying == null && own.value.failure == null) return false
         stopCopying()
-        prompt?.cancel()
+        own.value.failure?.retry?.discard()
+        // Only when it is the one that shows, and not behind a prompt of ours.
+        if ((phase as? QuickPhase.Pin)?.prompt === elsewhere) elsewhere?.cancel()
         change { it.copy(failure = null) }
         true
     }
@@ -253,7 +345,22 @@ class QuickSearch(
     /** [profile] is null when it is gone. */
     private class Answer(val request: Request, val profile: String?, val hits: List<SearchHit>)
 
-    private data class Failure(val error: CopyError, val name: EntryName, val field: EntryField)
+    /** [retry] asks for another PIN, when that is what it takes. */
+    private data class Failure(
+        val error: CopyError,
+        val name: EntryName,
+        val field: EntryField,
+        val retry: PinPrompt?,
+    )
+
+    /** A copy from [name], which is null until the search is done. Guarded by [lock]. */
+    private class Copying(var name: EntryName?, val field: EntryField) {
+        lateinit var job: Job
+
+        /** What its PIN comes from, or null while none is needed. */
+        var prompt: PinPrompt? = null
+        var isWaiting = false
+    }
 
     /**
      * What this class itself decides about. [answer] may be to an earlier request. The selected hit is [offset] after
@@ -264,7 +371,6 @@ class QuickSearch(
         val answer: Answer? = null,
         val anchor: EntryName? = null,
         val offset: Int = 0,
-        val isCopying: Boolean = false,
         val failure: Failure? = null,
     ) {
         val isAnswered: Boolean get() = answer?.request === request
@@ -288,6 +394,12 @@ class QuickSearch(
             val moved = copy(offset = offset + by)
             if (isAnswered) return moved.settled()
             return if (anchor == null) moved.copy(offset = moved.offset.coerceAtLeast(0)) else moved
+        }
+
+        /** Keeps the selection when [name] is only among the hits of an earlier query. */
+        fun selecting(name: EntryName): Own {
+            val index = answer?.hits.orEmpty().indexOfFirst { it.name == name }
+            return if (isAnswered && index >= 0) copy(anchor = null, offset = index) else this
         }
 
         private fun settled() = copy(anchor = null, offset = selectedIndex)
@@ -320,8 +432,11 @@ sealed interface QuickPhase {
     /** It goes on by itself when a card is connected. */
     data class WaitingForCard(val reason: CardIoError) : QuickPhase
 
-    /** The prompt may be for something else in the app, such as a sync. */
-    data class Pin(val prompt: PinPrompt) : QuickPhase
+    /**
+     * The prompt may show before the card is ready. It is for copying from [entry], after [error] if there was one.
+     * [entry] is null while that is being searched for, or when it is for something else in the app, such as a sync.
+     */
+    data class Pin(val prompt: PinPrompt, val entry: EntryName? = null, val error: CopyError? = null) : QuickPhase
 
     /** [since] is when the card was last connected to, or null when it isn't in use now. */
     data class Working(val since: Instant?) : QuickPhase

@@ -38,7 +38,8 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
 
     /** The card's PIN retry counter as last reported. Null when unknown, as after an accepted PIN, which resets it. */
     @Volatile
-    private var lastKnownRetriesLeft: Int? = null
+    var lastKnownRetriesLeft: Int? = null
+        private set
 
     /**
      * Asks for the PIN, opens the card, verifies the PIN and runs [block] on [Dispatchers.IO]. The PIN comes first so

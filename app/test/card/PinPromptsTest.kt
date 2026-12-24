@@ -148,4 +148,43 @@ class PinPromptsTest {
         assertNull(prompts.pending.value)
         assertNull(answer.await())
     }
+
+    @Test
+    fun `a prompt that is discarded wipes its PIN, before and after`() = runTest {
+        val prompt = PinPrompt(request)
+        val early = pin()
+        prompt.submit(early)
+        prompt.discard()
+        assertWiped(early)
+
+        val late = pin()
+        prompt.submit(late)
+        assertWiped(late)
+        assertNull(prompt.await())
+    }
+
+    @Test
+    fun `discarding doesn't wipe a PIN that is in use`() = runTest {
+        val prompt = PinPrompt(request)
+        val pin = pin()
+        prompt.submit(pin)
+        assertSame(pin.chars, prompt.await()?.chars)
+        prompt.discard()
+        assertContentEquals("123456".toCharArray(), pin.chars)
+    }
+
+    @Test
+    fun `an answer that is there before the request is only for its own context`() = runTest {
+        val prompt = PinPrompt(request)
+        val pin = pin()
+        prompt.submit(pin)
+        val other = async { prompts.requestPin(request) }
+        runCurrent()
+        assertNotNull(prompts.pending.value)
+        other.cancelAndJoin()
+
+        val own = withContext(PromptSource { prompt }) { prompts.requestPin(request) }
+
+        assertSame(pin.chars, own?.chars)
+    }
 }

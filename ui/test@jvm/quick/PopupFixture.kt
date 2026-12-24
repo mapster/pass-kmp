@@ -2,6 +2,7 @@ package no.rosbach.pass.ui.quick
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -38,6 +39,7 @@ import no.rosbach.pass.crypto.pin.PinPurpose
 import no.rosbach.pass.git.ssh.KnownHosts
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeBytes
 
@@ -51,6 +53,12 @@ internal class PopupFixture(directory: Path) : AutoCloseable {
     @Volatile
     var missing: CardUnavailableReason? = null
 
+    @Volatile
+    private var opening = CountDownLatch(0)
+
+    /** Keeps the card from being opened until the latch is let go. */
+    fun slowCard(): CountDownLatch = CountDownLatch(1).also { opening = it }
+
     /** Called before the card decrypts. */
     @Volatile
     var onDecipher: () -> Unit = {}
@@ -63,6 +71,7 @@ internal class PopupFixture(directory: Path) : AutoCloseable {
 
     private val card = CardAccess(
         CardConnector {
+            opening.await()
             missing?.let { return@CardConnector CardUnavailable(it).err() }
             sim.open().map { transport ->
                 object : CardTransport by transport {
@@ -108,7 +117,15 @@ internal class PopupFixture(directory: Path) : AutoCloseable {
         use.await().throwIfError()
     }
 
-    override fun close() = scope.cancel()
+    /** Uses the card as a sync does that was started in the main window. */
+    fun useCardElsewhere(): Deferred<*> = scope.async {
+        card.session.withUnlockedCard(emptySet(), PinPurpose.AUTHENTICATE) { _, _ -> }
+    }
+
+    override fun close() {
+        opening.countDown()
+        scope.cancel()
+    }
 
     private companion object {
         const val DECIPHER: Byte = 0x2A
