@@ -1,0 +1,117 @@
+package no.rosbach.pass.ui.quick
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import no.rosbach.pass.app.AppPaths
+import no.rosbach.pass.app.SettingsFile
+import no.rosbach.pass.app.UsageFile
+import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.copy.EntryCopier
+import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.copy.SystemClipboard
+import no.rosbach.pass.app.quick.QuickSearch
+import no.rosbach.pass.app.store.StoreSession
+import no.rosbach.pass.app.store.StoreSync
+import no.rosbach.pass.cardsim.SimCardConnector
+import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
+import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.core.crypto.Plaintext
+import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.CardUnavailable
+import no.rosbach.pass.core.errors.CardUnavailableReason
+import no.rosbach.pass.core.map
+import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.throwIfError
+import no.rosbach.pass.crypto.PassCrypto
+import no.rosbach.pass.crypto.card.CardConnector
+import no.rosbach.pass.crypto.card.CardTransport
+import no.rosbach.pass.crypto.keys.PublicKeyring
+import no.rosbach.pass.crypto.pin.Pin
+import no.rosbach.pass.crypto.pin.PinPurpose
+import no.rosbach.pass.git.ssh.KnownHosts
+import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.io.path.createDirectories
+import kotlin.io.path.writeBytes
+
+/** A popup's model with a store of its own, which isn't a clone, and a simulated card with the PIN 123456. */
+internal class PopupFixture(directory: Path) : AutoCloseable {
+    private val scope = CoroutineScope(Dispatchers.Default)
+    private val paths = AppPaths(directory)
+    private val settings = SettingsFile.open(paths).throwIfError()
+    private val sim = SimCardConnector(SoftwareOpenPgpCard(testKey))
+
+    @Volatile
+    var missing: CardUnavailableReason? = null
+
+    /** Called before the card decrypts. */
+    @Volatile
+    var onDecipher: () -> Unit = {}
+
+    @Volatile
+    var clipboard: String? = null
+        private set
+
+    val copied = CopyOnWriteArrayList<String>()
+
+    private val card = CardAccess(
+        CardConnector {
+            missing?.let { return@CardConnector CardUnavailable(it).err() }
+            sim.open().map { transport ->
+                object : CardTransport by transport {
+                    override fun transmit(apdu: ByteArray) = run {
+                        if (apdu[1] == DECIPHER) onDecipher()
+                        transport.transmit(apdu)
+                    }
+                }
+            }
+        },
+        settings.current, scope,
+    )
+
+    lateinit var model: QuickSearch
+        private set
+
+    /** Makes the store with an entry for each of [names], and the model. */
+    fun start(names: List<String>) = runBlocking {
+        val crypto = PassCrypto(PublicKeyring.of(testKey.publicRing), setOf(testKey.primaryFingerprint), card.session)
+        val entry = Plaintext("secret\nlogin: me\nurl: example.com\n".encodeToByteArray())
+            .use { crypto.encrypt(it, listOf(testKey.recipient), allowExpired = false) }.throwIfError()
+        for (name in names) {
+            paths.store.resolve("$name.gpg").apply { parent.createDirectories() }.writeBytes(entry.bytes)
+        }
+        val knownHosts = KnownHosts(paths.knownHosts)
+        val store = StoreSession.open(paths, settings, card, knownHosts).throwIfError()
+        val system = object : SystemClipboard {
+            override fun put(text: CharArray, secret: Boolean) = Unit.ok().also { clipboard = text.concatToString() }
+            override fun clearOwn() = Unit.ok().also { clipboard = null }
+        }
+        val usage = UsageFile(paths)
+        val copier = EntryCopier(store, card, SecretClipboard(system, settings.current, scope), usage, scope)
+        model = QuickSearch(store, StoreSync(store, card, settings, knownHosts), copier, card, usage, settings, scope)
+        val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) { model.copied.collect { copied += it.path } }
+    }
+
+    /** Gives the PIN, which is then cached. */
+    fun unlock() = runBlocking {
+        val use = async(Dispatchers.Default) {
+            card.session.withUnlockedCard(emptySet(), PinPurpose.DECRYPT) { _, _ -> }
+        }
+        card.prompt.filterNotNull().first().submit(Pin("123456".toCharArray()))
+        use.await().throwIfError()
+    }
+
+    override fun close() = scope.cancel()
+
+    private companion object {
+        const val DECIPHER: Byte = 0x2A
+        val testKey = TestKeys.rsa(bits = 1024)
+    }
+}

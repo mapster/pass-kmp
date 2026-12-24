@@ -1,0 +1,697 @@
+package no.rosbach.pass.app.quick
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.withTimeout
+import no.rosbach.pass.app.AppPaths
+import no.rosbach.pass.app.SettingsFile
+import no.rosbach.pass.app.UsageFile
+import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.card.PinPrompt
+import no.rosbach.pass.app.card.PinPrompts
+import no.rosbach.pass.app.copy.EntryCopier
+import no.rosbach.pass.app.copy.EntryField
+import no.rosbach.pass.app.copy.FakeClipboard
+import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.store.StoreSession
+import no.rosbach.pass.app.store.StoreSync
+import no.rosbach.pass.cardsim.SimCardConnector
+import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
+import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.crypto.Ciphertext
+import no.rosbach.pass.core.crypto.Plaintext
+import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.CardFailure
+import no.rosbach.pass.core.errors.CardUnavailable
+import no.rosbach.pass.core.errors.CardUnavailableReason
+import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
+import no.rosbach.pass.core.errors.FieldMissing
+import no.rosbach.pass.core.errors.PinEntryCancelled
+import no.rosbach.pass.core.errors.WrongPin
+import no.rosbach.pass.core.map
+import no.rosbach.pass.core.throwIfError
+import no.rosbach.pass.crypto.CardSession
+import no.rosbach.pass.crypto.PassCrypto
+import no.rosbach.pass.crypto.card.CardConnector
+import no.rosbach.pass.crypto.card.CardTransport
+import no.rosbach.pass.crypto.keys.PublicKeyring
+import no.rosbach.pass.crypto.pin.Pin
+import no.rosbach.pass.crypto.pin.PinPurpose
+import no.rosbach.pass.git.ssh.KnownHosts
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteExisting
+import kotlin.io.path.writeBytes
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+
+/** In virtual time, with the card, the disk and the searching on real threads, as in `EntryCopierTest`. */
+@OptIn(ExperimentalCoroutinesApi::class)
+@Timeout(30)
+class QuickSearchTest {
+    @TempDir
+    lateinit var directory: Path
+
+    private val scheduler = TestCoroutineScheduler()
+    private val scope = CoroutineScope(StandardTestDispatcher(scheduler))
+    private val clock = object : Clock {
+        override fun now(): Instant = Instant.fromEpochSeconds(1_800_000_000) + scheduler.currentTime.milliseconds
+    }
+
+    /** What a search waits for when it wants the score of an entry, so that a test can keep it from ending. */
+    @Volatile
+    private var searching = CountDownLatch(0)
+    private val scoreClock = object : Clock {
+        override fun now(): Instant {
+            searching.await()
+            return clock.now()
+        }
+    }
+    private val sim = SimCardConnector(SoftwareOpenPgpCard(testKey))
+
+    @Volatile
+    private var missing: CardUnavailableReason? = null
+
+    /** Called before the card gets a command. */
+    @Volatile
+    private var onCommand: (ByteArray) -> Unit = {}
+    private val system = FakeClipboard()
+    private val paths by lazy { AppPaths(directory) }
+    private val copied = mutableListOf<String>()
+
+    private lateinit var settings: SettingsFile
+    private lateinit var card: CardAccess
+    private lateinit var usage: UsageFile
+    private lateinit var store: StoreSession
+    private lateinit var model: QuickSearch
+
+    @BeforeTest
+    fun start() = runBlocking {
+        settings = SettingsFile.open(paths).throwIfError()
+        val connector = CardConnector {
+            missing?.let { return@CardConnector CardUnavailable(it).err() }
+            sim.open().map { transport ->
+                object : CardTransport by transport {
+                    override fun transmit(apdu: ByteArray) = run {
+                        onCommand(apdu)
+                        transport.transmit(apdu)
+                    }
+                }
+            }
+        }
+        card = CardAccess(connector, settings.current, scope, clock)
+        for (name in listOf(MAIL, OTHER_MAIL, WORK, TOP)) write(name)
+        store = StoreSession.open(paths, settings, card, KnownHosts(paths.knownHosts), clock).throwIfError()
+        usage = UsageFile(paths, scoreClock)
+        model = newModel()
+        settle { model.state.value.hits.size == 4 }
+    }
+
+    @AfterTest
+    fun stop() {
+        searching.countDown()
+        scope.cancel()
+    }
+
+    private fun newModel(): QuickSearch {
+        val clipboard = SecretClipboard(system, settings.current, scope, clock)
+        val copier = EntryCopier(store, card, clipboard, usage, scope)
+        val sync = StoreSync(store, card, settings, KnownHosts(paths.knownHosts))
+        return QuickSearch(store, sync, copier, card, usage, settings, scope).also { model ->
+            scope.launch { model.copied.collect { copied += it.path } }
+        }
+    }
+
+    private fun write(name: String) {
+        val file = paths.store.resolve("$name.gpg")
+        file.parent.createDirectories()
+        file.writeBytes(ciphertext.bytes)
+    }
+
+    /** Runs what is due, without moving the time, until [condition] holds. */
+    private suspend fun settle(condition: () -> Boolean) = withTimeout(10.seconds) {
+        scheduler.runCurrent()
+        while (!condition()) {
+            delay(1)
+            scheduler.runCurrent()
+        }
+    }
+
+    private val state get() = model.state.value
+    private val names get() = state.hits.map { it.name.path }
+    private val selected get() = state.hits.getOrNull(state.selected)?.name?.path
+
+    private suspend fun search(query: String, vararg expected: String) {
+        model.search(query)
+        settle { names == expected.toList() }
+    }
+
+    private suspend fun awaitPrompt() = settle { state.phase is QuickPhase.Pin }
+
+    private suspend fun prompt(): PinPrompt {
+        awaitPrompt()
+        return assertIs<QuickPhase.Pin>(state.phase).prompt
+    }
+
+    private suspend fun enterPin(pin: String = "123456") = prompt().submit(Pin(pin.toCharArray()))
+
+    private suspend fun awaitCopied(vararg expected: String) = settle { copied == expected.toList() }
+
+    private suspend fun awaitSearching() = settle { state.phase == QuickPhase.Searching }
+
+    /** Copies once, so that the PIN is cached, and forgets about it. */
+    private suspend fun unlock() {
+        model.choose(EntryField.PASSWORD)
+        enterPin()
+        settle { copied.size == 1 && usage.score(EntryName.parse(copied[0]).throwIfError()) > 0 }
+        copied.clear()
+        system.clearOwn().throwIfError()
+        awaitSearching()
+    }
+
+    /** Time enough for something that shouldn't happen. */
+    private suspend fun giveItAChance() {
+        repeat(20) {
+            delay(5)
+            scheduler.runCurrent()
+        }
+    }
+
+    // Searching.
+
+    @Test
+    fun `opening it forgets the last search`() = runBlocking {
+        search("mail", OTHER_MAIL, MAIL)
+        model.move(1)
+        val openings = model.openings.value
+
+        model.opened()
+
+        assertEquals(openings + 1, model.openings.value)
+        assertFalse(names == listOf(OTHER_MAIL, MAIL), "never an old search, not even at first")
+        settle { names.size == 4 && state.selected == 0 }
+    }
+
+    @Test
+    fun `opening it lists the store again, and what is known shows until then`() = runBlocking {
+        write("personal/new")
+        model.opened()
+        settle { names.size == 5 }
+
+        paths.store.resolve("personal/new.gpg").deleteExisting()
+        model.opened()
+        settle { names.size == 4 }
+    }
+
+    @Test
+    fun `opening it puts what was just used first`() = runBlocking {
+        search("example.net", WORK)
+        unlock()
+
+        model.opened()
+
+        settle { names.size == 4 && selected == WORK }
+    }
+
+    @Test
+    fun `the selection starts at the best hit and stops at the ends`() = runBlocking {
+        search("mail", OTHER_MAIL, MAIL)
+        assertEquals(OTHER_MAIL, selected)
+
+        model.move(-1)
+        scheduler.runCurrent()
+        assertEquals(0, state.selected)
+        model.move(1)
+        scheduler.runCurrent()
+        assertEquals(MAIL, selected)
+        model.move(5)
+        model.move(1)
+        scheduler.runCurrent()
+        assertEquals(1, state.selected)
+        model.move(-1)
+        scheduler.runCurrent()
+        assertEquals(0, state.selected)
+    }
+
+    @Test
+    fun `a new search selects the first hit again`() = runBlocking {
+        model.move(2)
+        settle { state.selected == 2 }
+
+        search("mail", OTHER_MAIL, MAIL)
+
+        assertEquals(0, state.selected)
+    }
+
+    @Test
+    fun `the selection stays on its entry when the listing changes`() = runBlocking {
+        search("mail", OTHER_MAIL, MAIL)
+        model.move(1)
+        write("a/mail")
+
+        store.refresh().throwIfError()
+
+        settle { names.size == 3 }
+        assertEquals(listOf("a/mail", OTHER_MAIL, MAIL), names)
+        assertEquals(MAIL, selected)
+    }
+
+    // The profile.
+
+    @Test
+    fun `the profile filter goes around and is kept`() = runBlocking {
+        for (expected in listOf("personal", "work", null, "personal")) {
+            model.nextProfile()
+            settle { state.profile == expected && settings.current.value.activeProfile == expected }
+        }
+        assertEquals(listOf(OTHER_MAIL, MAIL), names)
+        model.opened()
+        settle { names == listOf(OTHER_MAIL, MAIL) }
+
+        model = newModel()
+        settle { names.isNotEmpty() }
+
+        assertEquals("personal", state.profile)
+        assertEquals(listOf(OTHER_MAIL, MAIL), names)
+    }
+
+    @Test
+    fun `changing the profile twice at once goes two on`() = runBlocking {
+        model.nextProfile()
+        model.nextProfile()
+        settle { state.profile == "work" && settings.current.value.activeProfile == "work" }
+        assertEquals(listOf(WORK), names)
+    }
+
+    @Test
+    fun `a profile that is gone shows all`() = runBlocking {
+        settings.update { it.copy(activeProfile = "gone") }.throwIfError()
+        model = newModel()
+        settle { names.size == 4 }
+        assertNull(state.profile)
+
+        model.nextProfile()
+        settle { state.profile == "personal" }
+    }
+
+    // Copying.
+
+    @Test
+    fun `choosing copies the selected entry and says so`() = runBlocking {
+        search("mail", OTHER_MAIL, MAIL)
+        model.move(1)
+        model.choose(EntryField.LOGIN)
+        enterPin()
+
+        awaitCopied(MAIL)
+        assertEquals("me", system.text)
+        awaitSearching()
+    }
+
+    @Test
+    fun `choosing with nothing found does nothing`() = runBlocking {
+        search("zzz")
+
+        model.choose(EntryField.PASSWORD)
+        scheduler.runCurrent()
+
+        assertEquals(QuickPhase.Searching, state.phase)
+        assertFalse(model.back())
+        assertNull(card.prompt.value)
+    }
+
+    @Test
+    fun `choosing at once gets the entry that was typed for`() = runBlocking {
+        unlock()
+        search("mail", OTHER_MAIL, MAIL)
+        searching = CountDownLatch(1)
+
+        // The first of these is being searched for when the others come.
+        model.search("e")
+        scheduler.runCurrent()
+        model.search("exam")
+        model.search("example.net")
+        model.choose(EntryField.PASSWORD)
+        giveItAChance()
+        assertEquals(emptyList(), copied)
+        assertNull(system.text)
+
+        searching.countDown()
+        awaitCopied(WORK)
+        assertEquals("secret", system.text)
+    }
+
+    @Test
+    fun `moving at once moves among what was typed for`() = runBlocking {
+        unlock()
+        searching = CountDownLatch(1)
+        model.search("mail")
+        model.move(1)
+        model.choose(EntryField.PASSWORD)
+        searching.countDown()
+
+        awaitCopied(MAIL)
+    }
+
+    @Test
+    fun `choosing at once does nothing when what was typed isn't found`() = runBlocking {
+        unlock()
+        searching = CountDownLatch(1)
+        model.search("work")
+        scheduler.runCurrent()
+        model.search("workzzz")
+        model.choose(EntryField.PASSWORD)
+        searching.countDown()
+
+        settle { state.hits.isEmpty() && state.phase == QuickPhase.Searching }
+        assertNull(system.text)
+        assertEquals(emptyList(), copied)
+    }
+
+    @Test
+    fun `choosing twice copies once`() = runBlocking {
+        unlock()
+        model.choose(EntryField.PASSWORD)
+        model.choose(EntryField.LOGIN)
+        settle { copied.isNotEmpty() }
+        giveItAChance()
+
+        assertEquals(1, copied.size)
+        assertEquals("secret", system.text)
+    }
+
+    @Test
+    fun `without a card it says what it waits for`() = runBlocking {
+        missing = NO_CARD
+        model.choose(EntryField.PASSWORD)
+        settle { state.phase == QuickPhase.WaitingForCard(CardUnavailable(NO_CARD)) }
+
+        assertTrue(model.back())
+        awaitSearching()
+        assertFalse(model.back())
+        missing = null
+        scheduler.advanceTimeBy(5.seconds)
+        giveItAChance()
+        assertNull(card.prompt.value)
+    }
+
+    @Test
+    fun `it says since when the card has been working, and back stops it`() = runBlocking {
+        unlock()
+        val reached = CountDownLatch(1)
+        val touched = CountDownLatch(1)
+        onCommand = { if (it[1] == DECIPHER) { reached.countDown(); touched.await() } }
+        model.choose(EntryField.PASSWORD)
+        settle { reached.count == 0L && state.phase == QuickPhase.Working(clock.now()) }
+
+        assertTrue(model.back())
+        awaitSearching()
+        touched.countDown()
+        giveItAChance()
+
+        assertNull(system.text)
+        assertEquals(emptyList(), copied)
+    }
+
+    @Test
+    fun `after a wrong PIN it says how many attempts are left and Enter tries again`() = runBlocking {
+        search("mail", OTHER_MAIL, MAIL)
+        model.move(1)
+        model.choose(EntryField.LOGIN)
+        enterPin("654321")
+        settle { state.phase == QuickPhase.Failed(WrongPin(2)) }
+
+        model.choose(EntryField.PASSWORD)
+        enterPin()
+
+        awaitCopied(MAIL)
+        assertEquals("me", system.text)
+    }
+
+    @Test
+    fun `another key than Enter after an error copies that field of the same entry`() = runBlocking {
+        model.choose(EntryField.PASSWORD)
+        enterPin("654321")
+        settle { state.phase is QuickPhase.Failed }
+
+        model.choose(EntryField.LOGIN)
+        enterPin()
+
+        settle { copied.size == 1 }
+        assertEquals("me", system.text)
+    }
+
+    @Test
+    fun `Enter after a missing field copies the password instead`() = runBlocking {
+        unlock()
+        model.choose(EntryField.URL)
+        settle { state.phase == QuickPhase.Failed(FieldMissing("url")) }
+
+        model.choose(EntryField.PASSWORD)
+
+        settle { copied.size == 1 }
+        assertEquals("secret", system.text)
+    }
+
+    @Test
+    fun `typing or going back after an error returns to searching`() = runBlocking {
+        suspend fun fail() {
+            model.choose(EntryField.URL)
+            settle { state.phase is QuickPhase.Failed }
+        }
+        unlock()
+        fail()
+        search("mail", OTHER_MAIL, MAIL)
+        assertEquals(QuickPhase.Searching, state.phase)
+
+        fail()
+        assertTrue(model.back())
+        awaitSearching()
+        assertEquals(listOf(OTHER_MAIL, MAIL), names)
+    }
+
+    @Test
+    fun `typing something else stops the copy`() = runBlocking {
+        missing = NO_CARD
+        model.search("mail")
+        model.choose(EntryField.PASSWORD)
+        settle { state.phase is QuickPhase.WaitingForCard }
+
+        model.search("mail")
+        giveItAChance()
+        assertIs<QuickPhase.WaitingForCard>(state.phase, "that was no change")
+
+        model.search("mai")
+        awaitSearching()
+    }
+
+    // The PIN prompt.
+
+    @Test
+    fun `back during the PIN prompt returns to the same search`() = runBlocking {
+        search("mail", OTHER_MAIL, MAIL)
+        model.move(1)
+        model.choose(EntryField.PASSWORD)
+        awaitPrompt()
+
+        assertTrue(model.back())
+
+        awaitSearching()
+        assertEquals(listOf(OTHER_MAIL, MAIL), names)
+        assertEquals(MAIL, selected)
+        assertNull(card.prompt.value)
+        assertFalse(model.back())
+    }
+
+    @Test
+    fun `a prompt that is cancelled is no error`() = runBlocking {
+        model.choose(EntryField.PASSWORD)
+        prompt().cancel()
+        awaitSearching()
+    }
+
+    /** As a sync does that was started in the main window. */
+    private fun useCardElsewhere(): Deferred<Outcome<Unit, CardFailure>> =
+        scope.async(Dispatchers.Default) {
+            card.session.withUnlockedCard(emptySet(), PinPurpose.AUTHENTICATE) { _, _ -> }
+        }
+
+    @Test
+    fun `a prompt from elsewhere shows too, and back cancels it`() = runBlocking {
+        val elsewhere = useCardElsewhere()
+        awaitPrompt()
+
+        assertTrue(model.back())
+
+        awaitSearching()
+        assertEquals(PinEntryCancelled.err(), elsewhere.await())
+    }
+
+    @Test
+    fun `during a prompt from elsewhere nothing is chosen or moved`() = runBlocking {
+        val elsewhere = useCardElsewhere()
+        awaitPrompt()
+
+        model.move(1)
+        model.nextProfile()
+        model.choose(EntryField.PASSWORD)
+        enterPin()
+
+        settle { elsewhere.isCompleted }
+        awaitSearching()
+        giveItAChance()
+        assertEquals(0, state.selected)
+        assertNull(state.profile)
+        assertEquals(emptyList(), copied)
+    }
+
+    // Opening it again while something goes on.
+
+    @Test
+    fun `opening it during the PIN prompt keeps the prompt, over a new search`() = runBlocking {
+        search("mail", OTHER_MAIL, MAIL)
+        model.choose(EntryField.PASSWORD)
+        val prompt = prompt()
+
+        model.opened()
+        settle { names.size == 4 }
+        assertSame(prompt, prompt())
+
+        enterPin()
+        awaitCopied(OTHER_MAIL)
+    }
+
+    @Test
+    fun `opening it while it waits for a card stops that`() = runBlocking {
+        missing = NO_CARD
+        model.choose(EntryField.PASSWORD)
+        settle { state.phase is QuickPhase.WaitingForCard }
+
+        model.opened()
+
+        awaitSearching()
+        missing = null
+        scheduler.advanceTimeBy(5.seconds)
+        giveItAChance()
+        assertNull(card.prompt.value)
+        assertFalse(model.back())
+    }
+
+    @Test
+    fun `opening it while the card works stops that, and nothing is copied`() = runBlocking {
+        unlock()
+        val reached = CountDownLatch(1)
+        val touched = CountDownLatch(1)
+        onCommand = { if (it[1] == DECIPHER) { reached.countDown(); touched.await() } }
+        model.choose(EntryField.PASSWORD)
+        settle { reached.count == 0L }
+
+        model.opened()
+        awaitSearching()
+        touched.countDown()
+        giveItAChance()
+
+        assertNull(system.text)
+        assertEquals(emptyList(), copied)
+    }
+
+    @Test
+    fun `opening it after an error forgets the error`() = runBlocking {
+        unlock()
+        model.choose(EntryField.URL)
+        settle { state.phase is QuickPhase.Failed }
+
+        model.opened()
+
+        awaitSearching()
+        assertFalse(model.back())
+    }
+
+    // Telling that something was copied.
+
+    @Test
+    fun `a slow collector misses nothing, and a new one gets nothing old`() = runBlocking {
+        val goOn = CountDownLatch(1)
+        val slow = mutableListOf<String>()
+        val collecting = scope.launch(Dispatchers.IO, CoroutineStart.UNDISPATCHED) {
+            model.copied.collect {
+                goOn.await()
+                slow += it.path
+            }
+        }
+        unlock()
+        repeat(3) {
+            model.choose(EntryField.PASSWORD)
+            settle { copied.size == it + 1 }
+            awaitSearching()
+        }
+
+        val late = scope.async(start = CoroutineStart.UNDISPATCHED) { model.copied.first() }
+        scheduler.runCurrent()
+        assertFalse(late.isCompleted)
+        late.cancel()
+        goOn.countDown()
+        settle { slow.size == 4 }
+        collecting.cancel()
+    }
+
+    // What the footer shows.
+
+    @Test
+    fun `the PIN can be forgotten`() = runBlocking<Unit> {
+        unlock()
+        assertTrue(model.pinCached.value)
+
+        model.forgetPin()
+
+        assertFalse(model.pinCached.value)
+        assertNull(model.syncState)
+        assertNotNull(model.syncProblem)
+    }
+
+    private companion object {
+        const val MAIL = "personal/mail.example"
+        const val OTHER_MAIL = "personal/mail.exam"
+        const val WORK = "work/example.net"
+        const val TOP = "top"
+        const val DECIPHER: Byte = 0x2A
+        val testKey = TestKeys.rsa(bits = 1024)
+
+        /** What every entry holds. */
+        val ciphertext: Ciphertext by lazy {
+            val card = CardConnector { CardUnavailable(NO_CARD).err() }
+            val session = CardSession(card, PinPrompts())
+            val crypto = PassCrypto(PublicKeyring.of(testKey.publicRing), setOf(testKey.primaryFingerprint), session)
+            Plaintext("secret\nlogin: me\n".encodeToByteArray())
+                .use { crypto.encrypt(it, listOf(testKey.recipient), allowExpired = false) }.throwIfError()
+        }
+    }
+}
