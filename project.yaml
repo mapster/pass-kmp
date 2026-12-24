@@ -1,9 +1,11 @@
 modules:
   - androidApp
+  - app
   - card
   - cardsim
   - core
   - crypto
   - desktopApp
   - git
-  - shared
+  - gitsim
+  - ui

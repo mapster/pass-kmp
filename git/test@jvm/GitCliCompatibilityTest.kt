@@ -7,6 +7,10 @@ import no.rosbach.pass.core.sync.ConflictSide
 import no.rosbach.pass.core.sync.SyncResult.Conflicted
 import no.rosbach.pass.core.sync.SyncResult.Synced
 import no.rosbach.pass.core.throwIfError
+import no.rosbach.pass.gitsim.GitTestServer
+import no.rosbach.pass.gitsim.RemoteFile
+import no.rosbach.pass.gitsim.commitFiles
+import no.rosbach.pass.gitsim.file
 import org.eclipse.jgit.lib.FileMode
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeTrue

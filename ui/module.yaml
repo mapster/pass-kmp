@@ -3,6 +3,7 @@ product:
   platforms: [android, jvm]
 
 dependencies:
+  - //app: exported
   - $compose.runtime
   - $compose.foundation
   - $compose.material3
@@ -16,10 +17,16 @@ dependencies:
 dependencies@android:
   - $compose.uiTooling
 
+dependencies@jvm:
+  - $compose.desktop.currentOs
+
+test-dependencies@jvm:
+  - $compose.uiTest
+
 settings:
   compose:
     enabled: true
     resources:
-      packageName: no.rosbach.pass.resources
+      packageName: no.rosbach.pass.ui.resources
       # Generate public accessors so other modules (and previews) can use Res.*
       exposedAccessors: true

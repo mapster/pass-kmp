@@ -32,6 +32,10 @@ import no.rosbach.pass.git.ssh.CardSshIdentity
 import no.rosbach.pass.git.ssh.CardSshSigner
 import no.rosbach.pass.git.ssh.KnownHosts
 import no.rosbach.pass.git.transport.GitAccess
+import no.rosbach.pass.gitsim.GitTestServer
+import no.rosbach.pass.gitsim.RemoteFile
+import no.rosbach.pass.gitsim.commitFiles
+import no.rosbach.pass.gitsim.file
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Timeout

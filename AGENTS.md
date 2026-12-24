@@ -14,8 +14,14 @@ Prefer headless mode when available.
 To use MCP server make sure that the app is running in `--compose-hot-reload` mode. Use `./kotlin run --help` to learn
 more.
 
-Before making any changes in the UI code, start the app first in the background
-(`./kotlin run -m <compose-hot-reloadable-module> --compose-hot-reload`), then immediately call the MCP `status` tool.
+**Never open a window on the owner's desktop.** Run everything that has a window through `scripts/ui-session.sh`, which
+gives it a private display that nobody sees, and ends with the command's exit code. It stops the command after
+`UI_SESSION_TIMEOUT` seconds (default 60). Inside, `grim <file>` takes a screenshot. UI tests with `runComposeUiTest`
+need no display; run them without `DISPLAY` and `WAYLAND_DISPLAY`.
+
+Before making any changes in the UI code, start the app first in the background, through the script
+(`UI_SESSION_TIMEOUT=3600 scripts/ui-session.sh ./kotlin run -m <compose-hot-reloadable-module> --compose-hot-reload`),
+then immediately call the MCP `status` tool.
 Repeat `status` until it reports `connected: true` (the first build can take minutes). `status` is the only readiness
 signal: do NOT tail/grep the run log or write sleep loops. If startup fails, check `lastError` in `status` and the MCP
 `get_logs` tool.
@@ -30,7 +36,9 @@ Once connected, edit the UI and apply changes with MCP `reload` (or `await_reloa
 - `git`: git history and sync of a store with JGit and MINA SSHD, isolated from the user's git config. No Compose.
   JGit stays on 7.x, because JGit 8 needs Java 25 bytecode, which Android can't use.
 - `cardsim`: a software OpenPGP card simulator. Only ever used as a `test-dependencies` entry.
-- `shared`: Compose UI shared by the apps.
+- `gitsim`: a git server over SSH, in the test's process. JVM only, and only ever used as a `test-dependencies@jvm` entry.
+- `app`: what the apps do, without how it looks. No Compose, AWT or `java.smartcardio`.
+- `ui`: Compose UI shared by the apps. No `card` or AWT.
 - `androidApp`, `desktopApp`: the application entry points.
 
 Default test run: `./kotlin test -p jvm`.
@@ -41,6 +49,8 @@ Default test run: `./kotlin test -p jvm`.
 - gpg-dependent tests carry `@Tag("gpg")` and assume `gpg` is on `PATH`.
 - Tests that run the git command line carry `@Tag("git")` and assume `git` is on `PATH`. They run it with a cleared
   environment, and a home directory and config in a temp directory, never the developer's own.
+- Tests that open a window carry `@Tag("sway")` and `assumeTrue(System.getenv("PASSKMP_UI_SESSION") == "1")`. Run them
+  with `scripts/ui-session.sh ./kotlin test -p jvm -m <module> --include-tag sway`, which sets it.
 - Never use a real key or store in tests, fixtures or docs. Use test keys with
   `uid "pass-kmp test <test@example.invalid>"` and example entry names (`personal/example.com`).
 
@@ -73,8 +83,8 @@ See [KEEP-0462: Rich errors](https://github.com/Kotlin/KEEP/blob/main/proposals/
   - **`throwIfError()` is for tests, and for app entry points in later plans.** Production code in
     `core`/`crypto`/`card` never calls it.
   - **"Absent" is not an error.** Lookups like `PublicKeyring.resolve` return `T?`.
-  - `-Xreturn-value-checker=full` is enabled in `core`/`crypto`/`card`, so ignored results are warnings. Don't ignore or
-    suppress them.
+  - `-Xreturn-value-checker=full` is enabled in `core`/`crypto`/`card`/`git`/`app`, so ignored results are
+    warnings. Don't ignore or suppress them.
 
 ## Semantic types
 

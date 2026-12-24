@@ -5,10 +5,11 @@ the [Kotlin Toolchain](https://kotlin-toolchain.org/latest/).
 
 - [/androidApp](./androidApp) contains the Android application.
 - [/desktopApp](./desktopApp) contains the desktop (JVM) application.
-- [/shared](./shared) holds the code shared across your applications — Compose UI,
-  business logic, and platform-specific implementations. [src](./shared/src) is for common code; the
-  sibling `src@<platform>` folders (for example `src@android`) hold code compiled only for the platform named in the
-  folder.
+- [/ui](./ui) holds the Compose UI that the applications share. [src](./ui/src) is for common code; a sibling
+  `src@<platform>` folder (for example `src@android`) holds code compiled only for the platform named in the folder.
+- [/app](./app) holds what the applications do, without any UI.
+- [/core](./core), [/crypto](./crypto), [/card](./card) and [/git](./git) hold the store, OpenPGP, smartcards, and
+  history and sync. [/cardsim](./cardsim) and [/gitsim](./gitsim) stand in for a card and a git server in tests.
 
 The `kotlin` (macOS/Linux) and `kotlin.bat` (Windows) scripts in the project root are self-bootstrapping wrappers for
 the Kotlin Toolchain: they download the pinned toolchain version on first use, so no separate installation is required.

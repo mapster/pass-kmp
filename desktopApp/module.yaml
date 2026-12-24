@@ -1,8 +1,9 @@
 product: jvm/app
 
 dependencies:
-  - //shared
+  - //ui
   - $compose.desktop.currentOs
+  - $compose.material3
   - $compose.preview
   - $libs.kotlinx.coroutines.swing
   - $libs.logback.classic

@@ -22,6 +22,7 @@ import no.rosbach.pass.git.ssh.CardSshSigner
 import no.rosbach.pass.git.ssh.KnownHosts
 import no.rosbach.pass.git.ssh.SshPublicKey
 import no.rosbach.pass.git.transport.GitAccess
+import no.rosbach.pass.gitsim.GitTestServer
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.lib.ObjectId
 import org.eclipse.jgit.revwalk.RevCommit

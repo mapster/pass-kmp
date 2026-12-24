@@ -30,6 +30,9 @@ import no.rosbach.pass.git.ssh.CardSshIdentity
 import no.rosbach.pass.git.ssh.CardSshSigner
 import no.rosbach.pass.git.ssh.KnownHosts
 import no.rosbach.pass.git.transport.GitAccess
+import no.rosbach.pass.gitsim.GitTestServer
+import no.rosbach.pass.gitsim.commitFiles
+import no.rosbach.pass.gitsim.file
 import org.eclipse.jgit.api.Git
 import org.junit.jupiter.api.Assumptions.abort
 import org.junit.jupiter.api.Assumptions.assumeTrue

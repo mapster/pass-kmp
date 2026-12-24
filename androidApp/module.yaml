@@ -2,8 +2,9 @@ product: android/app
 
 dependencies:
   - //git
-  - //shared
+  - //ui
   - $libs.androidx.activity.compose
+  - $compose.material3
   - $compose.preview
   - $compose.uiTooling
 

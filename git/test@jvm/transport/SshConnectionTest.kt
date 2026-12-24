@@ -31,12 +31,12 @@ import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinProvider
 import no.rosbach.pass.crypto.pin.PinRequest
 import no.rosbach.pass.git.GitCredentialProvider
-import no.rosbach.pass.git.GitTestServer
 import no.rosbach.pass.git.RemoteUrl
 import no.rosbach.pass.git.ssh.CardSshIdentity
 import no.rosbach.pass.git.ssh.CardSshSigner
 import no.rosbach.pass.git.ssh.KnownHosts
 import no.rosbach.pass.git.ssh.SshPublicKey
+import no.rosbach.pass.gitsim.GitTestServer
 import org.apache.sshd.common.SshConstants
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.api.TransportConfigCallback

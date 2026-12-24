@@ -1,6 +1,7 @@
-package no.rosbach.pass.git
+package no.rosbach.pass.gitsim
 
 import no.rosbach.pass.core.errors.UnknownHostKey
+import no.rosbach.pass.git.RemoteUrl
 import no.rosbach.pass.git.ssh.SshPublicKey
 import org.apache.sshd.common.keyprovider.KeyPairProvider
 import org.apache.sshd.common.session.Session
@@ -68,7 +69,7 @@ class GitTestServer(
     val remote: RemoteUrl get() = RemoteUrl("git", "127.0.0.1", server.port, "/srv/it's a store.git")
 
     init {
-        GitEnvironment.install()
+        isolateJGit()
         Git.init().setBare(true).setInitialBranch(branch).setDirectory(directory.toFile()).call().close()
         repository = FileRepositoryBuilder().setGitDir(directory.toFile()).build()
         server.host = "127.0.0.1"

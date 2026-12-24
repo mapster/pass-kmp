@@ -13,6 +13,10 @@ test-dependencies:
   - //cardsim
   - $libs.bouncycastle.pgp
 
+# It is JVM only, so it can't be a dependency of the Android tests.
+test-dependencies@jvm:
+  - //gitsim
+
 settings:
   android:
     namespace: no.rosbach.pass.git

@@ -12,6 +12,9 @@ import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.git.ssh.KnownHosts
 import no.rosbach.pass.git.transport.GitAccess
+import no.rosbach.pass.gitsim.RemoteFile
+import no.rosbach.pass.gitsim.commitFiles
+import no.rosbach.pass.gitsim.file
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.api.ResetCommand
 import org.eclipse.jgit.dircache.DirCacheCheckout

@@ -1,0 +1,23 @@
+product:
+  type: kmp/lib
+  platforms: [android, jvm]
+
+dependencies:
+  - //core: exported
+  - //crypto: exported
+  - //git: exported
+
+test-dependencies:
+  - //cardsim
+  - $libs.kotlinx.coroutines.test
+
+# It is JVM only, so it can't be a dependency of the Android tests.
+test-dependencies@jvm:
+  - //gitsim
+
+settings:
+  android:
+    namespace: no.rosbach.pass.app
+  kotlin:
+    serialization: json
+    freeCompilerArgs: [-Xreturn-value-checker=full]

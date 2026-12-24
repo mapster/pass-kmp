@@ -20,6 +20,9 @@ import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.core.sync.SyncResult.Synced
 import no.rosbach.pass.core.sync.SyncService
 import no.rosbach.pass.core.throwIfError
+import no.rosbach.pass.gitsim.GitTestServer
+import no.rosbach.pass.gitsim.commitFiles
+import no.rosbach.pass.gitsim.file
 import org.eclipse.jgit.lib.ObjectId
 import org.eclipse.jgit.lib.PersonIdent
 import org.junit.jupiter.api.AfterEach
