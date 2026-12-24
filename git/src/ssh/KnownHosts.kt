@@ -4,32 +4,26 @@ import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.UnknownHostKey
+import no.rosbach.pass.core.files.PrivateFile
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.map
 import no.rosbach.pass.core.ok
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
-import java.nio.file.Files
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
-import java.nio.file.attribute.FileAttribute
-import java.nio.file.attribute.PosixFilePermissions
-import java.util.UUID
 
 /** Whether a host is known by the key it presents: yes, the host isn't known, or it is known by other keys only. */
 enum class HostKeyStatus { TRUSTED, UNKNOWN, CHANGED }
 
 /**
- * The host keys the user trusts, in [file], and GitHub's, which are built in. The file is the app's own, in the format
+ * The host keys the user trusts, in a file, and GitHub's, which are built in. The file is the app's own, in the format
  * of OpenSSH's `known_hosts`, and need not exist.
  *
  * A line that isn't understood makes the whole file an error, since skipping it could make a changed key look unknown.
  * That includes hashed names, patterns and `@` markers, which this class never writes.
  */
-class KnownHosts(private val file: Path) {
+class KnownHosts(file: Path) {
+    private val file = PrivateFile(file)
+
     private class Entry(val names: List<String>, val key: SshPublicKey)
 
     fun check(host: String, port: Int, key: SshPublicKey): Outcome<HostKeyStatus, GitIoFailure> =
@@ -64,7 +58,7 @@ class KnownHosts(private val file: Path) {
         return io {
             val existing = readFile()
             val separator = if (existing.isEmpty() || existing.endsWith('\n')) "" else "\n"
-            writeAtomically((existing + separator + line).encodeToByteArray())
+            file.write((existing + separator + line).encodeToByteArray())
         }
     }
 
@@ -98,37 +92,7 @@ class KnownHosts(private val file: Path) {
     }
 
     /** The content of [file], empty when it doesn't exist. Throws `IOException`, also for text that isn't UTF-8. */
-    private fun readFile(): String = try {
-        Files.readAllBytes(file).decodeToString(throwOnInvalidSequence = true)
-    } catch (_: NoSuchFileException) {
-        ""
-    }
-
-    /** Replaces [file] in one step, so a crash leaves the old content or the new. Throws `IOException`. */
-    private fun writeAtomically(content: ByteArray) {
-        val directory = file.toAbsolutePath().parent
-        if (!Files.isDirectory(directory)) Files.createDirectories(directory, *ownerOnly("rwx------"))
-        val temp = directory.resolve(".${file.fileName}.tmp-${UUID.randomUUID()}")
-        try {
-            Files.createFile(temp, *ownerOnly("rw-------"))
-            FileChannel.open(temp, StandardOpenOption.WRITE).use { channel ->
-                val buffer = ByteBuffer.wrap(content)
-                while (buffer.hasRemaining()) channel.write(buffer)
-                channel.force(true)
-            }
-            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } finally {
-            Files.deleteIfExists(temp)
-        }
-    }
-
-    /** Creation attributes for these POSIX [permissions]; none on a filesystem without them. */
-    private fun ownerOnly(permissions: String): Array<FileAttribute<*>> =
-        if ("posix" in file.fileSystem.supportedFileAttributeViews()) {
-            arrayOf(PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(permissions)))
-        } else {
-            emptyArray()
-        }
+    private fun readFile(): String = file.read()?.decodeToString(throwOnInvalidSequence = true).orEmpty()
 
     private inline fun <T> io(block: () -> T): Outcome<T, GitIoFailure> = try {
         block().ok()

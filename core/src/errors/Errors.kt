@@ -86,6 +86,11 @@ data class NoGpgId(val name: String) : RecipientsError
 data class StoreIoFailure(val operation: String, val detail: String) :
     StoreAccessError, StoreMoveError, RecipientsError, WriteEntryError
 
+// App leaves.
+
+/** A file of the app's own can't be read, understood or written. [detail] never quotes its content. */
+data class AppFileUnusable(val file: String, val detail: String)
+
 // Card leaves.
 
 data class CardUnavailable(val reason: CardUnavailableReason) : CardIoError

@@ -1,0 +1,18 @@
+package no.rosbach.pass.app
+
+import java.nio.file.Path
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class AppPathsTest {
+    @Test
+    fun `everything is in the root`() {
+        val root = Path.of("example")
+        val paths = AppPaths(root)
+
+        assertEquals(
+            listOf("settings.json", "usage.json", "known_hosts", "store", "lock").map(root::resolve),
+            listOf(paths.settings, paths.usage, paths.knownHosts, paths.store, paths.lock),
+        )
+    }
+}
