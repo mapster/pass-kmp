@@ -44,6 +44,7 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
+import kotlin.coroutines.CoroutineContext
 
 /** [busy] while the step's work is going on. [error] is what the last try failed with. */
 sealed interface SetupStep {
@@ -116,7 +117,8 @@ class Setup private constructor(private val context: Context) {
     private val marker = context.paths.store.resolve(".git").resolve("passkmp-setup")
 
     private val store = PasswordStore(context.paths.store)
-    private val access = GitAccess(CardCredentials(context.settings, context.card.session), context.knownHosts)
+    private val credentials = CardCredentials(context.settings, context.card.session)
+    private val access = GitAccess(credentials, context.knownHosts)
 
     /**
      * From [SetupStep.Card], or from [SetupStep.Remote] to use another card than before: chooses the connected card.
@@ -140,16 +142,17 @@ class Setup private constructor(private val context: Context) {
      */
     suspend fun clone(url: String) = work<SetupStep.Remote> { from ->
         val remote = RemoteUrl.parse(url).ifError { return@work from.copy(error = it) }
-        cloneFrom(remote, from.copy(error = null))
+        cloneFrom(remote, from.copy(error = null), context.card.begin())
     }
 
     /** From [SetupStep.HostKey]: trusts the key that is shown, and clones again. */
     suspend fun trustHost() = work<SetupStep.HostKey> { from ->
         val asked = checkNotNull(unknownHost) { "There is no host key without a clone" }
+        val begun = context.card.begin()
         mutableStep.value = asked.step.copy(busy = true)
         withContext(Dispatchers.IO) { context.knownHosts.trust(from.key) }
             .ifError { return@work asked.step.copy(error = it) }
-        cloneFrom(asked.remote, asked.step)
+        cloneFrom(asked.remote, asked.step, begun)
     }
 
     /** From [SetupStep.HostKey]: back to [SetupStep.Remote], without trusting the key. */
@@ -207,9 +210,13 @@ class Setup private constructor(private val context: Context) {
         }
     }
 
-    /** Clones from [remote]. [step] is the one to go back to when that fails. */
-    private suspend fun cloneFrom(remote: RemoteUrl, step: SetupStep.Remote): SetupStep? {
+    /**
+     * Clones from [remote]. [step] is the one to go back to when that fails. [begun] is [CardAccess.begin] from when
+     * the user asked for it.
+     */
+    private suspend fun cloneFrom(remote: RemoteUrl, step: SetupStep.Remote, begun: CoroutineContext): SetupStep? {
         mutableStep.value = step.copy(busy = true)
+        credentials.begun = begun
         GitStoreRepository.clone(remote, context.paths.store, NO_COMMITTER, access).ifError { error ->
             if (error !is UnknownHostKey) return step.copy(error = error)
             unknownHost = UnknownHost(remote, step)

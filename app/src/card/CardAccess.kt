@@ -17,6 +17,7 @@ import no.rosbach.pass.crypto.pin.CachingPinProvider
 import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinCachePolicy
 import no.rosbach.pass.crypto.pin.PinProvider
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -99,6 +100,15 @@ class CardAccess(
         checkPin()
         return lockCard()
     }
+
+    /**
+     * Answers a PIN prompt that shows with no. What began before this, and has [begin] in its context, can't ask for
+     * the PIN any more. To forget one, too, call [clearPin] after this.
+     */
+    fun stopAsking() = prompts.stop()
+
+    /** For the coroutine context of something that begins now, and may ask for the PIN, see [stopAsking]. */
+    internal fun begin(): CoroutineContext = prompts.begin()
 
     /**
      * As [clearPin], for when the app ends. But it leaves the card alone unless that has accepted a PIN here since it

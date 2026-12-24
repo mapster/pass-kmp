@@ -2,11 +2,13 @@ package no.rosbach.pass.app.store
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
+import no.rosbach.pass.app.card.BegunAt
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.err
@@ -24,6 +26,7 @@ import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.core.sync.SyncService
 import no.rosbach.pass.git.ssh.CardSshIdentity
 import no.rosbach.pass.git.ssh.KnownHosts
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -78,10 +81,14 @@ class StoreSync(
         }
     }
 
-    /** Syncs now, asking for the PIN if needed. Waits for a sync that is running, and then runs its own. */
+    /**
+     * Syncs now, asking for the PIN if needed. Waits for a sync that is running, and then runs its own. After
+     * [CardAccess.stopAsking], it doesn't ask any more, and neither do the others here.
+     */
     suspend fun now(): Outcome<SyncResult, SyncError> {
         val sync = syncable().ifError { return it.err() }
-        return syncing.withLock { sync(sync) }
+        val begun = begun()
+        return syncing.withLock { sync(sync, begun) }
     }
 
     /**
@@ -90,9 +97,10 @@ class StoreSync(
      */
     suspend fun trustHost(key: UnknownHostKey): Outcome<SyncResult, SyncError> {
         val sync = syncable().ifError { return it.err() }
+        val begun = begun()
         return syncing.withLock {
             withContext(Dispatchers.IO) { knownHosts.trust(key) }.ifError { return it.err() }
-            sync(sync)
+            sync(sync, begun)
         }
     }
 
@@ -106,10 +114,11 @@ class StoreSync(
      */
     suspend fun useConnectedCard(): Outcome<SyncResult, UseCardError> {
         val sync = syncable().ifError { return it.err() }
+        val begun = begun()
         return syncing.withLock {
             val identity = CardSshIdentity.read(card.session).ifError { return it.err() }
             withContext(Dispatchers.IO) { chooseCard(identity, settings, card) }.ifError { return it.err() }
-            sync(sync)
+            sync(sync, begun)
         }
     }
 
@@ -119,7 +128,13 @@ class StoreSync(
         store.sync?.let { Outcome.Ok(it) } ?: checkNotNull(store.syncProblem).asGitIoFailure().err()
 
     /** Only while holding [syncing]. */
-    private suspend fun sync(sync: SyncService): Outcome<SyncResult, SyncError> = refreshingAfter { sync.sync() }
+    private suspend fun sync(sync: SyncService, begun: CoroutineContext): Outcome<SyncResult, SyncError> {
+        store.syncBegun = begun
+        return refreshingAfter { sync.sync() }
+    }
+
+    /** From the caller, if that has begun something already. */
+    private suspend fun begun(): CoroutineContext = currentCoroutineContext()[BegunAt] ?: card.begin()
 
     /**
      * Runs [block], and then refreshes the store unless it is certain that nothing was pulled. An error, a conflict or

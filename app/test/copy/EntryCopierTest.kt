@@ -135,7 +135,7 @@ class EntryCopierTest {
     }
 
     private fun copy(name: String = FULL, field: EntryField = EntryField.PASSWORD): Deferred<Outcome<Unit, CopyError>> =
-        scope.async { copier.copy(EntryName.parse(name).throwIfError(), field) }
+        scope.async { copier.copy(EntryName.parse(name).throwIfError(), field).map { } }
 
     /** Runs what is due, without moving the time, until [condition] holds. */
     private suspend fun waitUntil(condition: () -> Boolean) = withTimeout(10.seconds) {
@@ -199,6 +199,26 @@ class EntryCopierTest {
         assertEquals(Unit.ok(), copy.result())
         assertEquals("secret", system.text)
         assertEquals(true, system.secret)
+    }
+
+    @Test
+    fun `a copy that has begun copies nothing after they are stopped, and a new one does`() = runBlocking {
+        unlock()
+        val [reached, goOn] = CountDownLatch(1) to CountDownLatch(1)
+        onCommand = {
+            reached.countDown()
+            goOn.await()
+        }
+        val copy = copy()
+        waitUntil { reached.count == 0L }
+
+        copier.stopCopies()
+        goOn.countDown()
+
+        assertEquals(PinEntryCancelled.err(), copy.result())
+        assertNull(system.text)
+        assertEquals(Unit.ok(), copy().result())
+        assertEquals("secret", system.text)
     }
 
     @Test

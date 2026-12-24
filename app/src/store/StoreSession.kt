@@ -5,6 +5,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -12,6 +13,7 @@ import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.PassService
 import no.rosbach.pass.core.PasswordStore
@@ -35,12 +37,18 @@ import no.rosbach.pass.git.CommitIdentity
 import no.rosbach.pass.git.GitCredentialProvider
 import no.rosbach.pass.git.GitStoreRepository
 import no.rosbach.pass.git.RemoteUrl
+import no.rosbach.pass.git.UncommittedFiles
 import no.rosbach.pass.git.ssh.CardSshIdentity
 import no.rosbach.pass.git.ssh.CardSshSigner
 import no.rosbach.pass.git.ssh.KnownHosts
+import no.rosbach.pass.git.ssh.SshSignatureAlgorithm
 import no.rosbach.pass.git.ssh.SshSigner
 import no.rosbach.pass.git.transport.GitAccess
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 
@@ -50,6 +58,10 @@ import kotlin.time.Duration.Companion.days
  * Reading passwords needs no git. When the store can't be opened as a repository, [sync] is null, [syncProblem] says
  * why, and [passwords] has no history. The first of the trusted keys that has a usable user ID makes the commits, but
  * the key on the card goes before the others. That is decided when the store is opened.
+ *
+ * The app only reads the store as yet, so a file that differs from the last commit wasn't changed by it. A sync never
+ * commits one, and so never pushes it: it does nothing, and ends with `FilesChangedOutside`. Once the app can save
+ * entries, that has to change, since a save whose commit failed leaves such a file too.
  */
 class StoreSession private constructor(
     private val store: PasswordStore,
@@ -92,6 +104,22 @@ class StoreSession private constructor(
      */
     internal var syncMayPrompt: Boolean by credentials::mayPrompt
 
+    /** What the PIN is asked for in the context of: [CardAccess.begin], from when the sync began that runs now. */
+    internal var syncBegun: CoroutineContext by credentials::begun
+
+    private val mutableRefreshes = MutableStateFlow(0)
+
+    /** How many times the entries were listed again. Their files may have changed also when [listing] hasn't. */
+    internal val refreshes: StateFlow<Int> = mutableRefreshes.asStateFlow()
+
+    /**
+     * What tells whether the file of the entry has changed, or null when it can't be read. This reads the file, so it
+     * doesn't belong on a UI thread.
+     */
+    internal fun versionOf(name: EntryName): Any? = store.read(name).valueOrNull()?.let {
+        ByteBuffer.wrap(MessageDigest.getInstance("SHA-256").digest(it.bytes))
+    }
+
     /** Held by a [refresh], so that an older one can't replace what a newer one found. */
     private val refreshing = Mutex()
     private val closed = AtomicBoolean()
@@ -106,6 +134,7 @@ class StoreSession private constructor(
     suspend fun refresh(): Outcome<Unit, StoreIoFailure> = refreshing.withLock {
         withContext(Dispatchers.IO) {
             list().ifError { return@withContext it.err() }
+            mutableRefreshes.update { it + 1 }
             loadKeys()
         }
     }
@@ -171,7 +200,9 @@ class StoreSession private constructor(
                     val store = PasswordStore(paths.store)
                     val credentials = CardCredentials(settings, card.session)
                     val access = GitAccess(credentials, knownHosts)
-                    val opened = GitStoreRepository.open(paths.store, committer(store, settings.current.value), access)
+                    val opened = GitStoreRepository.open(
+                        paths.store, committer(store, settings.current.value), access, UncommittedFiles.REFUSE,
+                    )
                     val session = StoreSession(store, settings, card.session, credentials, opened, clock)
                     session.list().ifError {
                         session.close()
@@ -205,13 +236,22 @@ internal class CardCredentials(private val settings: SettingsFile, private val s
     @Volatile
     var mayPrompt: Boolean = true
 
+    /** What a signature runs in the context of, as git's own coroutine isn't that of the one who wants it. */
+    @Volatile
+    var begun: CoroutineContext = EmptyCoroutineContext
+
     override fun sshSigners(remote: RemoteUrl): Outcome<List<SshSigner>, GitIoFailure> {
         val line = settings.current.value.cardIdentity
             ?: return GitIoFailure("log in", "no card has been chosen in the settings").err()
         val identity = CardSshIdentity.parse(line)
             ?: return GitIoFailure("log in", "the card's SSH key in the settings is not valid").err()
-        return listOf(CardSshSigner(session, identity) { mayPrompt }).ok()
+        return listOf(Signer(CardSshSigner(session, identity) { mayPrompt }, begun)).ok()
     }
+}
+
+private class Signer(private val signer: SshSigner, private val context: CoroutineContext) : SshSigner by signer {
+    override suspend fun sign(data: ByteArray, algorithm: SshSignatureAlgorithm) =
+        withContext(context) { signer.sign(data, algorithm) }
 }
 
 private fun Settings.trusted(): Set<Fingerprint> = trustedKeys.map(::Fingerprint).toSet()

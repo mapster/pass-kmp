@@ -20,6 +20,7 @@ import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.text.message
+import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.ui.components.ErrorText
 import no.rosbach.pass.ui.components.PlainText
 import no.rosbach.pass.ui.main.MainScreen
@@ -32,7 +33,8 @@ import no.rosbach.pass.ui.setup.SetupScreen
  * [main] is made by the caller once [app] is [AppState.Ready]. Until then it is null, and the app seems to be starting.
  * When the window is closed or minimised, the caller calls `main.browser.hide()`. [card] and [clipboard] are the ones
  * of the app; [clipboard] is null until the settings have been read. The setup works in [scope], so that it goes on
- * when the window is closed; cancel and join it before closing the app. [onQuit] ends the app.
+ * when the window is closed; cancel and join it before closing the app. [waitingCopy] is the entry that something was
+ * copied from, when other programs only get it once this window has the focus. [onQuit] ends the app.
  */
 @Composable
 fun AppScreen(
@@ -41,12 +43,13 @@ fun AppScreen(
     card: CardAccess,
     clipboard: SecretClipboard?,
     scope: CoroutineScope,
+    waitingCopy: EntryName? = null,
     onQuit: () -> Unit,
 ) = Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
     when (app) {
         AppState.Starting -> Starting()
         is AppState.SettingUp -> if (clipboard == null) Starting() else SetupScreen(app.setup, card, clipboard, scope)
-        is AppState.Ready -> if (main == null) Starting() else MainScreen(main, onQuit)
+        is AppState.Ready -> if (main == null) Starting() else MainScreen(main, waitingCopy, onQuit)
         is AppState.Broken -> Centered {
             ErrorText(app.error.message())
             OutlinedButton(onQuit) { Text("Quit") }

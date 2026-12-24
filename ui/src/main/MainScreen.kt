@@ -23,21 +23,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.map
 import no.rosbach.pass.app.browse.MainModel
+import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.store.KeyWarning
+import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
+import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.ui.components.NoteText
 import no.rosbach.pass.ui.components.PinOverlay
 import no.rosbach.pass.ui.components.ScrollArea
 import no.rosbach.pass.ui.components.now
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
 
 /**
  * The entries on the left, and on the right the selected one, or the settings, with the sync below it. Esc goes back
- * from what is going on, and then from the settings. [onQuit] ends the app.
+ * from what is going on, and then from the settings. For [waitingCopy], see `AppScreen`. [onQuit] ends the app.
  */
 @Composable
-internal fun MainScreen(model: MainModel, onQuit: () -> Unit) {
+internal fun MainScreen(model: MainModel, waitingCopy: EntryName? = null, onQuit: () -> Unit) {
     val browser = model.browser
     var isSettingsShown by remember { mutableStateOf(false) }
 
@@ -75,7 +77,7 @@ internal fun MainScreen(model: MainModel, onQuit: () -> Unit) {
                     if (isSettingsShown) SettingsPanel(model, guard, onQuit)
                     else EntryDetails(state, model.listing.collectAsState().value.names.isEmpty(), browser, guard)
                 }
-                ClipboardNote(model.clipboard.clearsAt.collectAsState().value)
+                ClipboardNote(model.clipboard, waitingCopy)
                 HorizontalDivider()
                 SyncPanel(model, guard)
             }
@@ -100,10 +102,18 @@ internal fun KeyWarnings(warnings: List<KeyWarning>) {
     HorizontalDivider()
 }
 
-/** Tells that something was copied, until that is gone. */
+/** Tells that something was copied, until that is gone, or what it still takes for other programs to get it. */
 @Composable
-private fun ClipboardNote(clearsAt: Instant?) {
-    if (clearsAt == null) return
-    val left = (clearsAt - now(1.seconds)).inWholeSeconds.coerceAtLeast(0)
-    NoteText("Copied. Cleared from the clipboard in $left s.", Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+private fun ClipboardNote(clipboard: SecretClipboard, waiting: EntryName?) {
+    val clearsAt = clipboard.clearsAt.collectAsState().value ?: return
+    val isHandedOver by clipboard.isHandedOver.collectAsState()
+    val text = when {
+        isHandedOver -> {
+            val left = (clearsAt - now(1.seconds)).inWholeSeconds.coerceAtLeast(0)
+            "Copied. Cleared from the clipboard in $left s."
+        }
+        waiting != null -> "Ready to copy from ${waiting.path.forDisplay()}. Click this window to finish."
+        else -> return
+    }
+    NoteText(text, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
 }

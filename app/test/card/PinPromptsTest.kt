@@ -60,6 +60,31 @@ class PinPromptsTest {
     }
 
     @Test
+    fun `stopping answers null, also for what has begun but not asked yet, and not for what begins later`() = runTest {
+        val begun = prompts.begin()
+        val asked = async(begun) { prompts.requestPin(request) }
+        runCurrent()
+        assertNotNull(prompts.pending.value)
+
+        prompts.stop()
+        assertNull(asked.await())
+
+        val early = pin()
+        val answered = PromptSource { PinPrompt(it).apply { submit(early) } }
+        assertNull(withContext(begun + answered) { prompts.requestPin(request) })
+        assertWiped(early)
+        val late = async(begun) { prompts.requestPin(request) }
+        runCurrent()
+        assertNull(prompts.pending.value)
+        assertNull(late.await())
+
+        val next = async(prompts.begin()) { prompts.requestPin(request) }
+        runCurrent()
+        assertNotNull(prompts.pending.value).cancel()
+        assertNull(next.await())
+    }
+
+    @Test
     fun `when the request is cancelled the prompt disappears`() = runTest {
         val job = launch { val _ = prompts.requestPin(request) }
         runCurrent()

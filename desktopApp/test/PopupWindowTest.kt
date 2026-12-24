@@ -163,6 +163,27 @@ class PopupWindowTest {
     }
 
     @Test
+    fun `what was typed of a PIN is gone after the computer slept`() {
+        start()
+        app.quick()
+        key("Return")
+        until("the PIN is asked for") { app.phase is QuickPhase.Pin }
+        type("123")
+
+        app.desktop.onAway()
+        until("it is closed") { !app.popup.isVisible }
+
+        assertEquals(QuickPhase.Searching, app.phase)
+        app.quick()
+        assertEquals(QuickPhase.Searching, app.phase)
+        key("Return")
+        // With the rest of the old one in the field, this would be a wrong PIN.
+        enterPin()
+        until("it was copied") { !app.popup.isVisible }
+        assertEquals("password", paste())
+    }
+
+    @Test
     fun `a password reaches Wayland programs, and then it closes`() {
         start()
         app.quick()

@@ -18,6 +18,7 @@ import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.UsageFile
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.card.PinPrompt
+import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.EntryField
 import no.rosbach.pass.app.store.KeyWarning
@@ -30,6 +31,7 @@ import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.core.errors.CopyError
 import no.rosbach.pass.core.errors.FieldMissing
 import no.rosbach.pass.core.errors.OpenError
+import no.rosbach.pass.core.map
 import no.rosbach.pass.core.search.SearchHit
 import no.rosbach.pass.core.search.profile
 import no.rosbach.pass.core.sync.SyncState
@@ -72,10 +74,10 @@ class QuickSearch(
     val openings: StateFlow<Int> = mutableOpenings.asStateFlow()
 
     // Never full, so that telling about a copy neither waits for a slow collector nor can be cancelled.
-    private val mutableCopied = MutableSharedFlow<Copied>(extraBufferCapacity = Int.MAX_VALUE)
+    private val mutableCopied = MutableSharedFlow<QuickCopy>(extraBufferCapacity = Int.MAX_VALUE)
 
     /** Emits when an entry was copied and the popup should close, unless it was [opened] again since. */
-    val copied: SharedFlow<Copied> = mutableCopied.asSharedFlow()
+    val copied: SharedFlow<QuickCopy> = mutableCopied.asSharedFlow()
 
     /** Whether the PIN is remembered. */
     val pinCached: StateFlow<Boolean> get() = card.pinCached
@@ -204,8 +206,10 @@ class QuickSearch(
 
     /** Copies from [entry], or when that is null, from the one that is selected once the newest query is answered. */
     private inner class Copy(entry: EntryName?, val field: EntryField) : EntryTask {
+        @Volatile
         override var entry: EntryName? = entry
             private set
+        private var copied: Copied? = null
 
         override suspend fun run(): Outcome<Unit, CopyError>? {
             val name = entry ?: own.first { it.isAnswered }.selected ?: return null
@@ -213,11 +217,11 @@ class QuickSearch(
                 entry = name
                 it
             }
-            return copier.copy(name, field)
+            return copier.copy(name, field).map { copied = it }
         }
 
         override fun onSuccess() {
-            check(mutableCopied.tryEmit(Copied(checkNotNull(entry), field, mutableOpenings.value)))
+            check(mutableCopied.tryEmit(QuickCopy(checkNotNull(copied), mutableOpenings.value)))
             // On its own, so that nothing which stops a copy stops this.
             scope.launch { sync.inBackground() }
         }
@@ -227,8 +231,8 @@ class QuickSearch(
      * Shows that [copy] failed after all, as another program took the clipboard before others could get the text. It
      * can be tried again like any other. During another copy this does nothing, since that takes its place.
      */
-    fun notDelivered(copy: Copied): Unit = synchronized(lock) {
-        if (copies.isIdle) copies.failed(Copy(copy.entry, copy.field), ClipboardBusy)
+    fun notDelivered(copy: QuickCopy): Unit = synchronized(lock) {
+        if (copies.isIdle) copies.failed(Copy(copy.entry, copy.copied.field), ClipboardBusy)
     }
 
     /**
@@ -236,6 +240,12 @@ class QuickSearch(
      * whoever it is for, a copy, or an error that is showing. The search stays as it is.
      */
     fun back(): Boolean = synchronized(lock) { copies.back(state.value.phase) }
+
+    /** Stops a copy that is going on, with its PIN prompt, and forgets an error. The search stays as it is. */
+    fun stop(): Unit = synchronized(lock) {
+        copies.stop()
+        copies.forgetFailure()
+    }
 
     /** Forgets the PIN, and locks the card in the background. */
     fun forgetPin() {
@@ -309,8 +319,10 @@ class QuickSearch(
     }
 }
 
-/** That [field] of [entry] was copied, when [QuickSearch.openings] was [opening]. */
-data class Copied(val entry: EntryName, val field: EntryField, val opening: Int)
+/** That something was [copied] when [QuickSearch.openings] was [opening]. */
+data class QuickCopy(val copied: Copied, val opening: Int) {
+    val entry: EntryName get() = copied.entry
+}
 
 /**
  * What the popup shows. [selected] is an index in [hits], or 0 when there are none. [profile] is the one that [hits]
@@ -332,8 +344,9 @@ sealed interface QuickPhase {
     data class WaitingForCard(val reason: CardIoError) : QuickPhase
 
     /**
-     * The prompt may show before the card is ready. It is for copying from [entry], after [error] if there was one.
-     * [entry] is null while that is being searched for, or when it is for something else in the app, such as a sync.
+     * The prompt may show before the card is ready. It is for [entry], which may be what the other window is copying
+     * from or unlocking, after [error] if there was one. [entry] is null while that is being searched for, or when it
+     * is for something else in the app, which is a sync.
      */
     data class Pin(val prompt: PinPrompt, val entry: EntryName? = null, val error: CopyError? = null) : QuickPhase
 

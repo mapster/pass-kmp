@@ -60,6 +60,7 @@ internal class PopupFixture(
     directory: Path,
     private val content: String = "secret\nlogin: me\nurl: example.com\n",
     private val isClone: Boolean = false,
+    private val needsHandOver: Boolean = false,
 ) : AutoCloseable {
     val scope = CoroutineScope(Dispatchers.Default)
     val paths = AppPaths(directory)
@@ -85,6 +86,9 @@ internal class PopupFixture(
 
     @Volatile
     var clipboard: String? = null
+        private set
+
+    lateinit var clipboardModel: SecretClipboard
         private set
 
     val copied = CopyOnWriteArrayList<String>()
@@ -130,7 +134,8 @@ internal class PopupFixture(
             override fun clearOwn() = Unit.ok().also { clipboard = null }
         }
         val usage = UsageFile(paths)
-        val secrets = SecretClipboard(system, settings.current, scope)
+        val secrets = SecretClipboard(system, settings.current, scope, needsHandOver = needsHandOver)
+            .also { clipboardModel = it }
         val copier = EntryCopier(store, card, secrets, usage, scope)
         val sync = StoreSync(store, card, settings, knownHosts)
         model = QuickSearch(store, sync, copier, card, usage, settings, scope)

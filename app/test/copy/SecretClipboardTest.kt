@@ -14,7 +14,9 @@ import no.rosbach.pass.core.throwIfError
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -44,7 +46,46 @@ class SecretClipboardTest {
         scheduler.runCurrent()
     }
 
-    private fun copy(text: String, secret: Boolean = true) = clipboard.copy(text.toCharArray(), secret).throwIfError()
+    @IgnorableReturnValue
+    private fun copy(text: String, secret: Boolean = true): Int =
+        clipboard.copy(text.toCharArray(), secret).throwIfError()
+
+    @Test
+    fun `a copy is the current one until there is a newer one or it is cleared`() {
+        val first = copy("one")
+        assertTrue(clipboard.isCurrent(first))
+
+        val second = copy("two")
+        assertFalse(clipboard.isCurrent(first))
+        assertTrue(clipboard.isCurrent(second))
+        clipboard.clear(first)
+        assertEquals("two", system.text)
+
+        clipboard.clear(second)
+        assertNull(system.text)
+        assertFalse(clipboard.isCurrent(second))
+        val third = copy("three")
+        clipboard.copyToKeep("key".toCharArray()).throwIfError()
+        assertFalse(clipboard.isCurrent(third))
+    }
+
+    @Test
+    fun `where it takes a hand-over, only the current copy can be handed over`() {
+        assertTrue(copy("one") > 0 && clipboard.isHandedOver.value)
+        val waiting = SecretClipboard(system, settings, scope, clock, needsHandOver = true)
+        fun copy(text: String) = waiting.copy(text.toCharArray(), secret = true).throwIfError()
+        val first = copy("one")
+        assertFalse(waiting.isHandedOver.value)
+        assertTrue(waiting.handedOver(first))
+        assertTrue(waiting.isHandedOver.value)
+
+        val second = copy("two")
+        assertFalse(waiting.isHandedOver.value)
+        assertFalse(waiting.handedOver(first))
+        assertFalse(waiting.isHandedOver.value)
+        waiting.clearNow()
+        assertFalse(waiting.handedOver(second))
+    }
 
     @Test
     fun `is cleared after 45 seconds`() {

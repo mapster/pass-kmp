@@ -524,6 +524,19 @@ class QuickPopupTest {
     }
 
     @Test
+    fun `a PIN that the main window asks for says which entry it is for`() {
+        runComposeUiTest {
+            show()
+            val browser = fixture.main.browser
+            browser.select(fixture.store.listing.value.names.first { it.path == "personal/shop" })
+            browser.unlock()
+            awaitPin()
+            waitForIdle()
+            onNodeWithText("personal/shop").assertIsDisplayed()
+        }
+    }
+
+    @Test
     fun `opening it again keeps what was typed of the PIN, and says what it is for`() {
         runComposeUiTest {
             show()

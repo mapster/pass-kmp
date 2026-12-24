@@ -82,6 +82,20 @@ internal class DesktopFixture(
 
     fun stopServer() = checkNotNull(server).close()
 
+    /** What opening the card throws from now on, which nobody expects. */
+    @Volatile
+    var cardFailure: RuntimeException? = null
+
+    /** Keeps the server from letting anyone log in until the second latch is let go. The first tells of a try. */
+    fun holdLogin(): Pair<CountDownLatch, CountDownLatch> {
+        val [reached, goOn] = CountDownLatch(1) to CountDownLatch(1)
+        checkNotNull(server).beforeAuthentication = {
+            reached.countDown()
+            goOn.await()
+        }
+        return reached to goOn
+    }
+
     /** How many times the card was opened. */
     @Volatile
     var cardUses = 0
@@ -90,6 +104,7 @@ internal class DesktopFixture(
     private val connector = CardConnector {
         cardUses++
         opening.await()
+        cardFailure?.let { throw it }
         sim.open().map { transport ->
             object : CardTransport by transport {
                 override fun transmit(apdu: ByteArray): Outcome<ResponseApdu, CardUnavailable> {

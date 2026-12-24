@@ -26,11 +26,15 @@ import no.rosbach.pass.core.errors.CardUnavailableReason
 import no.rosbach.pass.core.errors.CopyError
 import no.rosbach.pass.core.errors.FieldMissing
 import no.rosbach.pass.core.errors.MalformedCardData
+import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
 import kotlin.time.Duration.Companion.milliseconds
 
 enum class EntryField { PASSWORD, LOGIN, URL }
+
+/** That [field] of [entry] was copied. [number] is that of the copy, see [SecretClipboard.copy]. */
+data class Copied(val entry: EntryName, val field: EntryField, val number: Int)
 
 /**
  * Copies from the entries of [store] to [clipboard]. Uses are counted in [scope], in the background, so nobody waits
@@ -51,6 +55,12 @@ class EntryCopier(
     private val copying = Mutex()
     private val mutableWaitingFor = MutableStateFlow<CardIoError?>(null)
 
+    /** Held while [copy] uses the clipboard, so that nothing gets there once [stopCopies] has returned. */
+    private val putting = Any()
+
+    /** How many times [stopCopies] was called. Guarded by [putting]. */
+    private var stops = 0
+
     /** Why [copy] or [open] can't use the card yet, or null when it isn't waiting for one. */
     val waitingFor: StateFlow<CardIoError?> = mutableWaitingFor.asStateFlow()
 
@@ -65,43 +75,59 @@ class EntryCopier(
      * missing after the user was asked for the PIN, rather than asking for it again.
      *
      * A second call waits for the first one to end. After cancelling and joining a call, nothing more is copied by it.
+     * After [stopCopies], nothing is either, and the result is [PinEntryCancelled].
      */
-    suspend fun copy(name: EntryName, field: EntryField): Outcome<Unit, CopyError> = whenCardIsThere {
-        read(name) { entry ->
-            try {
-                copyFrom(entry, name, field)
-            } finally {
-                entry.clear()
+    suspend fun copy(name: EntryName, field: EntryField): Outcome<Copied, CopyError> {
+        val before = synchronized(putting) { stops }
+        return whenCardIsThere {
+            read(name) { entry ->
+                try {
+                    synchronized(putting) {
+                        if (stops == before) copyFrom(entry, name, field) else PinEntryCancelled.err()
+                    }
+                } finally {
+                    entry.clear()
+                }
             }
         }
     }
 
     /**
-     * Decrypts the entry and gives it to [onOpened], who clears it. Waits for a card in the same way as [copy], and in
-     * the same queue. This isn't a use of the entry. After cancelling and joining a call, [onOpened] isn't called.
+     * Keeps every [copy] that has begun from using the clipboard, once this returns. It doesn't end them: cancel them
+     * first. Clear the clipboard after it.
      */
-    suspend fun open(name: EntryName, onOpened: (Entry) -> Unit): Outcome<Unit, CopyError> = whenCardIsThere {
-        read(name) { onOpened(it).ok() }
-    }
+    fun stopCopies(): Unit = synchronized(putting) { stops++ }
+
+    /**
+     * Decrypts the entry and gives it to [onOpened], who clears it, with the [StoreSession.versionOf] its file. Waits
+     * for a card in the same way as [copy], and in the same queue. This isn't a use of the entry. After cancelling and
+     * joining a call, [onOpened] isn't called.
+     */
+    internal suspend fun open(name: EntryName, onOpened: (Entry, Any?) -> Unit): Outcome<Unit, CopyError> =
+        whenCardIsThere {
+            // First, so that a file that changes meanwhile isn't taken for the one that was decrypted.
+            val version = withContext(Dispatchers.IO) { store.versionOf(name) }
+            read(name) { onOpened(it, version).ok() }
+        }
 
     /** Copies [field] of [entry], which was opened as [name], so this needs no card. The caller still owns [entry]. */
-    fun copyFrom(entry: Entry, name: EntryName, field: EntryField): Outcome<Unit, CopyError> {
+    fun copyFrom(entry: Entry, name: EntryName, field: EntryField): Outcome<Copied, CopyError> {
         val text = when (field) {
             EntryField.PASSWORD -> entry.password.copyOf()
             EntryField.LOGIN -> entry.login.toChars() ?: return FieldMissing("login").err()
             EntryField.URL -> entry.url.toChars() ?: return FieldMissing("url").err()
         }
-        try {
+        val number = try {
             clipboard.copy(text, secret = field == EntryField.PASSWORD).ifError { return it.err() }
         } finally {
             text.fill('\u0000')
         }
         scope.launch(Dispatchers.IO) { usage.record(name) }
-        return Unit.ok()
+        return Copied(name, field, number).ok()
     }
 
     /** Runs [use], and once more when it turns out that there was no card. */
-    private suspend fun whenCardIsThere(use: suspend () -> Outcome<Unit, CopyError>): Outcome<Unit, CopyError> =
+    private suspend fun <T> whenCardIsThere(use: suspend () -> Outcome<T, CopyError>): Outcome<T, CopyError> =
         copying.withLock {
             try {
                 if (card.isPinCached()) {
@@ -130,7 +156,7 @@ class EntryCopier(
     }
 
     /** Decrypts the entry and gives it to [use], who clears it. */
-    private suspend fun read(name: EntryName, use: (Entry) -> Outcome<Unit, CopyError>): Outcome<Unit, CopyError> {
+    private suspend fun <T> read(name: EntryName, use: (Entry) -> Outcome<T, CopyError>): Outcome<T, CopyError> {
         // Outside, as a cancelled withContext drops what its block returned.
         var opened: Entry? = null
         try {
@@ -148,7 +174,7 @@ class EntryCopier(
     private fun String?.toChars(): CharArray? = this?.takeIf { it.isNotEmpty() }?.toCharArray()
 
     /** Whether the card couldn't be reached. Any other error of it is about more than waiting can help with. */
-    private fun Outcome<Unit, CopyError>.isMissingCard(): Boolean {
+    private fun Outcome<*, CopyError>.isMissingCard(): Boolean {
         val error = (this as? Outcome.Err)?.error
         return error is CardUnavailable && error.isWorthWaitingFor()
     }

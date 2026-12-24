@@ -118,7 +118,7 @@ class QuickSearchTest {
     private val system = FakeClipboard()
     private val paths by lazy { AppPaths(directory) }
     private val copied = mutableListOf<String>()
-    private val events = mutableListOf<Copied>()
+    private val events = mutableListOf<QuickCopy>()
 
     private lateinit var settings: SettingsFile
     private lateinit var card: CardAccess
@@ -936,7 +936,7 @@ class QuickSearchTest {
         settle { card.prompt.value != null }
         val _ = submitTo(assertNotNull(card.prompt.value))
         settle { later.isCompleted }
-        later.await().throwIfError()
+        val _ = later.await().throwIfError()
 
         giveItAChance()
         assertEquals("me", system.text)

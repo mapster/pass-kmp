@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinProvider
 import no.rosbach.pass.crypto.pin.PinRequest
@@ -18,12 +19,17 @@ import kotlin.coroutines.CoroutineContext
 
 /**
  * A PIN that is being waited for, or soon will be. Only the first answer counts. Answers may come from any thread, also
- * after the request has ended. [onAnswer] is called on that thread when the user has given a PIN, or won't.
+ * after the request has ended. [onAnswer] is called on that thread when the user has given a PIN, or won't. [findEntry]
+ * gives the entry that it is for, if that is known, and can be called on any thread too.
  */
 class PinPrompt internal constructor(
     val request: PinRequest,
+    private val findEntry: () -> EntryName? = { null },
     private val onAnswer: (hasPin: Boolean) -> Unit = {},
 ) {
+    /** Null when that is still being searched for, or when it is for something else, such as a sync. */
+    val entry: EntryName? get() = findEntry()
+
     private val answer = CompletableDeferred<Pin?>()
 
     /** Set by the one who gets a submitted PIN, and so has to wipe it. */
@@ -73,6 +79,11 @@ internal class PromptSource(val prompt: (PinRequest) -> PinPrompt) : AbstractCor
     companion object : CoroutineContext.Key<PromptSource>
 }
 
+/** In the coroutine context of what may ask for the PIN: how many times [PinPrompts.stop] had been called by then. */
+internal class BegunAt(val stops: Int) : AbstractCoroutineContextElement(BegunAt) {
+    companion object : CoroutineContext.Key<BegunAt>
+}
+
 /**
  * Asks for the PIN by showing a [PinPrompt] in [pending]. Requests must come one at a time, as they do from a
  * `CardSession`. A request that is `cachedOnly` is answered with `null` and shows nothing. Normally the cache in front
@@ -84,10 +95,30 @@ class PinPrompts : PinProvider {
     /** The prompt to show, or null when no PIN is being waited for. */
     val pending: StateFlow<PinPrompt?> = prompt.asStateFlow()
 
+    /** Guards [stops], and that no prompt shows after a [stop] that shouldn't. */
+    private val lock = Any()
+    private var stops = 0
+
+    /** For the context of something that begins now. Its requests are answered with `null` after the next [stop]. */
+    internal fun begin(): BegunAt = synchronized(lock) { BegunAt(stops) }
+
+    /** Answers the prompt that shows with no. What has begun before this, see [begin], can't show another. */
+    internal fun stop() {
+        val shown = synchronized(lock) {
+            stops++
+            prompt.value
+        }
+        shown?.cancel()
+    }
+
     override suspend fun requestPin(request: PinRequest): Pin? {
         if (request.cachedOnly) return null
         val shown = currentCoroutineContext()[PromptSource]?.prompt(request) ?: PinPrompt(request)
-        if (!shown.isAnswered) prompt.value = shown
+        val begun = currentCoroutineContext()[BegunAt]
+        synchronized(lock) {
+            if (begun != null && begun.stops != stops) shown.discard()
+            if (!shown.isAnswered) prompt.value = shown
+        }
         return try {
             shown.await()
         } finally {

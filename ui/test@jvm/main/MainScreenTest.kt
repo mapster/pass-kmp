@@ -2,6 +2,9 @@ package no.rosbach.pass.ui.main
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
@@ -27,10 +30,16 @@ import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.quick.QuickPhase
+import no.rosbach.pass.app.text.message
+import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_SERVICE
+import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.ui.AppTheme
@@ -62,6 +71,7 @@ class MainScreenTest {
     private val browser get() = fixture.main.browser
     private val state get() = browser.state.value
     private var quits = 0
+    private var waitingCopy: EntryName? by mutableStateOf(null)
 
     @AfterTest
     fun stop() = fixture.close()
@@ -70,10 +80,11 @@ class MainScreenTest {
         content: String = "hunter2-example\nlogin: me\nurl: https://example.com\notpauth://totp/example\n",
         names: List<String> = listOf("personal/mail", "personal/shop", "work/mail"),
         isClone: Boolean = false,
+        needsHandOver: Boolean = false,
     ) {
-        fixture = PopupFixture(directory, content, isClone)
+        fixture = PopupFixture(directory, content, isClone, needsHandOver)
         fixture.start(names)
-        setContent { AppTheme { Box(Modifier.size(720.dp, 480.dp)) { MainScreen(fixture.main) { quits++ } } } }
+        setContent { AppTheme { Box(Modifier.size(720.dp, 480.dp)) { MainScreen(fixture.main, waitingCopy) { quits++ } } } }
         await { state.hits.size == names.size }
     }
 
@@ -222,6 +233,39 @@ class MainScreenTest {
             }
             assertNull(state.entry)
             onNodeWithText("Copied. Cleared from the clipboard in", substring = true).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `it says that something was copied only when others can get it, and until then what that takes`() {
+        runComposeUiTest {
+            show(needsHandOver = true)
+            fixture.unlock()
+            select("shop")
+            val copies = mutableListOf<Copied>()
+            val collecting = fixture.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                browser.copied.collect { copies += it }
+            }
+            click("Copy password")
+            await { copies.isNotEmpty() && state.phase == QuickPhase.Searching }
+            onNodeWithText("Copied.", substring = true).assertDoesNotExist()
+
+            waitingCopy = copies.single().entry
+            waitForIdle()
+            onNodeWithText("Ready to copy from personal/shop. Click this window to finish.").assertIsDisplayed()
+            onNodeWithText("Copied.", substring = true).assertDoesNotExist()
+
+            waitingCopy = null
+            assertTrue(fixture.clipboardModel.handedOver(copies.single().number))
+            waitForIdle()
+            onNodeWithText("Copied. Cleared from the clipboard in", substring = true).assertIsDisplayed()
+            onNodeWithText("Ready to copy", substring = true).assertDoesNotExist()
+
+            fixture.clipboardModel.clearNow()
+            browser.notDelivered(copies.single())
+            waitForIdle()
+            onNodeWithText(ClipboardBusy.message()).assertIsDisplayed()
+            collecting.cancel()
         }
     }
 

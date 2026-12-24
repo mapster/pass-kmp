@@ -20,6 +20,7 @@ import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.AuthenticationRejected
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
+import no.rosbach.pass.core.errors.FilesChangedOutside
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.NoAuthenticationKey
 import no.rosbach.pass.core.errors.NoMatchingKey
@@ -43,6 +44,7 @@ import no.rosbach.pass.git.transport.GitAccess
 import no.rosbach.pass.gitsim.GitTestServer
 import no.rosbach.pass.gitsim.commitFiles
 import no.rosbach.pass.gitsim.file
+import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.transport.PreReceiveHook
 import org.eclipse.jgit.transport.ReceiveCommand
 import org.junit.jupiter.api.AfterEach
@@ -55,10 +57,12 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.appendText
 import kotlin.io.path.deleteExisting
+import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -147,6 +151,12 @@ class StoreSyncTest {
     @IgnorableReturnValue
     private fun commit(vararg entries: String) =
         server.repository.commitFiles("main", *entries.map { file("$it.gpg", it) }.toTypedArray())
+
+    /** Commits an entry in the clone, as a save would. */
+    private suspend fun save(entry: String) = checkNotNull(store.repository).exclusive {
+        paths.store.resolve("$entry.gpg").writeText(entry)
+        commit("Save it")
+    }.throwIfError()
 
     private fun listed(): List<String> = store.listing.value.names.map { it.path }
 
@@ -265,6 +275,30 @@ class StoreSyncTest {
         quietly { sync.inBackground() }
     }
 
+    @Test
+    fun `files that were changed outside the app are never pushed, and syncing goes on once they are back`() =
+        runBlocking {
+            start()
+            val file = paths.store.resolve("personal/example.com.gpg")
+            val stray = paths.store.resolve("notes.txt").apply { writeText("mine") }
+            file.deleteExisting()
+            val tip = commit("personal/example.com", "new/entry")
+            val refused = FilesChangedOutside("${paths.store}", listOf("notes.txt", "personal/example.com.gpg"))
+
+            sync.inBackground()
+            assertEquals(refused, lastError())
+            assertEquals(refused.err(), sync.now())
+            assertEquals(tip, server.repository.resolve("refs/heads/main"))
+            assertFalse(file.exists())
+
+            // As `git restore` does.
+            Git.open(paths.store.toFile()).use { val _ = it.checkout().setAllPaths(true).call() }
+            stray.deleteExisting()
+            assertEquals(Synced(pulled = 1, pushed = 0).ok(), sync.now())
+            assertNull(lastError())
+            assertEquals(listOf("new/entry", "personal/example.com"), listed())
+        }
+
     // One sync at a time.
 
     @Test
@@ -330,7 +364,7 @@ class StoreSyncTest {
     @Test
     fun `what was pulled is in the listing also when the push failed`() = runBlocking<Unit> {
         start()
-        paths.store.resolve("mine.gpg").writeText("mine")
+        save("mine")
         commit("personal/example.com", "new/entry")
         server.configureReceive = {
             preReceiveHook = PreReceiveHook { _, commands ->
@@ -346,7 +380,7 @@ class StoreSyncTest {
     @Test
     fun `what was pulled is in the listing also when the sync was cancelled after that`() = runBlocking {
         start()
-        paths.store.resolve("mine.gpg").writeText("mine")
+        save("mine")
         commit("personal/example.com", "new/entry")
         val reached = CompletableDeferred<Unit>()
         server.beforeCommand = {

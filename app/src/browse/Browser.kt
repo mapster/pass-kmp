@@ -1,6 +1,7 @@
 package no.rosbach.pass.app.browse
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -10,7 +11,9 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.EntryField
 import no.rosbach.pass.app.delayEvenAsleep
@@ -23,7 +26,9 @@ import no.rosbach.pass.app.quick.answerLatest
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.core.ifError
+import no.rosbach.pass.core.map
 import no.rosbach.pass.core.search.SearchHit
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
@@ -33,8 +38,9 @@ import kotlin.time.Duration.Companion.seconds
  * from any thread.
  *
  * Nothing is decrypted until [unlock], or [copy]. The decrypted entry belongs to this class, which clears it when
- * another entry is selected, on [hide], when something fails, when a sync has deleted it, and after 60 seconds, which
- * also pass while the computer sleeps. What was going on for it is stopped then, and shows nothing afterwards.
+ * another entry is selected, on [hide], when something fails, when a sync has changed or deleted its file, and after 60
+ * seconds, which also pass while the computer sleeps. What was going on for it is stopped then, and shows nothing
+ * afterwards.
  *
  * Everything runs in [scope]. Cancel and join it before closing [store], which also clears the entry.
  *
@@ -57,6 +63,9 @@ class Browser(
 
     /** The decrypted entry of [selected], and what clears it in time. */
     private var entry: Entry? = null
+
+    /** The [StoreSession.versionOf] the file that [entry] was decrypted from. */
+    private var version: Any? = null
     private var clearing: Job? = null
     private val tasks: EntryTasks = EntryTasks(copier, card, scope, lock, onChange = ::update)
 
@@ -64,10 +73,10 @@ class Browser(
     val state: StateFlow<BrowserState> = mutableState.asStateFlow()
 
     // Never full, so that telling about a copy neither waits for a slow collector nor can be cancelled.
-    private val mutableCopied = MutableSharedFlow<EntryName>(extraBufferCapacity = Int.MAX_VALUE)
+    private val mutableCopied = MutableSharedFlow<Copied>(extraBufferCapacity = Int.MAX_VALUE)
 
-    /** Emits the entry when something was copied from it. */
-    val copied: SharedFlow<EntryName> = mutableCopied.asSharedFlow()
+    /** Emits when something was copied. */
+    val copied: SharedFlow<Copied> = mutableCopied.asSharedFlow()
 
     init {
         scope.launch {
@@ -83,6 +92,7 @@ class Browser(
             }
         }
         scope.launch { store.listing.collect { follow(it.names) } }
+        scope.launch { store.refreshes.collect { hideIfChanged() } }
     }
 
     /** Only while holding [lock]. */
@@ -101,6 +111,19 @@ class Browser(
         if (names != now.names) request.value = SearchRequest(now.query, names, now.profile)
         val name = selected ?: return
         if (name !in names) change(selected = null)
+    }
+
+    /** Clears the decrypted entry if its file is another one by now, such as after a sync. */
+    private suspend fun hideIfChanged() {
+        val [name, shown, from] = synchronized(lock) {
+            Triple(selected ?: return, entry ?: return, version)
+        }
+        val now = withContext(Dispatchers.IO) { store.versionOf(name) }
+        synchronized(lock) {
+            if (entry !== shown || now == from) return
+            clear()
+            update()
+        }
     }
 
     /** Limits the hits to those that match [query]. The selected entry stays selected, whether or not it does. */
@@ -139,7 +162,7 @@ class Browser(
         val task = Copy(name, field)
         val opened = entry ?: return tasks.start(task)
         tasks.forgetFailure()
-        copier.copyFrom(opened, name, field).ifError { error ->
+        task.copied = copier.copyFrom(opened, name, field).ifError { error ->
             clear()
             tasks.failed(task, error)
             return
@@ -147,23 +170,35 @@ class Browser(
         task.onSuccess()
     }
 
+    /**
+     * Shows that [copy] failed after all, as another program took the clipboard before others could get the text. The
+     * entry is locked then, as after any failed copy. While something else goes on, this does nothing.
+     */
+    fun notDelivered(copy: Copied): Unit = synchronized(lock) {
+        if (!tasks.isIdle) return
+        clear()
+        tasks.failed(Copy(copy.entry, copy.field), ClipboardBusy)
+    }
+
     private fun canStart() = tasks.isIdle && tasks.promptElsewhere() == null
 
     private inner class Unlock(override val entry: EntryName) : EntryTask {
-        override suspend fun run() = copier.open(entry) { opened ->
+        override suspend fun run() = copier.open(entry) { opened, version ->
             // It may have been stopped after the last look at that.
-            synchronized(lock) { if (tasks.isRunning(this)) show(opened) else opened.clear() }
+            synchronized(lock) { if (tasks.isRunning(this)) show(opened, version) else opened.clear() }
         }
     }
 
     private inner class Copy(override val entry: EntryName, val field: EntryField) : EntryTask {
-        override suspend fun run() = copier.copy(entry, field)
-        override fun onSuccess() = check(mutableCopied.tryEmit(entry))
+        var copied: Copied? = null
+        override suspend fun run() = copier.copy(entry, field).map { copied = it }
+        override fun onSuccess() = check(mutableCopied.tryEmit(checkNotNull(copied)))
     }
 
     /** Only while holding [lock]. */
-    private fun show(opened: Entry) {
+    private fun show(opened: Entry, version: Any?) {
         entry = opened
+        this.version = version
         val clearing = scope.launch { clock.delayEvenAsleep(SHOWN_FOR) }
         this.clearing = clearing
         // Also when the scope is cancelled, even before that has begun.
@@ -175,6 +210,8 @@ class Browser(
             }
         }
         update()
+        // A sync may have changed it while it was being decrypted.
+        val _ = scope.launch { hideIfChanged() }
     }
 
     /** Clears the decrypted entry. Call [update] afterwards. Only while holding [lock]. */

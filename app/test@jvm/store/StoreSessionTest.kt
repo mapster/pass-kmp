@@ -254,7 +254,10 @@ class StoreSessionTest {
     /** Syncs a change, and returns who committed it. */
     private suspend fun GitTestServer.committer(): String {
         open().use { session ->
-            paths.store.resolve("personal/example.org.gpg").writeText("changed")
+            checkNotNull(session.repository).exclusive {
+                paths.store.resolve("personal/example.org.gpg").writeText("changed")
+                commit("Save it")
+            }.throwIfError()
             assertEquals(Synced(pulled = 0, pushed = 1).ok(), session.sync?.sync())
         }
         val tip = repository.resolve("refs/heads/main")

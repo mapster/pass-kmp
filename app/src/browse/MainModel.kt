@@ -106,7 +106,7 @@ class MainModel(
         }
         mutableSyncError.value = null
         // Not `async`, which would keep an unexpected exception to itself.
-        val job = scope.launch {
+        val job = scope.launch(card.begin()) {
             val outcome = action()
             // What the sync itself failed with is in its state.
             mutableSyncError.value = (outcome as? Outcome.Err)?.error

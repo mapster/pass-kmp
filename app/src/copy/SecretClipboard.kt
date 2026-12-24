@@ -39,29 +39,58 @@ interface SystemClipboard {
  * computer slept, and is looked at every second. A clock that is set back doesn't keep the text for longer.
  *
  * The clearing runs in [scope]. When that is cancelled, only [clearNow] and [close] clear.
+ *
+ * With [needsHandOver], what is copied may not get to other programs by itself. Whoever sees to that calls
+ * [handedOver] when it has.
  */
 class SecretClipboard(
     private val system: SystemClipboard,
     private val settings: StateFlow<Settings>,
     private val scope: CoroutineScope,
     private val clock: Clock = Clock.System,
+    private val needsHandOver: Boolean = false,
 ) : AutoCloseable {
     private val mutableClearsAt = MutableStateFlow<Instant?>(null)
 
     /** When the clipboard will be cleared, or null when nothing copied here is waiting for that. */
     val clearsAt: StateFlow<Instant?> = mutableClearsAt.asStateFlow()
 
+    /** How many times something was copied here, which numbers the copies. Guarded by this. */
+    private var copies = 0
+    private val mutableIsHandedOver = MutableStateFlow(false)
+
+    /** Whether other programs can get what was copied last. It says nothing when [clearsAt] is null. */
+    val isHandedOver: StateFlow<Boolean> = mutableIsHandedOver.asStateFlow()
+
     private var timer: Job? = null
 
     /**
      * Copies [text], which the caller wipes afterwards. The time until it is cleared is read from the settings now, and
      * starts again with each copy. After an error, an earlier copy is still cleared at its own time.
+     *
+     * Returns the number of this copy, for [isCurrent].
      */
     @Synchronized
-    fun copy(text: CharArray, secret: Boolean): Outcome<Unit, ClipboardBusy> {
+    fun copy(text: CharArray, secret: Boolean): Outcome<Int, ClipboardBusy> {
         system.put(text, secret).ifError { return it.err() }
+        copies++
+        mutableIsHandedOver.value = !needsHandOver
         clearAfter(settings.value.clipboardSeconds.seconds)
-        return Unit.ok()
+        return copies.ok()
+    }
+
+    /** Whether nothing was copied here after the copy with this [number], and that wasn't cleared either. */
+    @Synchronized
+    fun isCurrent(number: Int): Boolean = number == copies && clearsAt.value != null
+
+    /** Tells that other programs can get the copy with this [number]. Returns false when it isn't current any more. */
+    @Synchronized
+    fun handedOver(number: Int): Boolean = isCurrent(number).also { if (it) mutableIsHandedOver.value = true }
+
+    /** As [clearNow], unless something was copied here after the copy with this [number]. */
+    @Synchronized
+    fun clear(number: Int) {
+        if (isCurrent(number)) clearNow()
     }
 
     /**
@@ -72,6 +101,7 @@ class SecretClipboard(
     @Synchronized
     fun copyToKeep(text: CharArray): Outcome<Unit, ClipboardBusy> {
         system.put(text, secret = false).ifError { return it.err() }
+        copies++
         stopTimer()
         return Unit.ok()
     }

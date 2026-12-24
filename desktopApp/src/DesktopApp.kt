@@ -37,6 +37,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -55,11 +56,11 @@ import no.rosbach.pass.app.PassApp
 import no.rosbach.pass.app.UsageFile
 import no.rosbach.pass.app.browse.Browser
 import no.rosbach.pass.app.browse.MainModel
+import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.quick.QuickSearch
 import no.rosbach.pass.app.text.message
-import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.ipc.Command
 import no.rosbach.pass.ipc.CommandServer
@@ -73,9 +74,9 @@ import no.rosbach.pass.ui.AppScreen
 import no.rosbach.pass.ui.AppTheme
 import org.slf4j.LoggerFactory
 import java.awt.Dimension
-import java.awt.KeyboardFocusManager
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
+import java.awt.event.WindowFocusListener
 import java.io.IOException
 import java.nio.file.Path
 import kotlin.concurrent.thread
@@ -88,7 +89,7 @@ import kotlin.time.Duration.Companion.seconds
  * socket that other processes send a [Command] to. The windows are in [DesktopWindows].
  *
  * It must be the only one for [paths] and [socket], see `SingleInstance`. When it can't listen on [socket], it runs
- * without, and only the log says so. For [copiesNeedFocus], see [Popup]. [onQuit] is called on the UI thread when the
+ * without, and only the log says so. With [copiesNeedFocus], as under Sway, see [HandOver]. [onQuit] is called on the UI thread when the
  * user quits. The windows are gone soon after, and then someone must call [close].
  *
  * [createTray] makes the tray, which gives what the user chooses there to the function that it gets, on any thread. It
@@ -131,6 +132,14 @@ class DesktopApp(
     /** Null until the state is [AppState.Ready]. */
     var main: MainModel? by mutableStateOf(null)
         private set
+
+    /** For the main window. Null until the state is [AppState.Ready]. */
+    internal var mainCopies: MainCopies? by mutableStateOf(null)
+        private set
+
+    /** The one for both windows. */
+    @Volatile
+    private var copier: EntryCopier? = null
 
     /** Null until the state is [AppState.Ready]. */
     var popup: Popup? by mutableStateOf(null)
@@ -189,26 +198,13 @@ class DesktopApp(
         }.collect()
     }
 
-    /** Tells the user that other programs can get what was copied from [entry]. */
-    private fun tellCopied(entry: EntryName) {
-        val left = (secrets?.clearsAt?.value ?: return) - Clock.System.now()
-        tray?.notify(copiedNotice(entry, ceil(left / 1.seconds).toLong().coerceAtLeast(1)))
+    /** Tells the user that other programs can get [copy], unless something else was copied since. */
+    private fun tellCopied(copy: Copied) {
+        val secrets = secrets ?: return
+        val left = (secrets.clearsAt.value ?: return) - Clock.System.now()
+        if (!secrets.isCurrent(copy.number)) return
+        tray?.notify(copiedNotice(copy.entry, ceil(left / 1.seconds).toLong().coerceAtLeast(1)))
     }
-
-    /**
-     * For a copy in the main window. When [copiesNeedFocus] and the user has gone to another window meanwhile, others
-     * may not get it, so nothing is said then. See [Popup] for the time that it takes.
-     */
-    private suspend fun onMainCopied(entry: EntryName) {
-        if (copiesNeedFocus) {
-            if (!hasFocus()) return
-            delay(Popup.HAND_OVER)
-            if (!hasFocus() || !clipboard.hasText) return
-        }
-        tellCopied(entry)
-    }
-
-    private fun hasFocus() = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusedWindow != null
 
     /** Opens the window that [command] asks for. Returns at once, and can be called from any thread. */
     fun handle(command: Command) {
@@ -241,9 +237,17 @@ class DesktopApp(
         followingSync?.cancel()
         followingSync = ui.launch {
             val showing = launch { showCardHints() }
-            val outcome = main.syncNow().await()
-            showing.cancel()
-            tray?.notify(notices.forOutcome(outcome))
+            val notice = try {
+                notices.forOutcome(main.syncNow().await())
+            } catch (e: Exception) {
+                // When this is what was cancelled, nobody waits for the answer.
+                ensureActive()
+                LOG.error("A sync from the tray failed: {}", e.withoutMessage())
+                notSynced("Something went wrong that the app didn't expect.")
+            } finally {
+                showing.cancel()
+            }
+            tray?.notify(notice)
         }
     }
 
@@ -260,12 +264,23 @@ class DesktopApp(
     }
 
     /**
-     * Forgets the PIN at once, and hides what is decrypted, as the user may be leaving the computer. The card is locked
-     * in the background, which may be after the computer has slept. Can be called from any thread.
+     * Ends whatever is going on, as the user may be leaving the computer: prompts, copies and unlocks are stopped, the
+     * popup is hidden, and so is what is decrypted, the PIN is forgotten, and what the app copied is cleared. Nothing
+     * that began before this copies or shows anything after it, or has a PIN remembered. A sync goes on until it needs
+     * the PIN. A public key that was copied to be pasted elsewhere stays, as it is no secret.
+     *
+     * It doesn't wait for the UI thread, which only hides the popup, nor for the card, which is locked in the
+     * background, maybe after the computer has slept. Can be called from any thread.
      */
     fun onAway() {
-        app.card.clearPin()
-        main?.browser?.hide()
+        step("Stopping the popup") { popup?.search?.stop() }
+        step("Hiding the entry") { main?.browser?.hide() }
+        step("Stopping the prompts") { app.card.stopAsking() }
+        ui.launch { popup?.hide() }
+        step("Forgetting the PIN") { app.card.clearPin() }
+        // Last, as something may have been about to copy.
+        step("Stopping the copies") { copier?.stopCopies() }
+        step("Clearing the clipboard") { secrets?.clearNow() }
     }
 
     private fun openMain() {
@@ -287,7 +302,9 @@ class DesktopApp(
 
     private suspend fun follow(next: AppState) {
         if (next is AppState.SettingUp || next is AppState.Ready) {
-            if (secrets == null) secrets = SecretClipboard(clipboard, app.settings.current, scope)
+            if (secrets == null) secrets = SecretClipboard(
+                clipboard, app.settings.current, scope, needsHandOver = copiesNeedFocus,
+            )
         }
         if (next is AppState.Ready) makeModels(next, checkNotNull(secrets))
         state = next
@@ -301,18 +318,21 @@ class DesktopApp(
 
     private suspend fun makeModels(ready: AppState.Ready, secrets: SecretClipboard) {
         val usage = withContext(Dispatchers.IO) { UsageFile(app.paths) }
-        val copier = EntryCopier(ready.store, app.card, secrets, usage, scope)
+        val copier = EntryCopier(ready.store, app.card, secrets, usage, scope).also { copier = it }
         val browser = Browser(ready.store, copier, app.card, scope)
         main = MainModel(ready.store, ready.sync, browser, app.settings, app.card, secrets, scope)
         val search = QuickSearch(ready.store, ready.sync, copier, app.card, usage, app.settings, scope)
-        popup = Popup(search, secrets, clipboard, copiesNeedFocus, ui) { tellCopied(it.entry) }
+        val handOver = if (copiesNeedFocus) HandOver(secrets, clipboard, ui) else null
+        popup = Popup(search, handOver, ui, ::tellCopied)
+        val copies = MainCopies(browser, handOver, ::tellCopied).also { mainCopies = it }
         // At once, or a copy could be missed.
-        ui.launch(start = CoroutineStart.UNDISPATCHED) { browser.copied.collect(::onMainCopied) }
+        ui.launch(start = CoroutineStart.UNDISPATCHED) { browser.copied.collect(copies::onCopied) }
     }
 
     /** Closes the main window. The app goes on, and so does what is going on in the background. */
     internal fun closeMain() {
         main?.browser?.hide()
+        mainCopies?.onClosed()
         isMainOpen = false
     }
 
@@ -353,25 +373,25 @@ class DesktopApp(
      */
     fun closeInHurry(): Boolean {
         // Each on its own, since one that has to wait, such as for the UI thread, must not keep the other.
-        val clearing = thread(isDaemon = true) { step("clipboard") { secrets?.close() } }
-        val forgetting = thread(isDaemon = true) { step("PIN") { app.card.clearPinAtEnd() } }
+        val clearing = thread(isDaemon = true) { step("Clearing the clipboard") { secrets?.close() } }
+        val forgetting = thread(isDaemon = true) { step("Forgetting the PIN") { app.card.clearPinAtEnd() } }
         clearing.join(HURRY_MILLIS)
         forgetting.join(HURRY_MILLIS)
         return close()
     }
 
     private fun closeAll() {
-        step("socket") { server?.close() }
-        step("tray") { tray?.close() }
-        step("coroutines") {
+        step("Closing the socket") { server?.close() }
+        step("Closing the tray") { tray?.close() }
+        step("Closing the coroutines") {
             runBlocking {
                 // Something that waits for a touch of the card can't be stopped.
                 withTimeoutOrNull(JOIN_TIME) { scope.coroutineContext.job.cancelAndJoin() }
                     ?: LOG.warn("Something is still going on, and is left behind")
             }
         }
-        step("clipboard") { clearClipboard() }
-        step("app") { app.close() }
+        step("Clearing the clipboard") { clearClipboard() }
+        step("Closing the app") { app.close() }
         appScope.cancel()
     }
 
@@ -386,11 +406,11 @@ class DesktopApp(
         LOG.warn("The clipboard couldn't be cleared")
     }
 
-    /** Does a part of the closing. When it fails, the others are still done. */
+    /** Does one of several things that don't depend on each other. When it fails, the others are still done. */
     private inline fun step(name: String, block: () -> Unit) = try {
         block()
     } catch (e: Exception) {
-        LOG.error("Closing the {} failed: {}", name, e.withoutMessage())
+        LOG.error("{} failed: {}", name, e.withoutMessage())
     }
 
     companion object {
@@ -452,12 +472,33 @@ private fun MainWindow(desktop: DesktopApp) {
             window.addWindowListener(listener)
             onDispose { window.removeWindowListener(listener) }
         }
+        val copies = desktop.mainCopies
+        if (copies != null) DisposableEffect(copies) {
+            val listener = object : WindowFocusListener {
+                override fun windowGainedFocus(e: WindowEvent) = copies.onFocusGained()
+                override fun windowLostFocus(e: WindowEvent) = copies.onFocusLost()
+            }
+            window.addWindowFocusListener(listener)
+            copies.onOpened(window.isFocused)
+            onDispose {
+                window.removeWindowFocusListener(listener)
+                copies.onClosed()
+            }
+        }
         LaunchedEffect(desktop.mainRequests) {
             state.isMinimized = false
             window.toFront()
         }
         AppTheme {
-            AppScreen(desktop.state, desktop.main, desktop.app.card, desktop.secrets, desktop.scope, desktop::quit)
+            AppScreen(
+                app = desktop.state,
+                main = desktop.main,
+                card = desktop.app.card,
+                clipboard = desktop.secrets,
+                scope = desktop.scope,
+                waitingCopy = copies?.waiting,
+                onQuit = desktop::quit,
+            )
         }
     }
 }

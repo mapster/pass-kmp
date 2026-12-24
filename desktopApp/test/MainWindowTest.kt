@@ -2,8 +2,10 @@ package no.rosbach.pass
 
 import no.rosbach.pass.DesktopFixture.Companion.hasFocus
 import no.rosbach.pass.DesktopFixture.Companion.key
+import no.rosbach.pass.DesktopFixture.Companion.run
 import no.rosbach.pass.DesktopFixture.Companion.type
 import no.rosbach.pass.DesktopFixture.Companion.until
+import no.rosbach.pass.app.copy.EntryField
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.ipc.Command
@@ -17,10 +19,12 @@ import java.awt.EventQueue
 import java.awt.Frame
 import java.awt.event.WindowEvent
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The whole app in a private session, with keys from `xdotool`. */
 @Tag("sway")
@@ -86,6 +90,50 @@ class MainWindowTest {
 
         assertNull(browser.state.value.entry)
         assertNotNull(browser.state.value.selected)
+    }
+
+    private fun paste() = run("wl-paste", "--no-newline")
+
+    /** Copies the password, and has another window take the focus before that is on the clipboard. */
+    private fun copyWhileAway(block: () -> Unit) {
+        val older = ProcessBuilder("wl-copy", "other").redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        assertTrue(older.waitFor(3, TimeUnit.SECONDS))
+        open()
+        browser.select(app.desktop.main!!.listing.value.names.single())
+        val card = app.slowCard()
+        browser.copy(EntryField.PASSWORD)
+        until("the PIN is asked for") { browser.state.value.phase is QuickPhase.Pin }
+        (browser.state.value.phase as QuickPhase.Pin).prompt.submit(Pin("123456".toCharArray()))
+        val other = ProcessBuilder("foot", "--app-id=other", "sleep", "60")
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        try {
+            until("the other window has the focus") { !hasFocus("pass") }
+            Thread.sleep(300)
+            card.countDown()
+            until("it is copied") { app.desktop.secrets?.clearsAt?.value != null }
+            Thread.sleep(500)
+            block()
+        } finally {
+            other.destroyForcibly().waitFor()
+        }
+    }
+
+    @Test
+    fun `what is copied while the focus is elsewhere is handed over when it comes back`() = copyWhileAway {
+        assertEquals("other", paste())
+        assertNotNull(app.desktop.mainCopies?.waiting)
+        assertEquals(false, app.desktop.secrets?.isHandedOver?.value)
+
+        val _ = run("swaymsg", "[title=\"^pass$\"] focus")
+        until("the main window has the focus") { hasFocus("pass") }
+
+        until("it can be pasted") { paste() == "password" }
+        until("the window says so") { app.desktop.secrets?.isHandedOver?.value == true }
+        assertNull(app.desktop.mainCopies?.waiting)
+        Thread.sleep(500)
+        assertEquals("password", paste())
     }
 
     @Test

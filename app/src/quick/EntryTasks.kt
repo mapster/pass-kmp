@@ -20,11 +20,11 @@ import no.rosbach.pass.crypto.pin.PinRequest
 
 /** Something to do with an entry that takes the card, through an [EntryCopier]. */
 internal interface EntryTask {
-    /** Null while it is being searched for. */
+    /** Null while it is being searched for. Can be read on any thread. */
     val entry: EntryName?
 
     /** Does it, or returns null when there was nothing to do. It is called again after a wrong PIN. */
-    suspend fun run(): Outcome<Unit, CopyError>?
+    suspend fun run(): Outcome<*, CopyError>?
 
     /** Called after [run] has succeeded, while holding the lock, unless it was stopped before that. */
     fun onSuccess() = Unit
@@ -85,7 +85,7 @@ internal class EntryTasks(
                 asked != null -> QuickPhase.Pin(asked, running.task.entry)
                 failure?.retry?.isAnswered == false ->
                     QuickPhase.Pin(failure.retry, failure.task.entry, failure.error)
-                elsewhere != null -> QuickPhase.Pin(elsewhere)
+                elsewhere != null -> QuickPhase.Pin(elsewhere, elsewhere.entry)
                 running != null -> copier.waitingFor.value?.let(QuickPhase::WaitingForCard)
                     ?: QuickPhase.Working(card.busySince.value)
                 failure != null -> QuickPhase.Failed(failure.error)
@@ -103,7 +103,7 @@ internal class EntryTasks(
     val isSearching: Boolean get() = running != null && running?.task?.entry == null
 
     /** Starts [task], when [isIdle]. */
-    fun start(task: EntryTask) = start(task, if (card.isPinCached()) null else newPrompt())
+    fun start(task: EntryTask) = start(task, if (card.isPinCached()) null else newPrompt(task))
 
     private fun start(task: EntryTask, prompt: PinPrompt?) {
         val run = Running(task)
@@ -132,15 +132,15 @@ internal class EntryTasks(
 
     /** Shows that [task] failed. */
     fun failed(task: EntryTask, error: CopyError) {
-        failure = Failure(error, task, retryPrompt(error))
+        failure = Failure(error, task, retryPrompt(task, error))
         onChange()
     }
 
     private fun changed() = synchronized(lock) { onChange() }
 
     /** One that shows before the card asks for the PIN. */
-    private fun newPrompt() =
-        PinPrompt(PinRequest(PinPurpose.DECRYPT, card.session.lastKnownRetriesLeft)) { changed() }
+    private fun newPrompt(task: EntryTask) =
+        PinPrompt(PinRequest(PinPurpose.DECRYPT, card.session.lastKnownRetriesLeft), task::entry) { changed() }
 
     /** The prompt for a [request] by the card session, which may have a PIN already. */
     private fun promptFor(run: Running, request: PinRequest): PinPrompt = synchronized(lock) {
@@ -148,7 +148,7 @@ internal class EntryTasks(
         val shown = run.prompt?.takeUnless { it.isTaken }
         if (shown != null) return shown
         // The remembered PIN is gone.
-        val prompt = PinPrompt(request) { changed() }
+        val prompt = PinPrompt(request, run.task::entry) { changed() }
         run.prompt = prompt
         if (running === run) onChange() else prompt.discard()
         prompt
@@ -165,7 +165,7 @@ internal class EntryTasks(
         run.isWaiting = isWaiting
         if (!isOutdated && !run.prompt.isNeedless()) return
         run.prompt?.discard()
-        run.prompt = if (isWaiting || card.isPinCached()) null else newPrompt()
+        run.prompt = if (isWaiting || card.isPinCached()) null else newPrompt(run.task)
     }
 
     private fun followCardAfterFailure() {
@@ -179,13 +179,13 @@ internal class EntryTasks(
     private fun PinPrompt?.isNeedless() = this != null && !isAnswered && card.isPinCached()
 
     /** The prompt for another PIN after [error], if that would help. The task starts again once it has one. */
-    private fun retryPrompt(error: CopyError): PinPrompt? {
+    private fun retryPrompt(task: EntryTask, error: CopyError): PinPrompt? {
         val retriesLeft = when (error) {
             is WrongPin -> error.retriesLeft.takeIf { it > 0 } ?: return null
             PinTooLong -> card.session.lastKnownRetriesLeft
             else -> return null
         }
-        return PinPrompt(PinRequest(PinPurpose.DECRYPT, retriesLeft)) { hasPin -> retry(hasPin) }
+        return PinPrompt(PinRequest(PinPurpose.DECRYPT, retriesLeft), task::entry) { hasPin -> retry(hasPin) }
     }
 
     private fun retry(hasPin: Boolean): Unit = synchronized(lock) {

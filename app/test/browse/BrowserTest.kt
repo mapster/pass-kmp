@@ -383,6 +383,43 @@ class BrowserTest {
         assertCleared(entry)
     }
 
+    /** Another encryption of the same, as when it was changed elsewhere. */
+    private fun rewrite(name: String) = paths.store.resolve("$name.gpg").writeBytes(otherCiphertext.bytes)
+
+    @Test
+    fun `the entry is hidden when a sync has changed its file, and stays when that was another`() = runBlocking {
+        val entry = unlock()
+        rewrite(SHOP)
+        store.refresh().throwIfError()
+        giveItAChance()
+        assertSame(entry, state.entry)
+
+        rewrite(MAIL)
+        store.refresh().throwIfError()
+        settle { state.entry == null }
+        assertCleared(entry)
+        assertEquals(MAIL, state.selected?.path)
+        assertEquals(QuickPhase.Searching, state.phase)
+    }
+
+    @Test
+    fun `an entry that a sync changes while it is being decrypted isn't shown for long`() = runBlocking {
+        val [reached, goOn] = holdCard()
+        browser.select(name(MAIL))
+        browser.unlock()
+        enterPin()
+        settle { reached.count == 0L }
+        rewrite(MAIL)
+        store.refresh().throwIfError()
+        giveItAChance()
+        goOn.countDown()
+
+        settle { state.phase == QuickPhase.Searching }
+        settle { state.entry == null }
+        giveItAChance()
+        assertNull(state.entry)
+    }
+
     @Test
     fun `an entry that a sync deleted is no longer selected`() = runBlocking {
         val entry = unlock()
@@ -483,7 +520,7 @@ class BrowserTest {
     @Test
     fun `it tells about each copy, whether or not the entry is unlocked`() = runBlocking {
         val copied = mutableListOf<String>()
-        scope.launch { browser.copied.collect { copied += it.path } }
+        scope.launch { browser.copied.collect { copied += it.entry.path } }
         scheduler.runCurrent()
         browser.select(name(MAIL))
         browser.copy(EntryField.LOGIN)
@@ -551,11 +588,14 @@ class BrowserTest {
         val testKey = TestKeys.rsa(bits = 1024)
 
         /** What every entry holds. */
-        val ciphertext: Ciphertext by lazy {
+        val ciphertext: Ciphertext by lazy(::encrypt)
+        val otherCiphertext: Ciphertext by lazy(::encrypt)
+
+        private fun encrypt(): Ciphertext {
             val card = CardConnector { CardUnavailable(NO_CARD).err() }
             val session = CardSession(card, PinPrompts())
             val crypto = PassCrypto(PublicKeyring.of(testKey.publicRing), setOf(testKey.primaryFingerprint), session)
-            Plaintext("secret\nlogin: me\n".encodeToByteArray())
+            return Plaintext("secret\nlogin: me\n".encodeToByteArray())
                 .use { crypto.encrypt(it, listOf(testKey.recipient), allowExpired = false) }.throwIfError()
         }
     }
