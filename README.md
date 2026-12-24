@@ -22,6 +22,13 @@ Run each module from the command line:
 - Android app: `./kotlin run -m androidApp`
 - Desktop app: `./kotlin run -m desktopApp`
 
+The desktop app stays running when its window is closed. Ctrl+Q ends it. Started again, it asks the one that runs to
+open its window, or the search popup with `./kotlin run -m desktopApp -- --quick`. With `-- --background`, it opens
+nothing.
+
+Its files are in `~/.local/share/passkmp` on Linux. Set `PASSKMP_HOME` to a directory of its own when you try something
+out, so that it leaves your own setup alone.
+
 ### Testing
 
 Run the project's tests with `./kotlin test`, or `./kotlin test -m <module>` for a single module.

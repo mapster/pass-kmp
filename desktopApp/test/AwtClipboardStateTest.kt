@@ -11,6 +11,8 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** What the clipboard of a session doesn't show, with one that behaves as AWT's do. No display is needed. */
 class AwtClipboardStateTest {
@@ -82,5 +84,48 @@ class AwtClipboardStateTest {
 
         assertFails { own.getTransferData(DataFlavor.stringFlavor) }
         assertContentEquals("xxxxxxxx".toCharArray(), text)
+    }
+
+    @Test
+    fun `what is held can be offered again after another program took the clipboard`() {
+        assertEquals(Unit.ok(), put("one"))
+        clipboard.hold()
+        system.takenByAnother()
+
+        assertTrue(clipboard.offerAgain())
+
+        assertEquals("one", system.text())
+        // It isn't held any more.
+        system.takenByAnother()
+        assertFalse(clipboard.offerAgain())
+        assertEquals(null, system.native)
+    }
+
+    @Test
+    fun `what isn't held is gone when another program took the clipboard`() {
+        assertFalse(clipboard.offerAgain())
+        assertEquals(Unit.ok(), put("one"))
+        assertTrue(clipboard.offerAgain())
+        system.takenByAnother()
+        clipboard.hold()
+
+        assertFalse(clipboard.offerAgain())
+
+        assertEquals(null, system.native)
+    }
+
+    @Test
+    fun `clearing also wipes what is held, and leaves what another program copied`() {
+        assertEquals(Unit.ok(), put("one"))
+        val own = checkNotNull(system.native)
+        clipboard.hold()
+        system.takenByAnother()
+        assertEquals("one", own.getTransferData(DataFlavor.stringFlavor))
+
+        assertEquals(Unit.ok(), clipboard.clearOwn())
+
+        assertFails { own.getTransferData(DataFlavor.stringFlavor) }
+        assertFalse(clipboard.offerAgain())
+        assertEquals(null, system.native)
     }
 }

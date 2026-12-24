@@ -1,0 +1,155 @@
+package no.rosbach.pass
+
+import androidx.compose.ui.window.application
+import kotlinx.coroutines.runBlocking
+import no.rosbach.pass.app.AppPaths
+import no.rosbach.pass.app.AppState
+import no.rosbach.pass.app.SettingsFile
+import no.rosbach.pass.app.quick.QuickPhase
+import no.rosbach.pass.cardsim.SimCardConnector
+import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
+import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.core.crypto.Plaintext
+import no.rosbach.pass.core.throwIfError
+import no.rosbach.pass.crypto.CardSession
+import no.rosbach.pass.crypto.PassCrypto
+import no.rosbach.pass.crypto.card.CardConnector
+import no.rosbach.pass.crypto.keys.PublicKeyring
+import no.rosbach.pass.crypto.pin.PinProvider
+import no.rosbach.pass.crypto.pin.PinRequest
+import no.rosbach.pass.git.ssh.CardSshIdentity
+import no.rosbach.pass.ipc.Command
+import no.rosbach.pass.ipc.sendCommand
+import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlin.io.path.createDirectories
+import kotlin.io.path.writeBytes
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** The app in [directory], with a simulated card with the PIN 123456, and a store that isn't a clone. */
+internal class DesktopFixture(directory: Path, private val clipboard: () -> DesktopClipboard) : AutoCloseable {
+    val paths = AppPaths(directory)
+    val socket: Path = directory.resolve("passkmp.sock")
+    private val sim = SimCardConnector(SoftwareOpenPgpCard(testKey))
+
+    @Volatile
+    private var opening = CountDownLatch(0)
+
+    /** Keeps the card from being opened until the latch is let go. */
+    fun slowCard(): CountDownLatch = CountDownLatch(1).also { opening = it }
+
+    private val connector = CardConnector {
+        opening.await()
+        sim.open()
+    }
+
+    lateinit var desktop: DesktopApp
+        private set
+    private var windows: Thread? = null
+
+    val popup: Popup get() = checkNotNull(desktop.popup)
+    val phase: QuickPhase get() = popup.search.state.value.phase
+
+    /** Makes a store that is set up, with an entry for each of [names] that holds [content]. */
+    fun setUp(names: List<String>, content: String = "password\nlogin: me\n", clipboardSeconds: Int = 45) {
+        val session = CardSession(sim, noPin)
+        val crypto = PassCrypto(PublicKeyring.of(testKey.publicRing), setOf(testKey.primaryFingerprint), session)
+        val entry = Plaintext(content.encodeToByteArray())
+            .use { crypto.encrypt(it, listOf(testKey.recipient), allowExpired = false) }.throwIfError()
+        for (name in names) {
+            paths.store.resolve("$name.gpg").apply { parent.createDirectories() }.writeBytes(entry.bytes)
+        }
+        val identity = runBlocking { CardSshIdentity.read(session) }.throwIfError()
+        SettingsFile.open(paths).throwIfError().update {
+            it.copy(
+                cardIdentity = identity.toLine(),
+                trustedKeys = setOf(testKey.primaryFingerprint.hex),
+                clipboardSeconds = clipboardSeconds,
+            )
+        }.throwIfError()
+    }
+
+    fun start(copiesNeedFocus: Boolean = true, onQuit: () -> Unit = {}): DesktopApp {
+        desktop = DesktopApp(paths, socket, connector, clipboard(), copiesNeedFocus, onQuit)
+        return desktop
+    }
+
+    /**
+     * Shows the windows as `main` does, in a session of `scripts/ui-session.sh`, and waits until the store is open.
+     *
+     * In a new session, any X11 program, `xev` too, misses the first key that `xdotool` sends. So that one is sent
+     * here.
+     */
+    fun startWithWindows() {
+        key("Shift_L")
+        prepareWindows()
+        val desktop = start()
+        windows = thread(name = "windows") { application(exitProcessOnExit = false) { DesktopWindows(desktop) } }
+        until("the app is ready") { desktop.state is AppState.Ready }
+    }
+
+    fun send(command: Command) = assertTrue(sendCommand(socket, command))
+
+    /**
+     * Opens the popup and waits until it has been drawn, and has the focus for good. When a window is shown, it gets
+     * the focus, loses it and gets it back. What is typed in between is lost before it gets to Java. That takes a few
+     * milliseconds, but longer for the first window of a process. [ask] asks for it [times] times.
+     */
+    fun quick(times: Int = 1, ask: () -> Unit = { send(Command.QUICK) }) {
+        val before = popup.showings
+        ask()
+        until("the popup is drawn") { popup.showings == before + times && popup.firstFrameAfter != null }
+        var since = System.nanoTime()
+        until("the popup has the focus") {
+            if (!hasFocus("passkmp-quick")) since = System.nanoTime()
+            System.nanoTime() - since > 100_000_000
+        }
+    }
+
+    val isWindowsGone: Boolean get() = windows?.isAlive == false
+
+    override fun close() {
+        opening.countDown()
+        if (!::desktop.isInitialized) return
+        java.awt.EventQueue.invokeAndWait { desktop.quit() }
+        windows?.join(10_000)
+        assertTrue(desktop.close(), "It takes too long to close")
+    }
+
+    companion object {
+        private val noPin = object : PinProvider {
+            override suspend fun requestPin(request: PinRequest) = error("No PIN is needed")
+        }
+        private val testKey = TestKeys.rsa(bits = 1024)
+
+        fun hasFocus(title: String): Boolean =
+            java.awt.Window.getWindows().any { (it as? java.awt.Frame)?.title == title && it.isFocused }
+
+        fun until(what: String, seconds: Long = 10, condition: () -> Boolean) {
+            val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
+            while (!condition()) {
+                assertTrue(System.nanoTime() < end, "Not in $seconds s: $what")
+                Thread.sleep(5)
+            }
+        }
+
+        /** What [command] prints. It gets 5 seconds. */
+        fun run(vararg command: String): String {
+            val process = ProcessBuilder(*command).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+            try {
+                val output = process.inputStream.readBytes().decodeToString()
+                assertTrue(process.waitFor(5, TimeUnit.SECONDS), "${command.first()} takes too long")
+                return output
+            } finally {
+                process.destroyForcibly()
+            }
+        }
+
+        fun type(text: String) = assertEquals("", run("xdotool", "type", "--delay", "20", text))
+
+        fun key(name: String) = assertEquals("", run("xdotool", "key", name))
+    }
+}

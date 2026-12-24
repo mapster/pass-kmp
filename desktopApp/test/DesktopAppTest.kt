@@ -1,0 +1,184 @@
+package no.rosbach.pass
+
+import no.rosbach.pass.DesktopFixture.Companion.until
+import no.rosbach.pass.app.AppState
+import no.rosbach.pass.app.copy.EntryField
+import no.rosbach.pass.app.quick.QuickPhase
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.errors.ClipboardBusy
+import no.rosbach.pass.core.ok
+import no.rosbach.pass.crypto.pin.Pin
+import no.rosbach.pass.ipc.Command
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.exists
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTime
+
+/** Without windows: what the app decides to show, and how it ends. No display is needed. */
+@Timeout(30)
+class DesktopAppTest {
+    @TempDir
+    lateinit var directory: Path
+
+    private class FakeClipboard : DesktopClipboard {
+        @Volatile
+        var text: String? = null
+        override fun put(text: CharArray, secret: Boolean): Outcome<Unit, ClipboardBusy> =
+            Unit.ok().also { this.text = text.concatToString() }
+
+        override fun clearOwn(): Outcome<Unit, ClipboardBusy> = Unit.ok().also { text = null }
+        override fun hold() = Unit
+        override fun offerAgain() = text != null
+    }
+
+    private val clipboard = FakeClipboard()
+    private val app by lazy { DesktopFixture(directory, ::clipboard) }
+
+    @AfterEach
+    fun close() = app.close()
+
+    private fun startReady(copiesNeedFocus: Boolean = false): DesktopApp {
+        app.setUp(listOf("personal/example.com"))
+        return app.start(copiesNeedFocus).also { until("the app is ready") { it.state is AppState.Ready } }
+    }
+
+    /** Waits until it is open, as that stops a copy. */
+    private fun openPopup() {
+        app.desktop.handle(Command.QUICK)
+        until("the popup is open") { app.popup.isVisible }
+    }
+
+    /** Starts to copy, and gives the PIN. */
+    private fun choose() {
+        val search = app.popup.search
+        until("the entry is found") { search.state.value.hits.isNotEmpty() }
+        search.choose(EntryField.PASSWORD)
+        until("the PIN is asked for") { app.phase is QuickPhase.Pin }
+        (app.phase as QuickPhase.Pin).prompt.submit(Pin("123456".toCharArray()))
+    }
+
+    @Test
+    fun `quick opens the popup, and open the main window`() {
+        val desktop = startReady()
+        assertFalse(app.popup.isVisible || desktop.isMainOpen)
+
+        app.send(Command.QUICK)
+        until("the popup is open") { app.popup.isVisible }
+        assertFalse(desktop.isMainOpen)
+        app.send(Command.OPEN)
+        until("the main window is open") { desktop.isMainOpen }
+    }
+
+    @Test
+    fun `quick while the app starts opens the popup once it is ready`() {
+        app.setUp(listOf("personal/example.com"))
+        val desktop = app.start()
+        desktop.handle(Command.QUICK)
+
+        until("the popup is open") { desktop.popup?.isVisible == true }
+
+        assertFalse(desktop.isMainOpen)
+    }
+
+    @Test
+    fun `quick opens the main window when there is no store yet`() {
+        val desktop = app.start()
+        desktop.handle(Command.QUICK)
+
+        until("the main window is open") { desktop.isMainOpen }
+
+        assertIs<AppState.SettingUp>(desktop.state)
+        assertTrue(desktop.secrets != null)
+        assertNull(desktop.popup)
+    }
+
+    @Test
+    fun `quick opens the main window when the app can't start`() {
+        app.paths.root.createDirectories()
+        app.paths.settings.writeText("not settings")
+        val desktop = app.start()
+        desktop.handle(Command.QUICK)
+
+        until("the main window is open") { desktop.isMainOpen }
+
+        assertIs<AppState.Broken>(desktop.state)
+    }
+
+    @Test
+    fun `the popup closes after a copy, which closing the app clears`() {
+        val desktop = startReady()
+        openPopup()
+        choose()
+        until("the popup is closed") { app.popup.showings == 1 && !app.popup.isVisible }
+        assertEquals("password", clipboard.text)
+        assertTrue(desktop.app.card.pinCached.value)
+
+        assertTrue(desktop.close())
+
+        assertNull(clipboard.text)
+        assertFalse(desktop.app.card.pinCached.value)
+        assertFalse(app.socket.exists())
+    }
+
+    @Test
+    fun `closing in a hurry clears the clipboard and the PIN too`() {
+        val desktop = startReady()
+        openPopup()
+        choose()
+        until("it was copied") { clipboard.text != null }
+
+        assertTrue(desktop.closeInHurry())
+
+        assertNull(clipboard.text)
+        assertFalse(desktop.app.card.pinCached.value)
+    }
+
+    @Test
+    fun `closing doesn't wait for a card that never answers`() {
+        val desktop = startReady()
+        val card = app.slowCard()
+        choose()
+        Thread.sleep(100)
+
+        val time = measureTime { assertTrue(desktop.close()) }
+
+        assertTrue(time < DesktopApp.CLOSING_TIME, "It took $time")
+        assertTrue(time > 1.seconds, "It took only $time, so nothing was going on")
+        card.countDown()
+    }
+
+    @Test
+    fun `hiding the popup stops the copy`() {
+        startReady()
+        openPopup()
+        val card = app.slowCard()
+        choose()
+
+        java.awt.EventQueue.invokeAndWait { app.popup.hide() }
+        card.countDown()
+
+        assertEquals(QuickPhase.Searching, app.phase)
+        Thread.sleep(200)
+        assertNull(clipboard.text)
+    }
+
+    @Test
+    fun `it runs without the socket when that can't be made`() {
+        app.socket.resolve("in the way").createDirectories()
+
+        startReady()
+
+        openPopup()
+    }
+}

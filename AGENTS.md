@@ -22,11 +22,16 @@ need no display; run them without `DISPLAY` and `WAYLAND_DISPLAY`.
 Before making any changes in the UI code, start the app first in the background, through the script
 (`UI_SESSION_TIMEOUT=3600 scripts/ui-session.sh ./kotlin run -m <compose-hot-reloadable-module> --compose-hot-reload`),
 then immediately call the MCP `status` tool.
-Repeat `status` until it reports `connected: true` (the first build can take minutes). `status` is the only readiness
-signal: do NOT tail/grep the run log or write sleep loops. If startup fails, check `lastError` in `status` and the MCP
-`get_logs` tool.
+Repeat `status` until it reports `connected: true` (the first build can take minutes), and then `list_windows` until the
+window is there, which can take a few seconds more. These are the only readiness signals: do NOT tail/grep the run log
+or write sleep loops. If startup fails, check `lastError` in `status` and the MCP `get_logs` tool.
 
-Once connected, edit the UI and apply changes with MCP `reload` (or `await_reload` if `buildContinuous: true`).
+Once connected, edit the UI and apply changes with MCP `reload` (or `await_reload` if `buildContinuous: true`). A change
+in `ui` takes about 20 seconds. Only have one such app running, since the MCP server connects to any it finds.
+
+`desktopApp` uses the real store and card. Always run it with `PASSKMP_HOME` set to a temp directory, and with
+`--jvm-args=-Dsun.security.smartcardio.library=/nonexistent`, which keeps it from finding a card. It locks the card when
+it ends, also when nobody has used that.
 
 ## Modules & tests
 
@@ -50,7 +55,8 @@ Default test run: `./kotlin test -p jvm`.
 - Tests that run the git command line carry `@Tag("git")` and assume `git` is on `PATH`. They run it with a cleared
   environment, and a home directory and config in a temp directory, never the developer's own.
 - Tests that open a window carry `@Tag("sway")` and `assumeTrue(System.getenv("PASSKMP_UI_SESSION") == "1")`. Run them
-  with `scripts/ui-session.sh ./kotlin test -p jvm -m <module> --include-tag sway`, which sets it.
+  with `scripts/ui-session.sh ./kotlin test -p jvm -m <module> --include-tag sway`, which sets it. All of those in
+  `desktopApp` need `UI_SESSION_TIMEOUT=180`.
 - Never use a real key or store in tests, fixtures or docs. Use test keys with
   `uid "pass-kmp test <test@example.invalid>"` and example entry names (`personal/example.com`).
 

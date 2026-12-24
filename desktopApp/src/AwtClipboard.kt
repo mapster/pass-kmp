@@ -15,6 +15,21 @@ import java.awt.datatransfer.Transferable
 import java.awt.datatransfer.UnsupportedFlavorException
 import java.io.IOException
 
+/** A [SystemClipboard] for a system that may only pass on what is copied while the app has the focus. */
+interface DesktopClipboard : SystemClipboard {
+    /**
+     * Keeps what [put] put there last for [offerAgain], until it is cleared or replaced, also when another program
+     * takes the clipboard before that. Does nothing when one has already.
+     */
+    fun hold()
+
+    /**
+     * Puts what [put] put there last on the clipboard again, as if it was copied now. After [hold], this also replaces
+     * what another program has copied since. Returns false when the text is gone, or the clipboard is busy.
+     */
+    fun offerAgain(): Boolean
+}
+
 /**
  * The clipboard of the desktop, through AWT. It knows whether the clipboard still has its text by AWT telling it when
  * another program takes over, so it never reads what others copy.
@@ -25,17 +40,20 @@ import java.io.IOException
  *   class is untested on both.
  *
  * On Linux, the text is gone from the clipboard when the app ends. Under Sway, Wayland programs only get what is copied
- * while a window of the app has the focus, so copy before hiding it. Clearing needs no window.
+ * while a window of the app has the focus, and still has it a moment later. So copy before hiding it. Without the
+ * focus, [hold] the text, and [offerAgain] when a window gets it: Sway then first puts back what Wayland had.
+ * Clearing needs no window.
  *
  * ## String exposure
  *
  * AWT wants text as a `String`, which can't be wiped. This keeps a `CharArray`, wiped when the text is cleared or
- * replaced, but makes a `String` of it each time that a program asks for the text, and on macOS and Windows already
- * when it is copied. Besides, the system and every program that has read the clipboard have their own copies.
+ * replaced (or later, see [hold]), but makes a `String` of it each time that a program asks for the text, and on macOS
+ * and Windows already when it is copied. Besides, the system and every program that has read the clipboard have their
+ * own copies.
  */
 class AwtClipboard(
     private val clipboard: Clipboard = Toolkit.getDefaultToolkit().systemClipboard,
-) : SystemClipboard {
+) : DesktopClipboard {
     /** The one that AWT tells about changes, if any. What it had may have been replaced since. */
     private var last: SecretText? = null
 
@@ -47,11 +65,28 @@ class AwtClipboard(
     override fun clearOwn(): Outcome<Unit, ClipboardBusy> {
         // On macOS, AWT finds out about other programs only when it is asked for the contents, or the app is activated.
         if (IS_MAC) clipboard.getContents(null)
-        if (last?.isOnClipboard != true) return Unit.ok()
+        val own = last ?: return Unit.ok()
+        if (!own.isOnClipboard) {
+            own.wipe()
+            last = null
+            return Unit.ok()
+        }
         // Not an offer of no types at all, which makes wl-paste hang or crash under Sway.
         replaceWith(SecretText(CharArray(0), secret = false)).ifError { return it.err() }
         last = null
         return Unit.ok()
+    }
+
+    @Synchronized
+    override fun hold() {
+        last?.isHeld = true
+    }
+
+    @Synchronized
+    override fun offerAgain(): Boolean {
+        // As a new one, since AWT may be about to tell this one that it was replaced.
+        val again = last?.copy() ?: return false
+        return replaceWith(again) is Outcome.Ok
     }
 
     private fun replaceWith(next: SecretText): Outcome<Unit, ClipboardBusy> {
@@ -72,13 +107,21 @@ class AwtClipboard(
         return Unit.ok()
     }
 
-    /** Owns [text], and wipes it when AWT says that the clipboard has something else. */
+    /** Owns [text], and wipes it when AWT says that the clipboard has something else, unless it [isHeld]. */
     private class SecretText(private val text: CharArray, private val secret: Boolean) : Transferable, ClipboardOwner {
         @Volatile
         var isOnClipboard: Boolean = true
             private set
 
+        /** Whether it is kept when it is no longer on the clipboard. */
+        @Volatile
+        var isHeld: Boolean = false
+
         private var wiped = false
+
+        /** The same text, or null when that is wiped. */
+        @Synchronized
+        fun copy(): SecretText? = if (wiped) null else SecretText(text.copyOf(), secret)
 
         @Synchronized
         fun wipe() {
@@ -88,7 +131,7 @@ class AwtClipboard(
 
         override fun lostOwnership(clipboard: Clipboard, contents: Transferable) {
             isOnClipboard = false
-            wipe()
+            if (!isHeld) wipe()
         }
 
         override fun getTransferDataFlavors(): Array<DataFlavor> =

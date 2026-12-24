@@ -2,13 +2,23 @@ product: jvm/app
 
 dependencies:
   - //ui
+  - //card
   - $compose.desktop.currentOs
   - $compose.material3
   - $compose.preview
   - $libs.kotlinx.coroutines.swing
   - $libs.logback.classic
 
+test-dependencies:
+  - //cardsim
+  - $libs.bouncycastle.pgp # what a test key is
+
+# For `card`. Running the app needs no arguments for it, as the module is there for everything on the class path.
 settings:
   compose: enabled
+  kotlin:
+    freeCompilerArgs: [-Xadd-modules=java.smartcardio]
   jvm:
     mainClass: no.rosbach.pass.MainKt
+    test:
+      freeJvmArgs: [--add-modules=java.smartcardio]
