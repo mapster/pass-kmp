@@ -137,7 +137,8 @@ class AppScreenTest {
     private val step get() = (app.state.value as? AppState.SettingUp)?.setup?.step?.value
 
     private fun ComposeUiTest.awaitPin() {
-        await { app.card.prompt.value != null }
+        // The field shows a moment after the card has a prompt.
+        await { app.card.prompt.value != null && onAllNodes(PASSWORD_FIELD).fetchSemanticsNodes().isNotEmpty() }
         onNode(PASSWORD_FIELD).assertIsFocused()
     }
 

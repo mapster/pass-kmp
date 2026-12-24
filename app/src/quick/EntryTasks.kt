@@ -35,7 +35,8 @@ internal interface EntryTask {
  *
  * When no PIN is remembered, a task asks for that at once, without waiting for the card, and the PIN is kept until the
  * card is ready. It is only ever used for that task, and wiped if the task ends without it. When there is no card, it
- * is wiped too, and asked for again once there is one. After a wrong PIN, another PIN starts the task again.
+ * is wiped too, and asked for again once there is one. After a wrong PIN, another PIN starts the task again. When the
+ * card accepts a PIN for something else meanwhile, the task goes on with that, and no longer asks.
  *
  * The tasks run in [scope]. Everything else here is only called while holding [lock]. [onChange] is called with it held
  * when [phase] may have changed, and must call [followCard] before it reads that. Call it, too, when something changes
@@ -95,6 +96,9 @@ internal class EntryTasks(
 
     fun isRunning(task: EntryTask): Boolean = running?.task === task
 
+    /** Whether a task goes on whose entry is still being searched for. */
+    val isSearching: Boolean get() = running != null && running?.task?.entry == null
+
     /** Starts [task], when [isIdle]. */
     fun start(task: EntryTask) = start(task, if (card.isPinCached()) null else newPrompt())
 
@@ -147,15 +151,29 @@ internal class EntryTasks(
         prompt
     }
 
-    /** While there is no card, nothing is asked for, and a PIN from before that is gone. */
+    /**
+     * While there is no card, nothing is asked for, and a PIN from before that is gone. Nor is anything asked for once
+     * a PIN is remembered.
+     */
     fun followCard() {
-        val run = running ?: return
+        val run = running ?: return followCardAfterFailure()
         val isWaiting = copier.waitingFor.value != null
-        if (isWaiting == run.isWaiting) return
+        val isOutdated = isWaiting != run.isWaiting
         run.isWaiting = isWaiting
+        if (!isOutdated && !run.prompt.isNeedless()) return
         run.prompt?.discard()
         run.prompt = if (isWaiting || card.isPinCached()) null else newPrompt()
     }
+
+    private fun followCardAfterFailure() {
+        val failed = failure ?: return
+        if (!failed.retry.isNeedless()) return
+        failed.retry?.discard()
+        start(failed.task, prompt = null)
+    }
+
+    /** Whether it asks for a PIN although one is remembered. */
+    private fun PinPrompt?.isNeedless() = this != null && !isAnswered && card.isPinCached()
 
     /** The prompt for another PIN after [error], if that would help. The task starts again once it has one. */
     private fun retryPrompt(error: CopyError): PinPrompt? {

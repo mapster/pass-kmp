@@ -62,7 +62,7 @@ class Browser(
 
     init {
         scope.launch {
-            merge(card.prompt, copier.waitingFor, card.busySince).collect { update() }
+            merge(card.prompt, copier.waitingFor, card.busySince, card.pinCached).collect { update() }
         }
         scope.launch {
             // Sorted by name, since the user looks for them by eye here.

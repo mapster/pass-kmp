@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
+import no.rosbach.pass.core.errors.CardUnavailableReason.NO_SERVICE
 import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.errors.RemoteUnreachable
 import no.rosbach.pass.core.errors.WrongPin
@@ -346,6 +347,54 @@ class QuickPopupTest {
             assertEquals("", dots())
             typeText("123456\n")
             await { fixture.copied.isNotEmpty() }
+        }
+    }
+
+    @Test
+    fun `when the copy fails while the PIN is typed, the rest goes nowhere`() {
+        runComposeUiTest {
+            show()
+            fixture.missing = NO_SERVICE
+            val ready = fixture.slowCard()
+            typeText("sh\n739")
+            ready.countDown()
+            await { model.state.value.phase is QuickPhase.Failed }
+            typeText("739164")
+            press(listOf(Key.Backspace))
+            assertNotReadable("739164", "sh")
+            assertTrue(model.state.value.phase is QuickPhase.Failed, "the error stays")
+            onNodeWithText("Enter tries again. Esc goes back.").assertIsDisplayed()
+
+            press(listOf(Key.Escape))
+            assertEquals(QuickPhase.Searching, model.state.value.phase)
+            assertNotReadable("739164", "sh")
+            typeText("o")
+            assertEquals("sho", query())
+            assertEquals(0, closed)
+        }
+    }
+
+    @Test
+    fun `when the PIN is accepted elsewhere, its field gives way to the hint about the touch`() {
+        runComposeUiTest {
+            show()
+            val ready = fixture.slowCard()
+            val touched = CountDownLatch(1)
+            fixture.onDecipher = { touched.await() }
+            typeText("sh\n739")
+            val _ = fixture.useCardElsewhere()
+            ready.countDown()
+            fixture.enterPinElsewhere()
+
+            await { (model.state.value.phase as? QuickPhase.Working)?.since != null }
+            pinField().assertDoesNotExist()
+            typeText("739164\n")
+            assertNotReadable("739164", "sh")
+            mainClock.advanceTimeBy(2_000)
+            onNodeWithText("Touch your YubiKey if it blinks.").assertIsDisplayed()
+            touched.countDown()
+            await { fixture.copied.isNotEmpty() }
+            assertEquals(listOf("personal/shop"), fixture.copied)
         }
     }
 

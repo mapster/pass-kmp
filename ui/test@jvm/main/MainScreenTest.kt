@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.runBlocking
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
+import no.rosbach.pass.core.errors.CardUnavailableReason.NO_SERVICE
 import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.ui.AppTheme
 import no.rosbach.pass.ui.quick.PopupFixture
@@ -286,8 +287,8 @@ class MainScreenTest {
             typeText("739")
             ready.countDown()
             await { state.phase is QuickPhase.WaitingForCard }
-            typeText("164\n")
-            assertNotReadable("164")
+            typeText("739164\n")
+            assertNotReadable("739164")
 
             // The same for one from elsewhere, with the focus in the search field before it.
             click("Cancel")
@@ -298,9 +299,35 @@ class MainScreenTest {
             typeText("739")
             runOnIdle { assertTrue(browser.back()) }
             await { state.phase == QuickPhase.Searching }
-            typeText("164\n")
-            assertNotReadable("164")
+            typeText("739164\n")
+            assertNotReadable("739164")
             assertEquals(QuickPhase.Searching, state.phase)
+        }
+    }
+
+    @Test
+    fun `when unlocking fails while the PIN is typed, the rest goes nowhere`() {
+        runComposeUiTest {
+            show()
+            fixture.missing = NO_SERVICE
+            val ready = fixture.slowCard()
+            select("shop")
+            searchField().requestFocus()
+            click("Unlock")
+            typeText("739")
+            ready.countDown()
+            await { state.phase is QuickPhase.Failed }
+            typeText("739164\n")
+            assertNotReadable("739164")
+            assertTrue(state.phase is QuickPhase.Failed, "the error stays")
+
+            press(Key.Escape)
+            typeText("739164\n")
+            assertNotReadable("739164")
+            // Only when the user goes there.
+            searchField().requestFocus()
+            typeText("sh")
+            assertEquals("sh", query())
         }
     }
 

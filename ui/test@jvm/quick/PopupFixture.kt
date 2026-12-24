@@ -130,12 +130,17 @@ internal class PopupFixture(
         val use = async(Dispatchers.Default) {
             card.session.withUnlockedCard(emptySet(), PinPurpose.DECRYPT) { _, _ -> }
         }
-        card.prompt.filterNotNull().first().submit(Pin("123456".toCharArray()))
+        enterPinElsewhere()
         use.await().throwIfError()
     }
 
-    /** Uses the card as a sync does that was started in the main window. */
-    fun useCardElsewhere(): Deferred<*> = scope.async {
+    /** Answers the prompt that the card waits for with the PIN, as another window does. */
+    fun enterPinElsewhere() = runBlocking {
+        card.prompt.filterNotNull().first().submit(Pin("123456".toCharArray()))
+    }
+
+    /** Uses the card as a sync does that was started in the main window. It is next for the card when this returns. */
+    fun useCardElsewhere(): Deferred<*> = scope.async(start = CoroutineStart.UNDISPATCHED) {
         card.session.withUnlockedCard(emptySet(), PinPurpose.AUTHENTICATE) { _, _ -> }
     }
 

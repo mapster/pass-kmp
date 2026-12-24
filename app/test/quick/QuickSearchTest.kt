@@ -38,6 +38,7 @@ import no.rosbach.pass.core.errors.CardFailure
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
+import no.rosbach.pass.core.errors.EntryNotFound
 import no.rosbach.pass.core.errors.FieldMissing
 import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.errors.WrongPin
@@ -524,20 +525,22 @@ class QuickSearchTest {
     }
 
     @Test
-    fun `typing or going back after an error returns to searching`() = runBlocking {
-        suspend fun fail() {
-            model.choose(EntryField.URL)
-            settle { state.phase is QuickPhase.Failed }
-        }
+    fun `typing after an error isn't searched for, and back returns to the same search`() = runBlocking {
         unlock()
-        fail()
         search("mail", OTHER_MAIL, MAIL)
-        assertEquals(QuickPhase.Searching, state.phase)
+        model.move(1)
+        model.choose(EntryField.URL)
+        settle { state.phase is QuickPhase.Failed }
 
-        fail()
+        model.search("mail1")
+        giveItAChance()
+
+        assertEquals(QuickPhase.Failed(FieldMissing("url")), state.phase)
         assertTrue(model.back())
-        awaitSearching()
+        assertEquals(QuickPhase.Searching, state.phase)
+        giveItAChance()
         assertEquals(listOf(OTHER_MAIL, MAIL), names)
+        assertEquals(MAIL, selected)
     }
 
     @Test
@@ -561,6 +564,57 @@ class QuickSearchTest {
         assertEquals(WORK, selected)
         awaitCopied(WORK)
         assertEquals("secret", system.text)
+    }
+
+    // When a sync deletes the selected entry.
+
+    private suspend fun delete(name: String) {
+        paths.store.resolve("$name.gpg").deleteExisting()
+        store.refresh().throwIfError()
+        // Until the model has it. The new search may be kept from ending.
+        giveItAChance()
+    }
+
+    @Test
+    fun `the entry is the one that was selected when it was chosen`() = runBlocking {
+        search("mail", OTHER_MAIL, MAIL)
+        model.move(1)
+        model.choose(EntryField.PASSWORD)
+        assertEquals(MAIL, assertIs<QuickPhase.Pin>(state.phase).entry?.path)
+
+        delete(MAIL)
+
+        settle { state.phase == QuickPhase.Failed(EntryNotFound(MAIL)) }
+        assertEquals(emptyList(), copied)
+    }
+
+    @Test
+    fun `choosing a deleted entry before the list has followed copies no other one`() = runBlocking {
+        unlock()
+        search("mail", OTHER_MAIL, MAIL)
+        model.move(1)
+        searching = CountDownLatch(1)
+        delete(MAIL)
+        assertEquals(MAIL, selected)
+
+        model.choose(EntryField.PASSWORD)
+        searching.countDown()
+
+        settle { state.phase == QuickPhase.Failed(EntryNotFound(MAIL)) }
+        assertEquals(emptyList(), copied)
+    }
+
+    @Test
+    fun `when the selected entry is deleted, the one that takes its place is selected`() = runBlocking {
+        val before = names
+        model.move(2)
+        delete(before[2])
+        settle { names == before - before[2] }
+        assertEquals(before[3], selected)
+
+        delete(before[3])
+        settle { names == before.take(2) }
+        assertEquals(before[1], selected)
     }
 
     // The PIN prompt.
@@ -762,7 +816,69 @@ class QuickSearchTest {
         assertWiped(pin)
     }
 
+    @Test
+    fun `when the PIN is accepted elsewhere, a copy that asks for it goes on without`() = runBlocking {
+        val ready = slowCard()
+        val before = scope.async(Dispatchers.Default) { card.isPresent() }
+        settle { opened > 0 }
+        val elsewhere = useCardElsewhere()
+        giveItAChance()
+        model.choose(EntryField.PASSWORD)
+        val own = prompt()
+        val touched = CountDownLatch(1)
+        onCommand = { if (it[1] == DECIPHER) touched.await() }
+        ready.countDown()
+        settle { card.prompt.value != null }
+
+        val _ = submitTo(assertNotNull(card.prompt.value))
+
+        settle { (state.phase as? QuickPhase.Working)?.since != null && elsewhere.isCompleted }
+        assertWiped(submitTo(own))
+        assertEquals(emptyList(), copied)
+        touched.countDown()
+        awaitCopied(OTHER_MAIL)
+        awaitSearching()
+        assertTrue(before.isCompleted)
+    }
+
+    @Test
+    fun `when the PIN is accepted elsewhere after a wrong one, the copy goes on too`() = runBlocking {
+        model.choose(EntryField.PASSWORD)
+        enterPin("654321")
+        settle { (state.phase as? QuickPhase.Pin)?.error != null }
+        val own = prompt()
+        val elsewhere = useCardElsewhere()
+        settle { card.prompt.value != null }
+        assertSame(own, prompt())
+
+        val _ = submitTo(assertNotNull(card.prompt.value))
+
+        awaitCopied(OTHER_MAIL)
+        awaitSearching()
+        assertWiped(submitTo(own))
+        assertTrue(elsewhere.isCompleted)
+    }
+
     // Opening it again while something goes on.
+
+    @Test
+    fun `opening it before the entry to copy is known stops the copy`() = runBlocking {
+        searching = CountDownLatch(1)
+        model.search("work")
+        scheduler.runCurrent()
+        model.choose(EntryField.PASSWORD)
+        val prompt = prompt()
+
+        model.opened()
+
+        assertEquals(QuickPhase.Searching, state.phase)
+        assertWiped(submitTo(prompt))
+        searching.countDown()
+        settle { names.size == 4 }
+        giveItAChance()
+        assertEquals(emptyList(), copied)
+        assertNull(card.prompt.value)
+    }
 
     @Test
     fun `opening it during the PIN prompt keeps the prompt, over a new search`() = runBlocking {

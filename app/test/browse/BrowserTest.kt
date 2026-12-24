@@ -496,6 +496,20 @@ class BrowserTest {
         assertEquals(PinEntryCancelled.err(), elsewhere.await())
     }
 
+    @Test
+    fun `when the PIN is accepted elsewhere, unlocking goes on without asking for it`() = runBlocking {
+        browser.select(name(MAIL))
+        browser.unlock()
+        enterPin("654321")
+        settle { (state.phase as? QuickPhase.Pin)?.error == WrongPin(2) }
+        val _ = useCardElsewhere()
+        settle { card.prompt.value != null }
+
+        card.prompt.value?.submit(Pin("123456".toCharArray()))
+
+        settle { state.entry != null && state.phase == QuickPhase.Searching }
+    }
+
     private companion object {
         const val MAIL = "personal/mail.example"
         const val SHOP = "personal/shop.example"

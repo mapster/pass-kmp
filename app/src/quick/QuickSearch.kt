@@ -85,7 +85,8 @@ class QuickSearch(
 
     init {
         scope.launch {
-            merge(card.prompt, copier.waitingFor, card.busySince, store.keyWarnings).collect { change { it } }
+            merge(card.prompt, copier.waitingFor, card.busySince, card.pinCached, store.keyWarnings)
+                .collect { change { it } }
         }
         scope.launch {
             answerLatest(own.map { it.request }, usage::score) { answer ->
@@ -123,13 +124,14 @@ class QuickSearch(
      *
      * The popup may have been open all along, or hidden while something went on. A PIN prompt that shows then stays,
      * with the copy that it is for, since the user may be typing in it. Anything else that went on is stopped: whoever
-     * opens the popup wants to search, and should not get a copy that they have forgotten about.
+     * opens the popup wants to search, and should not get a copy that they have forgotten about. So is a copy whose
+     * entry is still being searched for, since that search is gone.
      */
     fun opened() {
         synchronized(lock) {
-            val isAsking = state.value.phase is QuickPhase.Pin
+            val isKept = state.value.phase is QuickPhase.Pin && !copies.isSearching
             change { Own(SearchRequest("", store.listing.value.names, it.request.profile)) }
-            if (!isAsking) copies.stop()
+            if (!isKept) copies.stop()
             // One that waits for another PIN is only there while that is asked for.
             if (copies.isIdle) copies.forgetFailure()
             mutableOpenings.value++
@@ -140,13 +142,11 @@ class QuickSearch(
     }
 
     /**
-     * Searches for [query], and selects the best hit. The same query as before changes nothing. Another one also
-     * forgets the last error. Does nothing while a copy goes on, or after a wrong PIN: what is typed then isn't a
-     * query.
+     * Searches for [query], and selects the best hit. The same query as before changes nothing. Does nothing during a
+     * copy, or until the user has gone back from an error: what is typed then may be the rest of a PIN.
      */
     fun search(query: String): Unit = synchronized(lock) {
-        if (query == own.value.request.query || !copies.isIdle) return
-        copies.forgetFailure()
+        if (query == own.value.request.query || !copies.isIdle || copies.failure != null) return
         change { it.searching(SearchRequest(query, it.request.names, it.request.profile)) }
     }
 
@@ -173,8 +173,9 @@ class QuickSearch(
     private fun isListShowing() = copies.isIdle && copies.promptElsewhere() == null
 
     /**
-     * Copies [field] of the selected entry. While the newest query is still being searched for, it waits for that. Does
-     * nothing when nothing is found, or while a copy or a PIN prompt is going on.
+     * Copies [field] of the selected entry, also when a sync has just deleted that, which is an error then. While the
+     * newest query is still being searched for, it waits for that. Does nothing when nothing is found, or while a copy
+     * or a PIN prompt is going on.
      *
      * When no PIN is remembered, it asks for that at once, without waiting for the card, and the PIN is kept until the
      * card is ready. It is only ever used for this copy, and wiped if that ends without it. When there is no card, it
@@ -189,7 +190,8 @@ class QuickSearch(
         if (!isListShowing() || failure == null && own.value.isNothingFound || failure?.isPinBlocked == true) return
         val failed = failure?.task as Copy?
         val isRetry = failed != null && failure.error !is FieldMissing && field == EntryField.PASSWORD
-        copies.start(Copy(failed?.entry, if (isRetry) failed.field else field))
+        val entry = if (failed != null) failed.entry else own.value.chosen
+        copies.start(Copy(entry, if (isRetry) failed.field else field))
     }
 
     /** Selects [name] and copies its password, as for a click on it. Only does something while the list shows. */
@@ -199,7 +201,7 @@ class QuickSearch(
         copies.start(Copy(name, EntryField.PASSWORD))
     }
 
-    /** Copies from [entry], or from the selected one when that is null. */
+    /** Copies from [entry], or when that is null, from the one that is selected once the newest query is answered. */
     private inner class Copy(entry: EntryName?, val field: EntryField) : EntryTask {
         override var entry: EntryName? = entry
             private set
@@ -254,9 +256,23 @@ class QuickSearch(
 
         val selected: EntryName? get() = answer?.hits?.getOrNull(selectedIndex)?.name
 
+        /**
+         * The [selected] entry, or null when that is one for an earlier query or profile. An answer that is only
+         * outdated because the entries have changed is what the user sees and chooses from.
+         */
+        val chosen: EntryName?
+            get() = selected.takeIf {
+                answer?.request?.query == request.query && answer.request.profile == request.profile
+            }
+
         fun searching(request: SearchRequest) = copy(request = request, anchor = null, offset = 0)
 
-        fun answered(answer: SearchAnswer): Own = copy(answer = answer).settled()
+        /** When the entry that was selected is gone, the one that comes in its place is selected. */
+        fun answered(answer: SearchAnswer): Own {
+            val isGone = anchor != null && answer.hits.none { it.name == anchor }
+            val kept = if (isGone) copy(anchor = null, offset = selectedIndex) else this
+            return kept.copy(answer = answer).settled()
+        }
 
         fun moved(by: Int): Own {
             val moved = copy(offset = offset + by)

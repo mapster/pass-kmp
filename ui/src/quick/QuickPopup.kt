@@ -184,11 +184,8 @@ private class QueryInput(private val model: QuickSearch) {
     val guard = InputTransformation { if (!model.state.value.phase.takesQuery()) revertAllChanges() }
 }
 
-/** Whether typing is for the search. When the PIN has just been blocked, it may be the PIN once more. */
-private fun QuickPhase.takesQuery(): Boolean =
-    this == QuickPhase.Searching || this is QuickPhase.Failed && !error.isPinBlocked()
-
-private fun CopyError.isPinBlocked() = this == PinBlocked || this is WrongPin
+/** Whether typing is for the search. After an error it may be the rest of a PIN, or that once more. */
+private fun QuickPhase.takesQuery(): Boolean = this == QuickPhase.Searching
 
 /**
  * Keeps what is typed from the search field when it isn't for that, and returns whether it did. A letter for [pin] that
@@ -295,7 +292,8 @@ private fun NothingFound(state: QuickState) {
 private fun CopyFailed(error: CopyError) = Hint(
     text = error.message(),
     detail = when {
-        error.isPinBlocked() -> "Esc goes back."
+        // The PIN is blocked.
+        error == PinBlocked || error is WrongPin -> "Esc goes back."
         error is FieldMissing -> "Enter copies the password. Esc goes back."
         else -> "Enter tries again. Esc goes back."
     },
