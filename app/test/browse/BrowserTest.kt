@@ -7,6 +7,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -472,6 +473,26 @@ class BrowserTest {
         browser.copy(EntryField.URL)
         assertEquals(QuickPhase.Failed(FieldMissing("url")), state.phase)
         assertCleared(another)
+    }
+
+    @Test
+    fun `it tells about each copy, whether or not the entry is unlocked`() = runBlocking {
+        val copied = mutableListOf<String>()
+        scope.launch { browser.copied.collect { copied += it.path } }
+        scheduler.runCurrent()
+        browser.select(name(MAIL))
+        browser.copy(EntryField.LOGIN)
+        enterPin()
+        settle { copied == listOf(MAIL) }
+
+        val _ = unlock()
+        browser.copy(EntryField.PASSWORD)
+        settle { copied == listOf(MAIL, MAIL) }
+
+        system.busy = true
+        browser.copy(EntryField.PASSWORD)
+        giveItAChance()
+        assertEquals(2, copied.size)
     }
 
     // The PIN for something else.

@@ -2,8 +2,11 @@ package no.rosbach.pass.app.browse
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
@@ -59,6 +62,12 @@ class Browser(
 
     private val mutableState = MutableStateFlow(currentState())
     val state: StateFlow<BrowserState> = mutableState.asStateFlow()
+
+    // Never full, so that telling about a copy neither waits for a slow collector nor can be cancelled.
+    private val mutableCopied = MutableSharedFlow<EntryName>(extraBufferCapacity = Int.MAX_VALUE)
+
+    /** Emits the entry when something was copied from it. */
+    val copied: SharedFlow<EntryName> = mutableCopied.asSharedFlow()
 
     init {
         scope.launch {
@@ -133,7 +142,9 @@ class Browser(
         copier.copyFrom(opened, name, field).ifError { error ->
             clear()
             tasks.failed(task, error)
+            return
         }
+        task.onSuccess()
     }
 
     private fun canStart() = tasks.isIdle && tasks.promptElsewhere() == null
@@ -147,6 +158,7 @@ class Browser(
 
     private inner class Copy(override val entry: EntryName, val field: EntryField) : EntryTask {
         override suspend fun run() = copier.copy(entry, field)
+        override fun onSuccess() = check(mutableCopied.tryEmit(entry))
     }
 
     /** Only while holding [lock]. */

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Runs a command that opens windows on a private display, out of sight of the desktop it is started from: a headless
-# Sway with one output of 1280x800, Xwayland, a session bus and a runtime directory of its own.
+# Sway with one output of 1280x800, Xwayland, a session bus and a runtime directory of its own, and no system bus.
 #
 # Usage: scripts/ui-session.sh <command> [argument...]
 #
@@ -88,10 +88,10 @@ exec "$dir/run"
 EOF
 
 # With these gone and another runtime directory, nothing in the session finds the desktop it was started from, or the
-# SSH agent with its owner's keys.
+# SSH agent with its owner's keys. There is no system bus either.
 env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DISPLAY -u XAUTHORITY -u SWAYSOCK -u I3SOCK \
     -u DBUS_SESSION_BUS_ADDRESS -u DBUS_STARTER_ADDRESS -u AT_SPI_BUS_ADDRESS -u SSH_AUTH_SOCK \
-    XDG_RUNTIME_DIR="$dir" PASSKMP_UI_SESSION=1 \
+    XDG_RUNTIME_DIR="$dir" PASSKMP_UI_SESSION=1 DBUS_SYSTEM_BUS_ADDRESS="unix:path=$dir/no-system-bus" \
     WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
     dbus-run-session -- sway -c "$dir/sway.conf" 3>&1 4>&2 > "$dir/sway.log" 2>&1 < /dev/null &
 session=$!

@@ -13,4 +13,7 @@ so everything that could forge a line, control a terminal, or turn the text arou
         <appender-ref ref="STDERR"/>
     </root>
     <logger name="no.rosbach.pass" level="INFO"/>
+    <!-- It logs a stack trace when the bus goes away, and what other programs send that it can't read. What goes wrong
+         for us, we log ourselves. -->
+    <logger name="org.freedesktop.dbus" level="OFF"/>
 </configuration>

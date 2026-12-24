@@ -6,6 +6,7 @@ import no.rosbach.pass.card.PcscCardConnector
 import no.rosbach.pass.ipc.Command
 import no.rosbach.pass.ipc.SingleInstance
 import no.rosbach.pass.ipc.sendCommand
+import no.rosbach.pass.tray.createTray
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.file.Path
@@ -73,7 +74,12 @@ private fun run(instance: SingleInstance, paths: AppPaths, socket: Path, command
         paths, socket, PcscCardConnector(), AwtClipboard(),
         copiesNeedFocus = isWayland,
         onQuit = { haltAfter(EXIT_TIME) },
+        createTray = { onAction -> createTray(Os.current, System::getenv, onAction) },
     )
+    if (Os.current == Os.LINUX) {
+        // Until the process ends.
+        val _ = DbusSleepWatcher(systemBusAddress(System::getenv), System.getenv("XDG_SESSION_ID"), desktop::onAway)
+    }
     // For the end by a signal, or by the system. It does nothing more when the app was closed below.
     Runtime.getRuntime().addShutdownHook(
         thread(start = false) {

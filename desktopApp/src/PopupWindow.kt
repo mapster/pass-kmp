@@ -80,6 +80,8 @@ import kotlin.time.TimeSource
  *
  * Sway sometimes takes the clipboard back a moment after that, for what it had before, and no event tells. So when the
  * text is gone at the end of that moment, it is offered again. If that doesn't help either, [search] shows an error.
+ *
+ * [onDelivered] is called when other programs can get what was copied.
  */
 class Popup(
     val search: QuickSearch,
@@ -87,6 +89,7 @@ class Popup(
     private val clipboard: DesktopClipboard,
     private val copiesNeedFocus: Boolean,
     private val scope: CoroutineScope,
+    private val onDelivered: (Copied) -> Unit = {},
 ) {
     private enum class Focus { NOT_YET, HERE, GONE }
 
@@ -251,6 +254,7 @@ class Popup(
     }
 
     private fun onCopied(copy: Copied) {
+        if (!copiesNeedFocus) onDelivered(copy)
         if (!isVisible && presenting == null) return
         // Otherwise it was asked for between the copy and this.
         val closes = copy.opening == search.openings.value
@@ -289,8 +293,12 @@ class Popup(
     /** Finishes the copy once others have had the time to get it. It has the focus until then, or this is stopped. */
     private fun finishCopySoon(offersLeft: Int = 3): Unit = later(HAND_OVER) {
         when {
-            // The time of the text may have run out just now.
-            clipboard.hasText || secrets.clearsAt.value == null -> finishCopy()
+            // The time of the text has run out just now.
+            secrets.clearsAt.value == null -> finishCopy()
+            clipboard.hasText -> {
+                copied?.let { onDelivered(it.copy) }
+                finishCopy()
+            }
             offersLeft > 0 -> {
                 LOG.info("The clipboard was taken back, so the text is offered again")
                 val _ = clipboard.offerAgain()
@@ -331,13 +339,13 @@ class Popup(
         closing = null
     }
 
-    private companion object {
-        val LOG = LoggerFactory.getLogger(Popup::class.java)
+    internal companion object {
+        private val LOG = LoggerFactory.getLogger(Popup::class.java)
 
-        val LEFT_FOR = 300.milliseconds
+        private val LEFT_FOR = 300.milliseconds
 
         /** Longer than it takes to hear that another window had just taken the focus. */
-        val HERE_FOR = 100.milliseconds
+        private val HERE_FOR = 100.milliseconds
 
         /**
          * Sway asks for the types of what was copied before it passes it on, and drops it if the focus is gone by then.

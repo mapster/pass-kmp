@@ -29,11 +29,20 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -48,18 +57,28 @@ import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.quick.QuickSearch
+import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.ipc.Command
 import no.rosbach.pass.ipc.CommandServer
+import no.rosbach.pass.tray.AppTray
+import no.rosbach.pass.tray.Notice
+import no.rosbach.pass.tray.Notices
+import no.rosbach.pass.tray.TrayAction
+import no.rosbach.pass.tray.copiedNotice
+import no.rosbach.pass.tray.trayStatus
 import no.rosbach.pass.ui.AppScreen
 import no.rosbach.pass.ui.AppTheme
 import org.slf4j.LoggerFactory
 import java.awt.Dimension
+import java.awt.KeyboardFocusManager
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.io.IOException
 import java.nio.file.Path
 import kotlin.concurrent.thread
+import kotlin.math.ceil
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -70,6 +89,9 @@ import kotlin.time.Duration.Companion.seconds
  * without, and only the log says so. For [copiesNeedFocus], see [Popup]. [onQuit] is called on the UI thread when the
  * user quits. The windows are gone soon after, and then someone must call [close].
  *
+ * [createTray] makes the tray, which gives what the user chooses there to the function that it gets, on any thread. It
+ * is called once, and may return null.
+ *
  * An exception that nobody expected ends what threw it, or closes its window, and is logged. The rest goes on.
  */
 class DesktopApp(
@@ -79,6 +101,7 @@ class DesktopApp(
     private val clipboard: DesktopClipboard,
     private val copiesNeedFocus: Boolean,
     private val onQuit: () -> Unit = {},
+    createTray: (onAction: (TrayAction) -> Unit) -> AppTray? = { null },
 ) {
     private val onUncaught = CoroutineExceptionHandler { _, e -> LOG.error("A task failed: {}", e.withoutMessage()) }
 
@@ -135,11 +158,55 @@ class DesktopApp(
         null
     }
 
+    /** Shows the main window when a sync from the tray asks for the PIN, until that sync ends. */
+    private var askingForSync: Job? = null
+
+    private val tray: AppTray? = createTray(::handle)
+
     private val closing = lazy { thread(name = "closing", isDaemon = true) { closeAll() } }
 
     init {
         ui.launch { app.state.collect(::follow) }
+        if (tray != null) ui.launch { feed(tray) }
     }
+
+    /** Keeps [tray] up to date, and sends the notifications that come from the store. */
+    private suspend fun feed(tray: AppTray) {
+        val pin = app.card.pinCached
+        val ready = app.state.combine(pin) { state, isCached ->
+            tray.show(trayStatus(state, isCached))
+            state as? AppState.Ready
+        }.filterNotNull().first()
+        val store = ready.store
+        val notices = Notices()
+        combine(store.sync?.state ?: flowOf(null), store.keyWarnings, pin) { sync, warnings, isCached ->
+            tray.show(trayStatus(sync, warnings, isCached))
+            for (notice in listOfNotNull(notices.forKeys(warnings), sync?.let(notices::forSync))) tray.notify(notice)
+        }.collect()
+    }
+
+    private fun AppTray.notify(notice: Notice) = notify(notice.kind, notice.title, notice.body)
+
+    /** Tells the user that other programs can get what was copied from [entry]. */
+    private fun tellCopied(entry: EntryName) {
+        val left = (secrets?.clearsAt?.value ?: return) - Clock.System.now()
+        tray?.notify(copiedNotice(entry, ceil(left / 1.seconds).toLong().coerceAtLeast(1)))
+    }
+
+    /**
+     * For a copy in the main window. When [copiesNeedFocus] and the user has gone to another window meanwhile, others
+     * may not get it, so nothing is said then. See [Popup] for the time that it takes.
+     */
+    private suspend fun onMainCopied(entry: EntryName) {
+        if (copiesNeedFocus) {
+            if (!hasFocus()) return
+            delay(Popup.HAND_OVER)
+            if (!hasFocus() || !clipboard.hasText) return
+        }
+        tellCopied(entry)
+    }
+
+    private fun hasFocus() = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusedWindow != null
 
     /** Opens the window that [command] asks for. Returns at once, and can be called from any thread. */
     fun handle(command: Command) {
@@ -149,6 +216,39 @@ class DesktopApp(
                 Command.QUICK -> openPopup()
             }
         }
+    }
+
+    /** Does what was chosen in the tray. Returns at once, and can be called from any thread. */
+    private fun handle(action: TrayAction) {
+        when (action) {
+            TrayAction.QUICK -> handle(Command.QUICK)
+            TrayAction.OPEN -> handle(Command.OPEN)
+            TrayAction.SYNC -> ui.launch { syncFromTray() }
+            TrayAction.FORGET_PIN -> app.card.clearPin()
+            TrayAction.QUIT -> ui.launch { quit() }
+        }
+    }
+
+    private fun syncFromTray() {
+        val main = main
+        // It says what is wrong, or what is left to do.
+        if (main?.syncState == null) return openMain()
+        main.syncNow()
+        askingForSync?.cancel()
+        askingForSync = ui.launch {
+            main.isSyncing.combine(app.card.prompt) { isSyncing, prompt -> isSyncing to prompt }
+                .takeWhile { [isSyncing, _] -> isSyncing }
+                .collect { [_, prompt] -> if (prompt != null && popup?.isVisible != true) openMain() }
+        }
+    }
+
+    /**
+     * Forgets the PIN at once, and hides what is decrypted, as the user may be leaving the computer. The card is locked
+     * in the background, which may be after the computer has slept. Can be called from any thread.
+     */
+    fun onAway() {
+        app.card.clearPin()
+        main?.browser?.hide()
     }
 
     private fun openMain() {
@@ -188,7 +288,9 @@ class DesktopApp(
         val browser = Browser(ready.store, copier, app.card, scope)
         main = MainModel(ready.store, ready.sync, browser, app.settings, app.card, secrets, scope)
         val search = QuickSearch(ready.store, ready.sync, copier, app.card, usage, app.settings, scope)
-        popup = Popup(search, secrets, clipboard, copiesNeedFocus, ui)
+        popup = Popup(search, secrets, clipboard, copiesNeedFocus, ui) { tellCopied(it.entry) }
+        // At once, or a copy could be missed.
+        ui.launch(start = CoroutineStart.UNDISPATCHED) { browser.copied.collect(::onMainCopied) }
     }
 
     /** Closes the main window. The app goes on, and so does what is going on in the background. */
@@ -243,6 +345,7 @@ class DesktopApp(
 
     private fun closeAll() {
         step("socket") { server?.close() }
+        step("tray") { tray?.close() }
         step("coroutines") {
             runBlocking {
                 // Something that waits for a touch of the card can't be stopped.
@@ -276,7 +379,7 @@ class DesktopApp(
     companion object {
         private val LOG = LoggerFactory.getLogger(DesktopApp::class.java)
 
-        /** More than all steps take: [JOIN_TIME], what the clipboard takes, and 2 seconds for the card. */
+        /** More than all steps take: 1 second for the tray, [JOIN_TIME], what the clipboard takes, 2 for the card. */
         internal val CLOSING_TIME = 8.seconds
         private val JOIN_TIME = 3.seconds
         private const val HURRY_MILLIS = 500L

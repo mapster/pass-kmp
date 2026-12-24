@@ -8,9 +8,13 @@ dependencies:
   - $compose.preview
   - $libs.kotlinx.coroutines.swing
   - $libs.logback.classic
+  # The tray icon on Linux. The transport is the one that uses only the JDK.
+  - $libs.dbus.java.core
+  - $libs.dbus.java.unixsocket
 
 test-dependencies:
   - //cardsim
+  - //gitsim
   - $libs.bouncycastle.pgp # what a test key is
 
 # For `card`. Running the app needs no arguments for it, as the module is there for everything on the class path.

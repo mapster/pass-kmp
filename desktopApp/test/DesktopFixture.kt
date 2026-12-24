@@ -10,16 +10,30 @@ import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKeys
 import no.rosbach.pass.core.crypto.Plaintext
+import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.CardSession
 import no.rosbach.pass.crypto.PassCrypto
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.crypto.keys.PublicKeyring
+import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinProvider
 import no.rosbach.pass.crypto.pin.PinRequest
+import no.rosbach.pass.git.CommitIdentity
+import no.rosbach.pass.git.GitCredentialProvider
+import no.rosbach.pass.git.GitStoreRepository
+import no.rosbach.pass.git.RemoteUrl
 import no.rosbach.pass.git.ssh.CardSshIdentity
+import no.rosbach.pass.git.ssh.CardSshSigner
+import no.rosbach.pass.git.ssh.KnownHosts
+import no.rosbach.pass.git.transport.GitAccess
+import no.rosbach.pass.gitsim.GitTestServer
+import no.rosbach.pass.gitsim.commitFiles
+import no.rosbach.pass.gitsim.file
 import no.rosbach.pass.ipc.Command
 import no.rosbach.pass.ipc.sendCommand
+import no.rosbach.pass.tray.AppTray
+import no.rosbach.pass.tray.TrayAction
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -55,6 +69,7 @@ internal class DesktopFixture(directory: Path, private val clipboard: () -> Desk
     lateinit var desktop: DesktopApp
         private set
     private var windows: Thread? = null
+    private var server: GitTestServer? = null
 
     val popup: Popup get() = checkNotNull(desktop.popup)
     val phase: QuickPhase get() = popup.search.state.value.phase
@@ -78,8 +93,39 @@ internal class DesktopFixture(directory: Path, private val clipboard: () -> Desk
         }.throwIfError()
     }
 
-    fun start(copiesNeedFocus: Boolean = true, onQuit: () -> Unit = {}): DesktopApp {
-        desktop = DesktopApp(paths, socket, connector, clipboard(), copiesNeedFocus, onQuit)
+    /** Makes a store that is a clone from a new server, which the app only knows if it [isHostKnown]. */
+    fun setUpClone(isHostKnown: Boolean) {
+        val identity = runBlocking { CardSshIdentity.read(CardSession(sim, noPin)) }.throwIfError()
+        val server = GitTestServer(paths.root.resolve("remote.git"), identity.publicKey).also { this.server = it }
+        val _ = server.repository.commitFiles(
+            "main",
+            file(".gpg-id", testKey.recipient + "\n"),
+            file(".gpg-identities/test.asc", testKey.publicArmored().decodeToString()),
+            file("personal/example.com.gpg", "content"),
+        )
+        val key = server.hostKey("ssh-ed25519")
+        val setupHosts = KnownHosts(paths.root.resolve("setup-hosts")).apply { trust(key).throwIfError() }
+        if (isHostKnown) KnownHosts(paths.knownHosts).trust(key).throwIfError()
+        val pin = object : PinProvider {
+            override suspend fun requestPin(request: PinRequest) = Pin("123456".toCharArray())
+        }
+        val credentials = object : GitCredentialProvider {
+            override fun sshSigners(remote: RemoteUrl) =
+                listOf(CardSshSigner(CardSession(sim, pin), identity)).ok()
+        }
+        val access = GitAccess(credentials, setupHosts)
+        runBlocking { GitStoreRepository.clone(server.remote, paths.store, SETUP, access) }.throwIfError().close()
+        SettingsFile.open(paths).throwIfError().update {
+            it.copy(cardIdentity = identity.toLine(), trustedKeys = setOf(testKey.primaryFingerprint.hex))
+        }.throwIfError()
+    }
+
+    fun start(
+        copiesNeedFocus: Boolean = true,
+        createTray: ((TrayAction) -> Unit) -> AppTray? = { null },
+        onQuit: () -> Unit = {},
+    ): DesktopApp {
+        desktop = DesktopApp(paths, socket, connector, clipboard(), copiesNeedFocus, onQuit, createTray)
         return desktop
     }
 
@@ -89,10 +135,10 @@ internal class DesktopFixture(directory: Path, private val clipboard: () -> Desk
      * In a new session, any X11 program, `xev` too, misses the first key that `xdotool` sends. So that one is sent
      * here.
      */
-    fun startWithWindows() {
+    fun startWithWindows(createTray: ((TrayAction) -> Unit) -> AppTray? = { null }) {
         key("Shift_L")
         prepareWindows()
-        val desktop = start()
+        val desktop = start(createTray = createTray)
         windows = thread(name = "windows") { application(exitProcessOnExit = false) { DesktopWindows(desktop) } }
         until("the app is ready") { desktop.state is AppState.Ready }
     }
@@ -129,6 +175,7 @@ internal class DesktopFixture(directory: Path, private val clipboard: () -> Desk
 
     override fun close() {
         opening.countDown()
+        server?.close()
         if (!::desktop.isInitialized) return
         java.awt.EventQueue.invokeAndWait { desktop.quit() }
         windows?.join(10_000)
@@ -139,7 +186,8 @@ internal class DesktopFixture(directory: Path, private val clipboard: () -> Desk
         private val noPin = object : PinProvider {
             override suspend fun requestPin(request: PinRequest) = error("No PIN is needed")
         }
-        private val testKey = TestKeys.rsa(bits = 1024)
+        private val SETUP = CommitIdentity("setup", "setup@example.invalid")
+        private val testKey = TestKeys.rsa()
 
         fun hasFocus(title: String): Boolean =
             java.awt.Window.getWindows().any { (it as? java.awt.Frame)?.title == title && it.isFocused }
