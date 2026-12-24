@@ -6,7 +6,8 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
- * Caches an accepted PIN according to [policy], asking [delegate] only on a miss.
+ * Caches an accepted PIN according to [policy], asking [delegate] only on a miss. A [PinRequest.cachedOnly] request
+ * that misses is answered with `null` instead, whether the PIN was never there, was cleared or has just expired.
  *
  * The cache holds its own copy of the PIN; every hit returns a fresh copy, and the cached copy is zeroed on
  * [clear], on [pinRejected], when [policy] becomes [PinCachePolicy.Never], and on expiry. Expiry is checked lazily:
@@ -66,6 +67,7 @@ class CachingPinProvider(
                 return hit.pin.copy()
             }
         }
+        if (request.cachedOnly) return null
         return delegate.requestPin(request)
     }
 

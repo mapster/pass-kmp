@@ -6,13 +6,19 @@ import kotlin.time.Duration.Companion.minutes
 /** What the PIN will be used for. On the OpenPGP card both purposes verify PW1 in mode 0x82. */
 enum class PinPurpose { DECRYPT, AUTHENTICATE }
 
-/** A request for the user PIN. [lastKnownRetriesLeft] is the card's PW1 retry counter, when known. */
-data class PinRequest(val purpose: PinPurpose, val lastKnownRetriesLeft: Int?)
+/**
+ * A request for the user PIN. [lastKnownRetriesLeft] is the card's PW1 retry counter, when known.
+ *
+ * With [cachedOnly] the user must not be asked: only a PIN that is already cached will do, and without one the answer
+ * is `null`. It is for work in the background, which nobody expects a prompt from.
+ */
+data class PinRequest(val purpose: PinPurpose, val lastKnownRetriesLeft: Int?, val cachedOnly: Boolean = false)
 
 /** Source of the user PIN, typically a UI prompt. */
 interface PinProvider {
     /**
-     * Returns the PIN, or `null` when the user cancelled. The caller owns the result and closes it when done.
+     * Returns the PIN, or `null` when the user cancelled, or would have to be asked in spite of
+     * [PinRequest.cachedOnly]. The caller owns the result and closes it when done.
      */
     suspend fun requestPin(request: PinRequest): Pin?
 

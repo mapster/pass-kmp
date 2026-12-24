@@ -9,6 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.minutes
@@ -195,6 +196,39 @@ class CachingPinProviderTest {
         p.unlock()
         assertEquals(2, delegate.requests)
         assertEquals(2, delegate.accepted)
+    }
+
+    @Test
+    fun `a cachedOnly request that misses is null without asking the delegate`() {
+        for (policy in listOf(PinCachePolicy.UntilCleared, PinCachePolicy.Never)) {
+            assertNull(runSync { provider(policy).requestPin(request.copy(cachedOnly = true)) })
+        }
+        assertEquals(0, delegate.requests)
+    }
+
+    @Test
+    fun `a cachedOnly request gets the cached PIN until it is cleared`() {
+        val p = provider(PinCachePolicy.UntilCleared)
+        p.unlock()
+        assertContentEquals("123456".toCharArray(), runSync { p.requestPin(request.copy(cachedOnly = true)) }?.chars)
+
+        p.clear()
+
+        assertNull(runSync { p.requestPin(request.copy(cachedOnly = true)) })
+        assertEquals(1, delegate.requests)
+    }
+
+    @Test
+    fun `a cachedOnly request finds an expired PIN gone, without asking the delegate`() {
+        val p = provider(PinCachePolicy.IdleTimeout(15.minutes))
+        p.unlock()
+        val internal = assertNotNull(p.cachedPinForTest)
+
+        time += 15.minutes
+
+        assertNull(runSync { p.requestPin(request.copy(cachedOnly = true)) })
+        assertTrue(internal.chars.all { it == '\u0000' })
+        assertEquals(1, delegate.requests)
     }
 
     private fun <T> runSync(block: suspend () -> T): T {

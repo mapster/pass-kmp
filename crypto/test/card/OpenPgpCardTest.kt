@@ -1,5 +1,7 @@
 package no.rosbach.pass.crypto.card
 
+import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
+import no.rosbach.pass.cardsim.TestKeys
 import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.CardStatusError
@@ -11,6 +13,7 @@ import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.throwIfError
+import no.rosbach.pass.crypto.keys.TEST_KEY_BITS
 import no.rosbach.pass.crypto.pin.Pin
 import java.math.BigInteger
 import kotlin.test.Test
@@ -340,5 +343,33 @@ class OpenPgpCardTest {
     fun `internalAuthenticate maps a failing status word to CardStatusError`() {
         transport.expect(bytes(0x00, 0x88, 0x00, 0x00, 0x00, 0x00, 0x01, 0xAA, 0x00, 0x00), 0x6982)
         assertEquals(CardStatusError(0x6982).err(), card.internalAuthenticate(bytes(0xAA)))
+    }
+
+    @Test
+    fun `lock sends VERIFY with P1 FF and no data`() {
+        transport.expect(bytes(0x00, 0x20, 0xFF, 0x82), 0x9000)
+        assertEquals(Unit.ok(), card.lock())
+        transport.assertExhausted()
+    }
+
+    @Test
+    fun `lock on a card that doesn't know it is CardStatusError`() {
+        transport.expect(bytes(0x00, 0x20, 0xFF, 0x82), 0x6A86)
+        assertEquals(CardStatusError(0x6A86).err(), card.lock())
+    }
+
+    @Test
+    fun `after locking, deciphering needs the PIN again`() {
+        val key = TestKeys.rsa(bits = TEST_KEY_BITS, withAuthenticationSubkey = false)
+        val card = OpenPgpCard(SoftwareOpenPgpCard(key))
+        // Well-formed for the card, but not encrypted to it, so an unlocked card answers 6A80 and a locked one 6982.
+        val cryptogram = ByteArray(TEST_KEY_BITS / 8 + 1)
+        card.verifyPin(Pin("123456".toCharArray()), PinReference.USER).throwIfError()
+        assertEquals(CardStatusError(0x6A80).err(), card.decipher(cryptogram))
+
+        card.lock().throwIfError()
+
+        assertEquals(CardStatusError(0x6982).err(), card.decipher(cryptogram))
+        assertEquals(3, card.info().throwIfError().userPinRetriesLeft)
     }
 }

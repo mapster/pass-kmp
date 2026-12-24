@@ -48,6 +48,9 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
      * [PinPurpose.AUTHENTICATE] its authentication key. An empty set or the ID 0 (a hidden recipient) accepts any
      * card.
      *
+     * With [cachedOnly] the user is never asked: when no PIN is cached at that moment, the result is
+     * [PinEntryCancelled]. It still waits for a session that is running, which may be asking for the PIN itself.
+     *
      * The provider is told to drop the PIN when the card answers VERIFY with any error, or reports that the PIN is
      * blocked, so a stale cached PIN costs at most one attempt. A PIN that can't be right, because it is too long or
      * the card wants it hashed, is never sent.
@@ -61,9 +64,11 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
     suspend fun <R> withUnlockedCard(
         acceptKeyIds: Set<Long>,
         purpose: PinPurpose,
+        cachedOnly: Boolean = false,
         block: (OpenPgpCard, CardInfo) -> R,
     ): Outcome<R, CardFailure> = mutex.withLock {
-        val pin = pinProvider.requestPin(PinRequest(purpose, lastKnownRetriesLeft)) ?: return PinEntryCancelled.err()
+        val pin = pinProvider.requestPin(PinRequest(purpose, lastKnownRetriesLeft, cachedOnly))
+            ?: return PinEntryCancelled.err()
         pin.use {
             if (pin.chars.isEmpty()) return PinEntryCancelled.err()
             if (pin.chars.utf8Size() > OpenPgpCard.MAX_PIN_BYTES) return PinTooLong.err()

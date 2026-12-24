@@ -118,6 +118,17 @@ class OpenPgpCard(private val transport: CardTransport) {
     }
 
     /**
+     * Makes the card forget that the user PIN was verified (VERIFY with P1=FF). It needs no PIN and costs no attempt.
+     * Older cards refuse, with a [CardStatusError].
+     *
+     * Closing the transport isn't enough for that. The card remembers the PIN until it is unplugged or reset, and a
+     * connector may release it without a reset, as the PC/SC one does to share the card with other programs. Until
+     * then any program that can reach the card can decrypt and authenticate with it, where the card doesn't ask for a
+     * touch. This ends it. The PIN for signing ([PinReference.SIGN]) is separate, and isn't affected.
+     */
+    fun lock(): Outcome<Unit, CardIoError> = exchangeOk(FORGET_USER_PIN).map { }
+
+    /**
      * Sends PSO:DECIPHER with [cipherDo] as the data field, as an extended-length APDU with `Le = 0000`. For RSA the
      * data is `00 || ciphertext`; for ECDH it is the Cipher DO `A6 { 7F49 { 86 Q_e } }`.
      */
@@ -269,6 +280,9 @@ class OpenPgpCard(private val transport: CardTransport) {
         /** The control reference template that selects the authentication key. */
         private val AUTHENTICATION_KEY_CRT: ByteArray = byteArrayOf(0xA4.toByte(), 0x00)
 
+        /** VERIFY with P1 = `FF`, which takes no data. */
+        private val FORGET_USER_PIN: ByteArray =
+            byteArrayOf(0x00, INS_VERIFY, 0xFF.toByte(), PinReference.USER.p2)
         private val SELECT_OPENPGP: ByteArray =
             byteArrayOf(0x00, 0xA4.toByte(), 0x04, 0x00, 0x06, 0xD2.toByte(), 0x76, 0x00, 0x01, 0x24, 0x01, 0x00)
         private val GET_DATA_APPLICATION_RELATED: ByteArray = byteArrayOf(0x00, 0xCA.toByte(), 0x00, 0x6E, 0x00)

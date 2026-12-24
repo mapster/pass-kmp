@@ -1,0 +1,310 @@
+package no.rosbach.pass.app.card
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.withTimeout
+import no.rosbach.pass.app.Settings
+import no.rosbach.pass.cardsim.SimCardConnector
+import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
+import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.CardFailure
+import no.rosbach.pass.core.errors.CardUnavailable
+import no.rosbach.pass.core.errors.CardUnavailableReason
+import no.rosbach.pass.core.errors.PinEntryCancelled
+import no.rosbach.pass.core.errors.WrongPin
+import no.rosbach.pass.core.map
+import no.rosbach.pass.core.ok
+import no.rosbach.pass.crypto.card.CardTransport
+import no.rosbach.pass.crypto.card.ResponseApdu
+import no.rosbach.pass.crypto.pin.Pin
+import no.rosbach.pass.crypto.pin.PinPurpose
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+
+/**
+ * [CardAccess] runs its own jobs in virtual time, which only moves when a test moves it. `runTest` would run ahead of
+ * the card, which is used on `Dispatchers.IO`, and the PIN would expire meanwhile.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class CardAccessTest {
+    private val scheduler = TestCoroutineScheduler()
+    private val scope = CoroutineScope(StandardTestDispatcher(scheduler))
+    private val clock = object : Clock {
+        override fun now(): Instant = Instant.fromEpochSeconds(1_800_000_000) + scheduler.currentTime.milliseconds
+    }
+    private val card = SoftwareOpenPgpCard(testKey)
+    private val connector = SimCardConnector(card)
+    private val settings = MutableStateFlow(Settings())
+
+    @Volatile
+    private var opened = 0
+
+    /** What the card answers when it is to be locked, unless it is to do as it is told. */
+    private var lockStatus: Int? = null
+    private val access = CardAccess(
+        {
+            opened++
+            connector.open().map { transport ->
+                object : CardTransport by transport {
+                    override fun transmit(apdu: ByteArray): Outcome<ResponseApdu, CardUnavailable> {
+                        val refused = lockStatus?.takeIf { apdu.contentEquals(LOCK) } ?: return transport.transmit(apdu)
+                        return ResponseApdu(ByteArray(0), refused).ok()
+                    }
+                }
+            }
+        },
+        settings, scope, clock,
+    )
+
+    @AfterTest
+    fun stop() = scope.cancel()
+
+    private fun pass(time: Duration) {
+        scheduler.advanceTimeBy(time)
+        scheduler.runCurrent()
+    }
+
+    /** Runs what is due in the scope of [access], without moving its time, until [condition] holds. */
+    private suspend fun waitUntil(condition: () -> Boolean) = withTimeout(10.seconds) {
+        scheduler.runCurrent()
+        while (!condition()) {
+            delay(1)
+            scheduler.runCurrent()
+        }
+    }
+
+    private fun CoroutineScope.use(cachedOnly: Boolean = false): Deferred<Outcome<String, CardFailure>> =
+        async(Dispatchers.Default) {
+            access.session.withUnlockedCard(emptySet(), PinPurpose.DECRYPT, cachedOnly) { _, info -> info.serial }
+        }
+
+    private suspend fun answerPrompt(pin: String = "123456") {
+        waitUntil { access.prompt.value != null }
+        assertNotNull(access.prompt.value).submit(Pin(pin.toCharArray()))
+    }
+
+    private suspend fun CoroutineScope.unlock() {
+        val result = use()
+        answerPrompt()
+        assertEquals("0000ABCD".ok(), result.await())
+        assertTrue(access.pinCached.value)
+    }
+
+    /** Waits until the lock that [CardAccess.clearPin] started is over, by queueing for the card behind it. */
+    private suspend fun CoroutineScope.finishLocking() {
+        scheduler.runCurrent()
+        val next = async(Dispatchers.Default) { access.isPresent() }
+        waitUntil { next.isCompleted }
+        val _ = next.await()
+    }
+
+    /** Whether each PIN command so far was a lock, and not a PIN. */
+    private fun pinCommands() = card.transmitted.filter { it[1] == 0x20.toByte() }.map { it.contentEquals(LOCK) }
+
+    @Test
+    fun `the PIN is asked for once and then cached`() = runBlocking {
+        assertFalse(access.pinCached.value)
+        unlock()
+
+        assertEquals("0000ABCD".ok(), use().await())
+
+        assertNull(access.prompt.value)
+        assertTrue(access.pinCached.value)
+    }
+
+    @Test
+    fun `a wrong PIN isn't cached, and drops a cached one`() = runBlocking {
+        val result = use()
+        answerPrompt("000000")
+        assertEquals(WrongPin(2).err(), result.await())
+        assertFalse(access.pinCached.value)
+
+        unlock()
+        connector.card = SoftwareOpenPgpCard(testKey, pin = "654321")
+        assertEquals(WrongPin(2).err(), use().await())
+        assertFalse(access.pinCached.value)
+    }
+
+    @Test
+    fun `an idle PIN is wiped without anyone asking for it`() = runBlocking {
+        unlock()
+
+        pass(15.minutes - 1.seconds)
+        assertTrue(access.pinCached.value)
+        pass(31.seconds)
+        assertFalse(access.pinCached.value)
+    }
+
+    @Test
+    fun `using the PIN keeps it cached for longer`() = runBlocking {
+        unlock()
+        pass(14.minutes)
+        assertEquals("0000ABCD".ok(), use().await())
+
+        pass(14.minutes)
+        assertTrue(access.pinCached.value)
+    }
+
+    @Test
+    fun `a request that may only use a cached PIN never prompts`() = runBlocking {
+        assertEquals(PinEntryCancelled.err(), use(cachedOnly = true).await())
+        unlock()
+        assertEquals("0000ABCD".ok(), use(cachedOnly = true).await())
+
+        // Nothing has looked at the cache since the PIN expired.
+        scheduler.advanceTimeBy(15.minutes)
+        assertEquals(PinEntryCancelled.err(), use(cachedOnly = true).await())
+        assertNull(access.prompt.value)
+    }
+
+    @Test
+    fun `clearing the PIN also locks the card`() = runBlocking {
+        unlock()
+        assertEquals(listOf(false), pinCommands())
+
+        access.clearPin()
+
+        // Before anything has run in the scope.
+        assertFalse(access.pinCached.value)
+        assertEquals(PinEntryCancelled.err(), use(cachedOnly = true).await())
+        finishLocking()
+        assertEquals(listOf(false, true), pinCommands())
+        assertNull(access.busySince.value)
+    }
+
+    @Test
+    fun `clearing the PIN without a card doesn't fail`() = runBlocking {
+        unlock()
+        connector.card = null
+
+        access.clearPin()
+        finishLocking()
+
+        assertFalse(access.pinCached.value)
+        connector.card = card
+        unlock()
+    }
+
+    @Test
+    fun `clearing the PIN while a prompt waits leaves the prompt, but doesn't cache its PIN`() = runBlocking {
+        val result = use()
+        waitUntil { access.prompt.value != null }
+        val prompt = access.prompt.value
+
+        access.clearPin()
+        scheduler.runCurrent()
+
+        assertEquals(prompt, access.prompt.value)
+        assertEquals(0, opened)
+        answerPrompt()
+        assertEquals("0000ABCD".ok(), result.await())
+        assertFalse(access.pinCached.value)
+        // The lock waited for the session.
+        finishLocking()
+        assertEquals(listOf(false, true), pinCommands())
+    }
+
+    @Test
+    fun `clearing the PIN while the card uses it keeps it from being cached`() = runBlocking {
+        val result = async(Dispatchers.Default) {
+            access.session.withUnlockedCard(emptySet(), PinPurpose.DECRYPT) { _, _ -> access.clearPin() }
+        }
+        answerPrompt()
+
+        assertEquals(Unit.ok(), result.await())
+        assertFalse(access.pinCached.value)
+        finishLocking()
+        assertEquals(PinEntryCancelled.err(), use(cachedOnly = true).await())
+    }
+
+    @Test
+    fun `a card too old to be locked is left alone`() = runBlocking {
+        lockStatus = 0x6A86
+        unlock()
+
+        access.clearPin()
+        finishLocking()
+
+        assertTrue(scope.isActive)
+        unlock()
+    }
+
+    @Test
+    fun `a shorter idle time in the settings applies at once`() = runBlocking {
+        unlock()
+        pass(5.minutes)
+        assertTrue(access.pinCached.value)
+
+        settings.value = Settings(pinIdleMinutes = 5)
+        scheduler.runCurrent()
+
+        assertFalse(access.pinCached.value)
+    }
+
+    @Test
+    fun `the idle time in the settings applies from the start`() = runBlocking {
+        settings.value = Settings(pinIdleMinutes = 60)
+        scheduler.runCurrent()
+        unlock()
+
+        pass(59.minutes)
+        assertTrue(access.pinCached.value)
+        pass(90.seconds)
+        assertFalse(access.pinCached.value)
+    }
+
+    @Test
+    fun `busySince is null again after an error`() = runBlocking {
+        unlock()
+        var during: Instant? = null
+        val result = access.session.withUnlockedCard(emptySet(), PinPurpose.DECRYPT) { openPgpCard, _ ->
+            during = access.busySince.value
+            card.removed = true
+            openPgpCard.info()
+        }
+
+        assertEquals(CardUnavailable(CardUnavailableReason.REMOVED).err().ok(), result)
+        assertEquals(clock.now(), during)
+        assertNull(access.busySince.value)
+
+        assertEquals(CardUnavailable(CardUnavailableReason.REMOVED).err(), use().await())
+        assertNull(access.busySince.value)
+    }
+
+    @Test
+    fun `isPresent asks for nothing`() = runBlocking {
+        assertEquals(Unit.ok(), access.isPresent())
+        assertTrue(card.transmitted.none { it[1] == 0x20.toByte() })
+        connector.card = null
+        assertEquals(CardUnavailable(CardUnavailableReason.NO_CARD).err(), access.isPresent())
+        assertNull(access.prompt.value)
+    }
+
+    private companion object {
+        val testKey = TestKeys.rsa(bits = 1024)
+        val LOCK: ByteArray = "0020ff82".hexToByteArray()
+    }
+}

@@ -20,7 +20,7 @@ import java.math.BigInteger
 /**
  * A software OpenPGP card holding [key], for tests. It answers `SELECT`, `GET DATA 006E` and `00F9`, `VERIFY 82`,
  * `PSO:DECIPHER`, `INTERNAL AUTHENTICATE` and reading the public authentication key (RSA only). PIN verification lasts
- * until a wrong PIN, [close] or removal.
+ * until a wrong PIN, `VERIFY 82` with P1 = `FF`, [close] or removal. A real card may stay verified after [close].
  *
  * A wrong PIN is answered with `6982`, as a YubiKey does, or with `63Cx` if [wrongPinReportsRetries]. [kdfDo] is the
  * content of the KDF data object (`F9`), which is absent when null. PINs are compared unhashed whatever it says.
@@ -75,6 +75,7 @@ class SoftwareOpenPgpCard(
             "00ca006e" -> ResponseApdu(applicationRelatedData(), SW_OK)
             "00ca00f9" -> kdfDo?.let { ResponseApdu(it.copyOf(), SW_OK) } ?: status(SW_REFERENCED_DATA_NOT_FOUND)
             "00200082" -> verify(data)
+            "0020ff82" -> forgetPin(data)
             "002a8086" -> decipher(data)
             // Only P1 = 81, which reads the key. 80 would generate a new one, and no test should send it.
             "00478100" -> readPublicKey(data)
@@ -92,6 +93,13 @@ class SoftwareOpenPgpCard(
             wrongPinReportsRetries -> status(SW_WRONG_PIN_PREFIX or userPinRetriesLeft)
             else -> status(SW_SECURITY_STATUS_NOT_SATISFIED)
         }
+    }
+
+    /** VERIFY with P1 = `FF`, which takes no [data] and leaves the retries as they are. */
+    private fun forgetPin(data: ByteArray): ResponseApdu {
+        if (data.isNotEmpty()) return status(SW_WRONG_LENGTH)
+        pinVerified = false
+        return status(SW_OK)
     }
 
     /** [data] is `00 || ciphertext`, with the ciphertext as long as the modulus. */

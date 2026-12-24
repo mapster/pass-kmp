@@ -477,6 +477,25 @@ class CardSessionTest {
     }
 
     @Test
+    fun `cachedOnly uses a cached PIN, and is cancelled without one`() = runBlocking {
+        val pins = RecordingPinProvider("123456")
+        val cache = CachingPinProvider(pins, PinCachePolicy.UntilCleared)
+        val session = session(cache)
+        suspend fun runCachedOnly() =
+            session.withUnlockedCard(accepted, PinPurpose.DECRYPT, cachedOnly = true) { _, info -> info.serial }
+
+        assertEquals(PinEntryCancelled.err(), runCachedOnly())
+        assertTrue(events.isEmpty())
+
+        assertEquals("0000ABCD".ok(), session.run())
+        assertEquals("0000ABCD".ok(), runCachedOnly())
+
+        cache.clear()
+        assertEquals(PinEntryCancelled.err(), runCachedOnly())
+        assertEquals(1, pins.requests.size)
+    }
+
+    @Test
     fun `removing the card inside the block is REMOVED, and the transport is closed`() = runBlocking {
         val pins = RecordingPinProvider("123456")
 
