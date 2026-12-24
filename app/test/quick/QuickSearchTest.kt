@@ -159,7 +159,7 @@ class QuickSearchTest {
         val copier = EntryCopier(store, card, clipboard, usage, scope)
         val sync = StoreSync(store, card, settings, KnownHosts(paths.knownHosts))
         return QuickSearch(store, sync, copier, card, usage, settings, scope).also { model ->
-            scope.launch { model.copied.collect { copied += it.path } }
+            scope.launch { model.copied.collect { copied += it.entry.path } }
         }
     }
 
@@ -991,7 +991,7 @@ class QuickSearchTest {
         val collecting = scope.launch(Dispatchers.IO, CoroutineStart.UNDISPATCHED) {
             model.copied.collect {
                 goOn.await()
-                slow += it.path
+                slow += it.entry.path
             }
         }
         unlock()

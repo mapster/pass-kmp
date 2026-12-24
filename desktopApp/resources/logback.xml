@@ -1,12 +1,12 @@
 <!--
 Only to stderr. Below WARN, JGit and MINA SSHD log commands and packets. At WARN they log paths and what the server says,
-so everything that could forge a line, or control a terminal, is replaced.
+so everything that could forge a line, control a terminal, or turn the text around, is replaced.
 -->
 <configuration>
     <appender name="STDERR" class="ch.qos.logback.core.ConsoleAppender">
         <target>System.err</target>
         <encoder>
-            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %replace(%msg){'\p{Cntrl}', '?'}%n%replace(%ex){'[\p{Cntrl}&amp;&amp;[^\n\t]]', '?'}</pattern>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %replace(%msg){'[\p{Cc}\p{Cf}]', '?'}%n%replace(%ex){'[\p{Cc}\p{Cf}&amp;&amp;[^\n\t]]', '?'}</pattern>
         </encoder>
     </appender>
     <root level="WARN">

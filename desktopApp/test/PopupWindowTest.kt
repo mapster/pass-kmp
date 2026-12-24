@@ -235,4 +235,115 @@ class PopupWindowTest {
         until("${words[0]} is found") { isFound(words[0]) }
         assertNull(app.popup.waiting)
     }
+
+    /** Asks for it [delay] ms after [close], which is run on the UI thread, and types. Null is in the same event. */
+    private fun askAfterClosing(delay: Long?, word: String, close: () -> Unit) {
+        if (delay == null) {
+            app.ask { close(); app.popup.show() }
+        } else {
+            EventQueue.invokeAndWait(close)
+            Thread.sleep(delay)
+            app.ask { app.popup.show() }
+        }
+        type(word)
+        until("$word is found when asked for after $delay ms") { isFound(word) }
+    }
+
+    @Test
+    fun `asked for just after it closed, it takes typing`() {
+        start()
+        app.quick()
+        // At once comes last, as the window may never have gone then. The popup must still know that it has the focus,
+        // or a copy would wait for that.
+        for ([i, delay] in DELAYS.reversed().withIndex()) {
+            askAfterClosing(delay, words[i % words.size]) { app.popup.hide() }
+        }
+        key("Return")
+        enterPin()
+        until("it is closed") { !app.popup.isVisible }
+        assertEquals("password", paste())
+    }
+
+    @Test
+    fun `asked for just after it closed behind another window, it takes typing`() {
+        start()
+        app.quick()
+        openOtherWindow()
+        for ([i, delay] in DELAYS.withIndex()) {
+            focus("app_id=\"other\"")
+            until("the other window has the focus") { focusedApp() == "other" }
+            askAfterClosing(delay, words[i % words.size]) { app.popup.hide() }
+        }
+    }
+
+    @Test
+    fun `asked for just after a copy, it takes typing, and the copy is there`() {
+        start()
+        app.quick()
+        key("Return")
+        enterPin()
+        until("it is closed") { !app.popup.isVisible }
+
+        for ([i, delay] in DELAYS.filterNotNull().withIndex()) {
+            copyElsewhere()
+            app.quick()
+            key("Return")
+            val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (app.popup.isVisible) assertTrue(System.nanoTime() < end, "It isn't closed")
+            Thread.sleep(delay)
+            app.ask { app.popup.show() }
+            type(words[i])
+            until("${words[i]} is found when asked for after $delay ms") { isFound(words[i]) }
+            assertEquals("password", paste(), "After $delay ms")
+            EventQueue.invokeAndWait { app.popup.hide() }
+        }
+    }
+
+    @Test
+    fun `visible without the focus, it gets that when it is asked for`() {
+        start()
+        app.quick()
+        key("Return")
+        until("the PIN is asked for") { app.phase is QuickPhase.Pin }
+        openOtherWindow()
+        Thread.sleep(1500)
+        assertTrue(app.popup.isVisible)
+
+        app.quick()
+
+        type("123456")
+        key("Return")
+        until("it is closed") { !app.popup.isVisible }
+        assertEquals("password", paste())
+    }
+
+    @Test
+    fun `asked for while a copy waits for the focus, it copies again and is ready for a new search`() {
+        start()
+        copyElsewhere()
+        app.quick()
+        val card = app.slowCard()
+        key("Return")
+        enterPin()
+        openOtherWindow()
+        card.countDown()
+        until("the copy waits") { app.popup.waiting != null }
+        val clearsAt = assertNotNull(app.desktop.secrets?.clearsAt?.value)
+        assertEquals("other", paste())
+
+        app.quick()
+
+        assertNull(app.popup.waiting)
+        type(words[0])
+        until("${words[0]} is found") { isFound(words[0]) }
+        assertEquals("password", paste())
+        Thread.sleep(500)
+        assertTrue(app.popup.isVisible)
+        assertEquals(clearsAt, app.desktop.secrets?.clearsAt?.value)
+    }
+
+    private companion object {
+        /** In milliseconds. Null is at once. */
+        val DELAYS = listOf(null, 0L, 1L, 2L, 3L, 5L, 8L, 12L, 20L, 30L, 50L)
+    }
 }

@@ -102,9 +102,19 @@ internal class DesktopFixture(directory: Path, private val clipboard: () -> Desk
         val before = popup.showings
         ask()
         until("the popup is drawn") { popup.showings == before + times && popup.firstFrameAfter != null }
+        untilFocused()
+    }
+
+    /** Asks for the popup with [request], on the UI thread, and waits until it has the focus for good. */
+    fun ask(request: () -> Unit) {
+        java.awt.EventQueue.invokeAndWait(request)
+        untilFocused()
+    }
+
+    private fun untilFocused() {
         var since = System.nanoTime()
         until("the popup has the focus") {
-            if (!hasFocus("passkmp-quick")) since = System.nanoTime()
+            if (!popup.isVisible || !hasFocus("passkmp-quick")) since = System.nanoTime()
             System.nanoTime() - since > 100_000_000
         }
     }

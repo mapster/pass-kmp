@@ -131,7 +131,7 @@ class QuickSearchSyncTest {
         model.choose(EntryField.PASSWORD)
 
         // The server doesn't answer yet, and that holds up nothing.
-        assertEquals("personal/example.com", withTimeout(10.seconds) { copied.await() }.path)
+        assertEquals("personal/example.com", withTimeout(10.seconds) { copied.await() }.entry.path)
         withTimeout(10.seconds) { syncing.await() }
         assertEquals(false, model.back())
         release.countDown()

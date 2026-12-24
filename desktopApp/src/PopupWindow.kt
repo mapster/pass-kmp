@@ -26,13 +26,16 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.quick.Copied
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.quick.QuickSearch
 import no.rosbach.pass.app.text.forDisplay
@@ -54,13 +57,18 @@ import kotlin.time.TimeSource
  * When the window of [search] shows, and when it closes by itself. Everything here is for the UI thread, which [scope]
  * must run on.
  *
+ * Whatever it was doing, [show] ends with a window that has the focus. The window manager gives that to a window that
+ * appears. Asking for it leaves the popup without keys under Sway. So a window that is there without the focus, or is
+ * still on its way off the screen, is hidden for good and shown again, and once more if that didn't help.
+ *
  * It closes when something was copied, and when the focus has been gone for 300 ms while nothing goes on. A shorter
  * loss is common when it has just been shown.
  *
  * When [copiesNeedFocus], as under Sway, other programs only get what is copied while a window of the app has the
  * focus, and for a moment after. So it then closes only after that moment. When the user went to another window while
  * the copy waited for the card, it stays open and shows [waiting]. Once it has the focus, [clipboard] offers the text
- * again. The text is cleared in time all the same, and then this closes too.
+ * again, also when it was asked for by [show], and then it stays open for the new search. The text is cleared in time
+ * all the same, and then a popup that only waits closes too.
  */
 class Popup(
     val search: QuickSearch,
@@ -70,6 +78,9 @@ class Popup(
     private val scope: CoroutineScope,
 ) {
     private enum class Focus { NOT_YET, HERE, GONE }
+
+    /** Something copied from [entry]. The popup closes once others have it, unless there is a new search since. */
+    private data class Pending(val entry: EntryName, val closes: Boolean)
 
     var isVisible: Boolean by mutableStateOf(false)
         private set
@@ -88,56 +99,78 @@ class Popup(
         private set
 
     private var shownAt = TimeSource.Monotonic.markNow()
-    private var focus = Focus.NOT_YET
+    private val focus = MutableStateFlow(Focus.NOT_YET)
     private val isOnScreen = MutableStateFlow(false)
 
     /** What was copied, until other programs have it. */
-    private var copied: EntryName? = null
+    private var copied: Pending? = null
 
     /** Closes it later, after a copy or without the focus. */
     private var closing: Job? = null
 
-    /** Shows the window again once it is gone from the screen. */
-    private var reopening: Job? = null
-    private val isReopening: Boolean get() = reopening?.isActive == true
+    /** Gets the window on the screen with the focus. Null once it has that, or won't get it. */
+    private var presenting: Job? = null
 
     init {
         // At once, or a copy could be missed.
         scope.launch(start = CoroutineStart.UNDISPATCHED) { search.copied.collect(::onCopied) }
         scope.launch { search.state.collect { closeWithoutFocus() } }
-        scope.launch { secrets.clearsAt.collect { if (copied != null && secrets.clearsAt.value == null) hide() } }
+        scope.launch { secrets.clearsAt.collect { if (secrets.clearsAt.value == null) onCleared() } }
     }
 
-    /** Shows it with an empty search. When it is open behind another window, it comes back to the front. */
+    /** Shows it with an empty search and the focus. When it is open behind another window, it comes to the front. */
     fun show() {
         stopClosing()
-        copied = null
         // Before the window is there, so that the old search never shows.
         search.opened()
         waiting = null
         shownAt = TimeSource.Monotonic.markNow()
         firstFrameAfter = null
         showings++
-        if (isReopening) return
-        val wasLeft = isVisible && focus == Focus.GONE
-        if (wasLeft) {
-            // The window manager gives the focus to a window that appears. Asking for it leaves the popup without keys.
-            isVisible = false
-            focus = Focus.NOT_YET
-            reopening = scope.launch {
-                val _ = withTimeoutOrNull(1.seconds) { isOnScreen.first { !it } }
-                isVisible = true
-            }
-        } else {
-            if (!isVisible) focus = Focus.NOT_YET
-            isVisible = true
+        copied = copied?.copy(closes = false)
+        if (copied != null && focus.value == Focus.HERE) finishCopySoon()
+        // One that is there already sees that it was asked for again.
+        if (presenting == null) presenting = scope.launch { present() }
+    }
+
+    private suspend fun present() {
+        var request: Int
+        do {
+            request = showings
+            var triesLeft = 2
+            do {
+                if (!isVisible || focus.value != Focus.HERE) reappear()
+            } while (!keepsFocus() && --triesLeft > 0)
+        } while (showings != request)
+        presenting = null
+        if (focus.value != Focus.HERE) copied?.let { waitForFocus(it.entry) }
+        closeWithoutFocus()
+    }
+
+    private suspend fun reappear() {
+        isVisible = false
+        val _ = withTimeoutOrNull(1.seconds) { isOnScreen.first { !it } }
+        focus.value = Focus.NOT_YET
+        isVisible = true
+    }
+
+    /** Waits until it is clear whether the window has the focus. It can lose it and get it back when it appears. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun keepsFocus(): Boolean {
+        // The first one of a process takes its time.
+        isOnScreen.first { it }
+        val lasting = focus.mapLatest {
+            delay(if (it == Focus.HERE) HERE_FOR else LEFT_FOR)
+            it
         }
+        return withTimeoutOrNull(1.seconds) { lasting.first { it != Focus.NOT_YET } } == Focus.HERE
     }
 
     /** Closes it, and stops what goes on in it, since nobody would see that. */
     fun hide() {
         stopClosing()
-        reopening?.cancel()
+        presenting?.cancel()
+        presenting = null
         copied = null
         waiting = null
         isVisible = false
@@ -145,15 +178,17 @@ class Popup(
     }
 
     internal fun onFocusGained() {
-        focus = Focus.HERE
+        focus.value = Focus.HERE
         stopClosing()
         if (copied == null) return
-        if (clipboard.offerAgain()) closeAfterCopy() else hide()
+        if (clipboard.offerAgain()) finishCopySoon() else finishCopy()
     }
 
     internal fun onFocusLost() {
-        focus = Focus.GONE
-        copied?.let(::waitForFocus)
+        // The window from before it was hidden may still tell.
+        if (focus.value == Focus.NOT_YET) return
+        focus.value = Focus.GONE
+        copied?.let { waitForFocus(it.entry) }
         closeWithoutFocus()
     }
 
@@ -167,34 +202,51 @@ class Popup(
         LOG.debug("The popup was drawn after {}", time)
     }
 
-    private fun onCopied(name: EntryName) {
-        if (!isVisible && !isReopening) return
-        if (!copiesNeedFocus) return hide()
-        copied = name
-        if (focus == Focus.HERE) return closeAfterCopy()
-        waitForFocus(name)
+    private fun onCopied(copy: Copied) {
+        if (!isVisible && presenting == null) return
+        // Otherwise it was asked for between the copy and this.
+        val closes = copy.opening == search.openings.value
+        if (!copiesNeedFocus) return if (closes) hide() else Unit
+        copied = Pending(copy.entry, closes)
+        if (focus.value == Focus.HERE) finishCopySoon() else waitForFocus(copy.entry)
     }
 
     private fun waitForFocus(name: EntryName) {
         stopClosing()
         clipboard.hold()
+        // Otherwise the focus is on its way.
+        if (presenting != null) return
+        copied = Pending(name, closes = true)
         waiting = name
     }
 
-    private fun closeAfterCopy() = closeAfter(HAND_OVER)
+    private fun onCleared() {
+        if (copied != null) finishCopy()
+    }
+
+    /** Other programs have what was copied, or can't get it any more. */
+    private fun finishCopy() {
+        val closes = copied?.closes == true
+        copied = null
+        if (closes) hide()
+    }
+
+    private fun finishCopySoon() = later(HAND_OVER, ::finishCopy)
 
     private fun closeWithoutFocus() {
         if (copied != null) return
-        val isLeft = isVisible && focus == Focus.GONE && search.state.value.phase == QuickPhase.Searching
-        if (!isLeft) stopClosing() else if (closing == null) closeAfter(LEFT_FOR)
+        val isLeft = isVisible && presenting == null && focus.value == Focus.GONE &&
+            search.state.value.phase == QuickPhase.Searching
+        if (!isLeft) stopClosing() else if (closing == null) later(LEFT_FOR, ::hide)
     }
 
-    private fun closeAfter(time: Duration) {
+    private fun later(time: Duration, block: () -> Unit) {
         stopClosing()
         // When this is cancelled, it doesn't go on after the delay, even if that was over.
         closing = scope.launch {
             delay(time)
-            hide()
+            closing = null
+            block()
         }
     }
 
@@ -207,6 +259,9 @@ class Popup(
         val LOG = LoggerFactory.getLogger(Popup::class.java)
 
         val LEFT_FOR = 300.milliseconds
+
+        /** Longer than it takes to hear that another window had just taken the focus. */
+        val HERE_FOR = 100.milliseconds
 
         /**
          * Sway asks for the types of what was copied before it passes it on, and drops it if the focus is gone by then.
@@ -263,8 +318,8 @@ internal fun PopupWindow(popup: Popup) {
             val waiting = popup.waiting
             if (waiting != null) Waiting(waiting) else QuickPopup(popup.search, popup::hide, field)
         }
-        LaunchedEffect(popup.showings) {
-            if (popup.showings == 0) return@LaunchedEffect
+        LaunchedEffect(popup.showings, popup.isVisible) {
+            if (!popup.isVisible) return@LaunchedEffect
             state.position = CENTER
             // The second one starts when the first has been drawn.
             repeat(2) { withFrameNanos {} }

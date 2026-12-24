@@ -71,10 +71,10 @@ class QuickSearch(
     val openings: StateFlow<Int> = mutableOpenings.asStateFlow()
 
     // Never full, so that telling about a copy neither waits for a slow collector nor can be cancelled.
-    private val mutableCopied = MutableSharedFlow<EntryName>(extraBufferCapacity = Int.MAX_VALUE)
+    private val mutableCopied = MutableSharedFlow<Copied>(extraBufferCapacity = Int.MAX_VALUE)
 
-    /** Emits when an entry was copied and the popup should close. */
-    val copied: SharedFlow<EntryName> = mutableCopied.asSharedFlow()
+    /** Emits when an entry was copied and the popup should close, unless it was [opened] again since. */
+    val copied: SharedFlow<Copied> = mutableCopied.asSharedFlow()
 
     /** Whether the PIN is remembered. */
     val pinCached: StateFlow<Boolean> get() = card.pinCached
@@ -216,7 +216,7 @@ class QuickSearch(
         }
 
         override fun onSuccess() {
-            check(mutableCopied.tryEmit(checkNotNull(entry)))
+            check(mutableCopied.tryEmit(Copied(checkNotNull(entry), mutableOpenings.value)))
             // On its own, so that nothing which stops a copy stops this.
             scope.launch { sync.inBackground() }
         }
@@ -299,6 +299,9 @@ class QuickSearch(
         }
     }
 }
+
+/** That something was copied from [entry], when [QuickSearch.openings] was [opening]. */
+data class Copied(val entry: EntryName, val opening: Int)
 
 /**
  * What the popup shows. [selected] is an index in [hits], or 0 when there are none. [profile] is the one that [hits]

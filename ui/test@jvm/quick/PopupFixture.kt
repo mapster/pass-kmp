@@ -135,7 +135,7 @@ internal class PopupFixture(
         val sync = StoreSync(store, card, settings, knownHosts)
         model = QuickSearch(store, sync, copier, card, usage, settings, scope)
         main = MainModel(store, sync, Browser(store, copier, card, scope), settings, card, secrets, scope)
-        val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) { model.copied.collect { copied += it.path } }
+        val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) { model.copied.collect { copied += it.entry.path } }
     }
 
     /** By hand, so that nothing reads the git config of whoever runs this. It has one commit, with no files. */
