@@ -8,6 +8,7 @@ import no.rosbach.pass.cardsim.TestKey
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.SyncError
 import no.rosbach.pass.core.map
+import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.ConflictSide
 import no.rosbach.pass.core.sync.ConflictVersion
 import no.rosbach.pass.core.sync.ConflictedFile
@@ -57,7 +58,7 @@ internal class TestDevice(directory: Path, name: String, server: GitTestServer, 
     private val access: GitAccess = runBlocking {
         val identity = CardSshIdentity.read(session).throwIfError()
         val credentials = object : GitCredentialProvider {
-            override fun sshSigners(remote: RemoteUrl) = listOf(CardSshSigner(session, identity))
+            override fun sshSigners(remote: RemoteUrl) = listOf(CardSshSigner(session, identity)).ok()
         }
         val hosts = KnownHosts(directory.resolve("$name-hosts"))
         hosts.trust(server.hostKey("ssh-ed25519")).throwIfError()

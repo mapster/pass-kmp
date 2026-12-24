@@ -97,6 +97,19 @@ class CardSshSignerTest {
     }
 
     @Test
+    fun `each signature asks whether the user may be asked for the PIN`() = runBlocking {
+        var mayPrompt = true
+        val signer = CardSshSigner(session, identity()) { mayPrompt }
+
+        for (may in listOf(true, false, true)) {
+            mayPrompt = may
+            val _ = signer.sign(data, SshSignatureAlgorithm.RSA_SHA2_512).throwIfError()
+        }
+
+        assertEquals(listOf(false, true, false), pins.requests.map { it.cachedOnly })
+    }
+
+    @Test
     fun `a signature without its leading zeros is padded to the modulus length`() = runBlocking {
         val short = ByteArray(254) { 0x55 }
 

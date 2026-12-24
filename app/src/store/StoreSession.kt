@@ -1,0 +1,219 @@
+package no.rosbach.pass.app.store
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import no.rosbach.pass.app.AppPaths
+import no.rosbach.pass.app.Settings
+import no.rosbach.pass.app.SettingsFile
+import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.PassService
+import no.rosbach.pass.core.PasswordStore
+import no.rosbach.pass.core.StoreListing
+import no.rosbach.pass.core.crypto.Fingerprint
+import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.GitIoFailure
+import no.rosbach.pass.core.errors.OpenError
+import no.rosbach.pass.core.errors.StoreIoFailure
+import no.rosbach.pass.core.ifError
+import no.rosbach.pass.core.map
+import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.sync.NoHistory
+import no.rosbach.pass.core.sync.SyncService
+import no.rosbach.pass.crypto.CardSession
+import no.rosbach.pass.crypto.PassCrypto
+import no.rosbach.pass.crypto.keys.KeyInspector
+import no.rosbach.pass.crypto.keys.PublicKeyring
+import no.rosbach.pass.crypto.keys.SubkeyUsage
+import no.rosbach.pass.git.CommitIdentity
+import no.rosbach.pass.git.GitCredentialProvider
+import no.rosbach.pass.git.GitStoreRepository
+import no.rosbach.pass.git.RemoteUrl
+import no.rosbach.pass.git.ssh.CardSshIdentity
+import no.rosbach.pass.git.ssh.CardSshSigner
+import no.rosbach.pass.git.ssh.KnownHosts
+import no.rosbach.pass.git.ssh.SshSigner
+import no.rosbach.pass.git.transport.GitAccess
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
+
+/**
+ * The user's store while the app runs: its entries, its keys, and the sync of it. Can be used from several threads.
+ *
+ * Reading passwords needs no git. When the store can't be opened as a repository, [sync] is null, [syncProblem] says
+ * why, and [passwords] has no history. The first of the trusted keys that has a usable user ID makes the commits, but
+ * the key on the card goes before the others. That is decided when the store is opened.
+ */
+class StoreSession private constructor(
+    private val store: PasswordStore,
+    private val settings: SettingsFile,
+    private val session: CardSession,
+    private val credentials: CardCredentials,
+    opened: Outcome<GitStoreRepository, OpenError>,
+    private val clock: Clock,
+) : AutoCloseable {
+    /** The clone, or null as [sync] is. */
+    internal val repository: GitStoreRepository? = opened.valueOrNull()
+
+    // Without keys until they are loaded. That is enough for reading, which takes the card's key.
+    private val crypto = ReloadingCrypto(passCrypto(PublicKeyring.of(), settings.current.value.trusted()))
+
+    val passwords: PassService = PassService(store, crypto, repository ?: NoHistory, clock)
+
+    /** Null when [syncProblem] says why. */
+    val sync: SyncService? = repository?.let { SyncService(it, clock) }
+
+    val syncProblem: OpenError? = opened.errorOrNull()
+
+    private val mutableListing = MutableStateFlow(StoreListing(emptyList(), emptyList()))
+    private val mutableProfiles = MutableStateFlow(emptyList<String>())
+    private val mutableKeyWarnings = MutableStateFlow(emptyList<KeyWarning>())
+
+    /** The entries as of the last [refresh]. */
+    val listing: StateFlow<StoreListing> = mutableListing.asStateFlow()
+
+    /** The top-level folders with entries in them, sorted as the entries are. */
+    val profiles: StateFlow<List<String>> = mutableProfiles.asStateFlow()
+
+    /** What is wrong with the keys of the recipients in the store, as of the last [refresh]. Most urgent first. */
+    val keyWarnings: StateFlow<List<KeyWarning>> = mutableKeyWarnings.asStateFlow()
+
+    /**
+     * Whether logging in to the remote may ask the user for the PIN. When not, and none is cached, a sync that needs it
+     * ends with `PinEntryCancelled`. It is looked at when the server wants the signature, so it is for every sync that
+     * runs then: whoever changes it must see to that there is only one.
+     */
+    internal var syncMayPrompt: Boolean by credentials::mayPrompt
+
+    /** Held by a [refresh], so that an older one can't replace what a newer one found. */
+    private val refreshing = Mutex()
+    private val closed = AtomicBoolean()
+
+    /**
+     * Lists the entries again, and reads the key files again. [Settings.trustedKeys] and [Settings.expiryWarningDays]
+     * count from here on. Call it after a sync, after changing those settings, and now and then, as keys expire.
+     *
+     * A key file that is damaged is left out. When the store can't be listed, nothing changes. When only the key files
+     * can't be read, the result is an error too, but just the keys stay as they were.
+     */
+    suspend fun refresh(): Outcome<Unit, StoreIoFailure> = refreshing.withLock {
+        withContext(Dispatchers.IO) {
+            list().ifError { return@withContext it.err() }
+            loadKeys()
+        }
+    }
+
+    private fun list(): Outcome<Unit, StoreIoFailure> {
+        val found = store.list().ifError { return it.err() }
+        mutableListing.value = found
+        mutableProfiles.value = found.names.filter { it.parent != null }.map { it.segments.first() }.distinct()
+        return Unit.ok()
+    }
+
+    /** Loads the keys if it can, and looks at the health of those it has in any case. Call it after [list]. */
+    private fun loadKeys(): Outcome<Unit, StoreIoFailure> {
+        val now = settings.current.value
+        val trusted = now.trusted()
+        val loaded = store.publicKeyFiles().map { crypto.current = passCrypto(PublicKeyring.load(it), trusted) }
+        val health = crypto.keyHealth(recipients(), clock.now(), now.expiryWarningDays.days)
+        mutableKeyWarnings.value = keyWarnings(health, trusted)
+        return loaded
+    }
+
+    /**
+     * Everyone in the `.gpg-id` files. When one of those, or any folder, can't be read, it is everyone that the entries
+     * we know of are for, so that one bad folder doesn't hide that a key has expired.
+     */
+    private fun recipients(): List<String> = store.allRecipientSets()
+        .ifError { listing.value.names.mapNotNull { name -> store.recipientsFor(name).valueOrNull() } }
+        .flatten().distinct()
+
+    private fun passCrypto(keyring: PublicKeyring, trusted: Set<Fingerprint>) =
+        PassCrypto(keyring, trusted, session, clock)
+
+    /**
+     * Closes the repository. Stop what uses this first, such as a running sync: nothing may use it after that. Closing
+     * it again does nothing.
+     */
+    override fun close() {
+        if (closed.compareAndSet(false, true)) repository?.close()
+    }
+
+    companion object {
+        private val NO_USER_ID = CommitIdentity("passkmp", "passkmp@localhost")
+
+        /**
+         * Opens the clone in [AppPaths.store]. Reading works even when it can't be opened as a repository, or its key
+         * files can't be read. It is only an error when the directory can't be read.
+         *
+         * [knownHosts] is the one instance for [AppPaths.knownHosts] in the app. The card's SSH key is taken from
+         * [settings] each time a sync connects, so it can be changed, and a sync without a valid one is `GitIoFailure`.
+         */
+        suspend fun open(
+            paths: AppPaths,
+            settings: SettingsFile,
+            card: CardAccess,
+            knownHosts: KnownHosts,
+            clock: Clock = Clock.System,
+        ): Outcome<StoreSession, StoreIoFailure> =
+            // Not cancellable, or a repository could be left open without anyone having been given it.
+            withContext(NonCancellable) {
+                withContext(Dispatchers.IO) {
+                    val store = PasswordStore(paths.store)
+                    val credentials = CardCredentials(settings, card.session)
+                    val access = GitAccess(credentials, knownHosts)
+                    val opened = GitStoreRepository.open(paths.store, committer(store, settings.current.value), access)
+                    val session = StoreSession(store, settings, card.session, credentials, opened, clock)
+                    session.list().ifError {
+                        session.close()
+                        return@withContext it.err()
+                    }
+                    // Without its key files, a store can still be read. The warnings say that the keys are missing.
+                    val _ = session.loadKeys()
+                    session.ok()
+                }
+            }
+
+        /** Who makes the commits, see the class. */
+        private fun committer(store: PasswordStore, settings: Settings): CommitIdentity {
+            val keyring = PublicKeyring.load(store.publicKeyFiles().ifError { emptyList() })
+            val onCard = settings.cardIdentity?.let(CardSshIdentity::parse)?.fingerprint
+            return settings.trustedKeys.mapNotNull(keyring::resolve)
+                .sortedByDescending { ring ->
+                    KeyInspector.subkeys(ring, SubkeyUsage.AUTHENTICATION)
+                        .any { Fingerprint.of(it.key.fingerprint) == onCard }
+                }
+                .firstNotNullOfOrNull { KeyInspector.primaryUserId(it)?.let(CommitIdentity::fromUserId) }
+                ?: NO_USER_ID
+        }
+    }
+}
+
+/** Logs in with the card's key that is in the settings at that moment. */
+private class CardCredentials(private val settings: SettingsFile, private val session: CardSession) :
+    GitCredentialProvider {
+    /** See [StoreSession.syncMayPrompt]. */
+    @Volatile
+    var mayPrompt: Boolean = true
+
+    override fun sshSigners(remote: RemoteUrl): Outcome<List<SshSigner>, GitIoFailure> {
+        val line = settings.current.value.cardIdentity
+            ?: return GitIoFailure("log in", "no card has been chosen in the settings").err()
+        val identity = CardSshIdentity.parse(line)
+            ?: return GitIoFailure("log in", "the card's SSH key in the settings is not valid").err()
+        return listOf(CardSshSigner(session, identity) { mayPrompt }).ok()
+    }
+}
+
+private fun Settings.trusted(): Set<Fingerprint> = trustedKeys.map(::Fingerprint).toSet()
+
+private fun <T : Any> Outcome<T, *>.valueOrNull(): T? = (this as? Outcome.Ok)?.value
+
+private fun <E : Any> Outcome<*, E>.errorOrNull(): E? = (this as? Outcome.Err)?.error

@@ -2,6 +2,7 @@ package no.rosbach.pass.git
 
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.UnsupportedRemote
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
@@ -10,8 +11,11 @@ import java.net.URLDecoder
 
 /** Provides the keys to log in to a remote with. */
 interface GitCredentialProvider {
-    /** The signers for [remote], offered to the server in order. */
-    fun sshSigners(remote: RemoteUrl): List<SshSigner>
+    /**
+     * The signers for [remote], offered to the server in order. Asked once for each connection. An error ends the
+     * attempt before anything is sent.
+     */
+    fun sshSigners(remote: RemoteUrl): Outcome<List<SshSigner>, GitIoFailure>
 }
 
 /**

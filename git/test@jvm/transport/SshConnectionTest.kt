@@ -79,7 +79,7 @@ class SshConnectionTest {
     })
     private val identity = runBlocking { CardSshIdentity.read(session).throwIfError() }
     private val credentials = object : GitCredentialProvider {
-        override fun sshSigners(remote: RemoteUrl) = listOf(CardSshSigner(session, identity))
+        override fun sshSigners(remote: RemoteUrl) = listOf(CardSshSigner(session, identity)).ok()
     }
     private val knownHosts by lazy { KnownHosts(directory.resolve("known_hosts")) }
     private lateinit var server: GitTestServer
@@ -342,7 +342,7 @@ class SshConnectionTest {
 
     @Test
     fun `signature algorithms other than rsa-sha2 are refused`() {
-        val agent = SignerAgent(credentials.sshSigners(server.remote), Job()) { }
+        val agent = SignerAgent(credentials.sshSigners(server.remote).throwIfError(), Job()) { }
         val key = agent.identities.single().key
 
         for (algorithm in listOf("ssh-rsa", "ssh-ed25519", null)) {

@@ -180,7 +180,7 @@ class GitSyncTest {
                 val session = CardSession(first.connector, object : PinProvider {
                     override suspend fun requestPin(request: PinRequest) = rightPin()
                 })
-                listOf(CardSshSigner(session, CardSshIdentity.read(session).throwIfError()))
+                listOf(CardSshSigner(session, CardSshIdentity.read(session).throwIfError())).ok()
             }
         }
         first.store.close()

@@ -137,7 +137,7 @@ class StoreSyncEndToEndTest {
         private fun access(): GitAccess {
             val identity = checkNotNull(CardSshIdentity.parse(identityFile.readText()))
             val credentials = object : GitCredentialProvider {
-                override fun sshSigners(remote: RemoteUrl) = listOf(CardSshSigner(session, identity))
+                override fun sshSigners(remote: RemoteUrl) = listOf(CardSshSigner(session, identity)).ok()
             }
             return GitAccess(credentials, hosts)
         }

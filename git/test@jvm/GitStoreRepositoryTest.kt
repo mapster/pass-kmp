@@ -19,6 +19,7 @@ import no.rosbach.pass.core.errors.UnknownHostKey
 import no.rosbach.pass.core.errors.UnrepresentableNames
 import no.rosbach.pass.core.errors.UnsupportedRemote
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.sync.SyncResult.Synced
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.git.ssh.KnownHosts
 import no.rosbach.pass.git.ssh.SshPublicKey
@@ -48,6 +49,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.KeyPairGenerator
 import java.security.Signature
@@ -55,6 +57,7 @@ import java.security.interfaces.RSAPublicKey
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.path.appendText
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createDirectory
@@ -86,8 +89,12 @@ class GitStoreRepositoryTest {
 
     private val identity = CommitIdentity("pass-kmp test", "test@example.invalid")
     private val credentials = object : GitCredentialProvider {
-        override fun sshSigners(remote: RemoteUrl) = listOf(softwareSigner)
+        override fun sshSigners(remote: RemoteUrl) = signers
     }
+
+    /** What there is to log in with. */
+    @Volatile
+    private var signers: Outcome<List<SshSigner>, GitIoFailure> = listOf(softwareSigner).ok()
     private val access by lazy { GitAccess(credentials, KnownHosts(directory.resolve("known_hosts"))) }
 
     /** The only thing in [parent], when there is one. */
@@ -923,6 +930,7 @@ class GitStoreRepositoryTest {
             }
             for (name in listOf("fsyncObjectFiles", "fsyncRefFiles")) repository.config.unset("core", null, name)
             repository.config.unset("fetch", null, "autogc")
+            repository.config.unset("gc", null, "autoDetach")
             repository.config.unset("commit", null, "gpgsign")
             repository.config.setString("remote", "origin", "fetch", "+refs/heads/*:refs/remotes/origin/*")
             repository.config.setString("test", null, "key", "kept")
@@ -939,6 +947,7 @@ class GitStoreRepositoryTest {
             }
             assertEquals("false", repository.config.getString("commit", null, "gpgsign"))
             assertEquals("false", repository.config.getString("fetch", null, "autogc"))
+            assertEquals("false", repository.config.getString("gc", null, "autoDetach"))
             assertEquals("kept", repository.config.getString("test", null, "key"))
             assertEquals(
                 listOf("refs/heads/main:refs/remotes/origin/main"),
@@ -961,7 +970,7 @@ class GitStoreRepositoryTest {
         server.repository.commitFiles("main", file("example.com.gpg", "entry"))
         clone().close()
         val locks = listOf(
-            "index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "refs/heads/main.lock",
+            "index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "gc.pid", "refs/heads/main.lock",
             "refs/remotes/origin/main.lock",
         ).map { target.resolve(".git/$it").createFile() }
 
@@ -1021,6 +1030,138 @@ class GitStoreRepositoryTest {
         }
 
         assertIs<UnsupportedRemote>(assertIs<Outcome.Err<*>>(open()).error)
+    }
+
+    @Test
+    fun `without anything to log in with, a sync is that error and the commit stays local`() = runBlocking {
+        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
+        clone().use { store ->
+            target.resolve("example.com.gpg").writeText("edited")
+            val error = GitIoFailure("log in", "no key")
+            signers = error.err()
+
+            assertEquals(error.err(), store.sync())
+            assertEquals(1.ok(), store.unpushedCommits())
+        }
+    }
+
+    /** The clone after its [remote commits][GitTestServer] came in packs of their own, of which few are too many. */
+    private suspend fun cloneWithPacks(): GitStoreRepository {
+        server.repository.commitFiles("main", file("0.gpg", "0"))
+        clone().close()
+        inspect {
+            repository.config.setInt("gc", null, "autoPackLimit", 1)
+            repository.config.save()
+        }
+        val store = open().throwIfError()
+        for (count in 1..3) {
+            val files = (0..count).map { file("$it.gpg", "$it") }
+            server.repository.commitFiles("main", *files.toTypedArray())
+            assertEquals(Synced(pulled = 1, pushed = 0).ok(), store.sync())
+        }
+        assertEquals(4, packs().size)
+        return store
+    }
+
+    private fun packs(): List<String> =
+        target.resolve(".git/objects/pack").listDirectoryEntries("*.pack").map { it.name }.sorted()
+
+    /** Makes everything in the object database older than any of the ages at which git deletes something. */
+    private fun ageObjects() {
+        val longAgo = FileTime.from(java.time.Instant.now().minus(java.time.Duration.ofDays(60)))
+        val files = Files.walk(target.resolve(".git/objects")).use { it.toList() }
+        for (file in files) if (Files.isRegularFile(file)) Files.setLastModifiedTime(file, longAgo)
+    }
+
+    @Test
+    fun `after many syncs the packs become one, and every commit is still there`() = runBlocking {
+        cloneWithPacks().use { store ->
+            target.resolve("mine.gpg").writeText("mine")
+            store.commit("Not pushed")
+            val commits = inspect { commits().map { it.name } }
+            ageObjects()
+
+            assertEquals(Unit.ok(), store.tidy())
+
+            assertEquals(1, packs().size)
+            assertEquals(5, commits.size)
+            assertEquals(commits, inspect { commits().map { it.name } })
+            assertEquals("mine", inspect { repository.blob("mine.gpg").decodeToString() })
+            assertClean()
+            assertEquals(Synced(pulled = 0, pushed = 1).ok(), store.sync())
+        }
+    }
+
+    @Test
+    fun `tidying when little has piled up does nothing`() = runBlocking {
+        server.repository.commitFiles("main", file("0.gpg", "0"))
+        clone().use { store ->
+            server.repository.commitFiles("main", file("1.gpg", "1"))
+            assertEquals(Synced(pulled = 1, pushed = 0).ok(), store.sync())
+            ageObjects()
+            val before = packs()
+
+            assertEquals(Unit.ok(), store.tidy())
+
+            assertEquals(2, before.size)
+            assertEquals(before, packs())
+        }
+    }
+
+    @Test
+    fun `an interrupted integration survives it`() = runBlocking {
+        cloneWithPacks().use { store ->
+            // As if the last three commits had been fetched, and nothing but the interrupted integration knew them.
+            val [tip, first, garbage] = inspect {
+                val [tip, _, _, first] = commits()
+                for (ref in listOf("HEAD", "refs/remotes/origin/main")) {
+                    val _ = repository.updateRef(ref).apply {
+                        setNewObjectId(first)
+                        isForceUpdate = true
+                    }.update()
+                }
+                replaceIndex(repository, first.tree)
+                InterruptedIntegration(repository, caseInsensitive = false).begin(tip)
+                val garbage = repository.newObjectInserter().use { inserter ->
+                    inserter.insert(Constants.OBJ_BLOB, "garbage".encodeToByteArray()).also { inserter.flush() }
+                }
+                Triple(tip.id, first.id, garbage)
+            }
+            for (count in 1..3) target.resolve("$count.gpg").deleteExisting()
+            target.resolve(".git/logs").toFile().deleteRecursively()
+            ageObjects()
+
+            // Something that keeps it from being finished first.
+            withPermissions(target, "--x------") { assertEquals(Unit.ok(), runBlocking { store.tidy() }) }
+
+            inspect {
+                assertEquals(first, repository.resolve("HEAD"))
+                assertEquals(tip, repository.exactRef("refs/passkmp/integrating")?.objectId)
+                assertFalse(repository.objectDatabase.has(garbage), "nothing was deleted")
+            }
+            store.commit("Nothing new")
+            assertEquals("3", target.resolve("3.gpg").readText())
+            assertEquals(tip, inspect { repository.resolve("HEAD") })
+            assertClean()
+        }
+    }
+
+    @Test
+    fun `while a sync runs, tidying leaves everything and doesn't wait`() = runBlocking {
+        cloneWithPacks().use { store ->
+            ageObjects()
+            val before = packs()
+            val during = AtomicReference<Pair<Outcome<Unit, GitIoFailure>, List<String>>>()
+            server.beforeCommand = {
+                during.set(runBlocking { withTimeout(5.seconds) { store.tidy() } } to packs())
+            }
+
+            assertEquals(Synced(pulled = 0, pushed = 0).ok(), store.sync())
+
+            assertEquals(Unit.ok() to before, during.get())
+            assertEquals(Unit.ok(), store.tidy())
+            assertEquals(1, packs().size)
+        }
     }
 
     private companion object {

@@ -14,8 +14,15 @@ import java.security.MessageDigest
 /**
  * Signs with the authentication key of the card that [identity] was read from. Any other card is `NoMatchingKey`, before
  * the PIN is sent to it. An expired key still signs, since expiry means nothing to SSH.
+ *
+ * [mayPrompt] is called for each signature. When it says no, the user isn't asked for the PIN: without a cached one, the
+ * result is `PinEntryCancelled`.
  */
-class CardSshSigner(private val session: CardSession, private val identity: CardSshIdentity) : SshSigner {
+class CardSshSigner(
+    private val session: CardSession,
+    private val identity: CardSshIdentity,
+    private val mayPrompt: () -> Boolean = { true },
+) : SshSigner {
     /** The key ID of a v4 key: the last 8 bytes of its fingerprint. */
     private val keyId: Long = identity.fingerprint.hex.takeLast(16).hexToLong()
     private val modulusBytes: Int =
@@ -26,7 +33,9 @@ class CardSshSigner(private val session: CardSession, private val identity: Card
     override suspend fun sign(data: ByteArray, algorithm: SshSignatureAlgorithm): Outcome<ByteArray, CardFailure> {
         val digestInfo = digestInfo(data, algorithm)
         return session
-            .withUnlockedCard(setOf(keyId), PinPurpose.AUTHENTICATE) { card, _ -> card.internalAuthenticate(digestInfo) }
+            .withUnlockedCard(setOf(keyId), PinPurpose.AUTHENTICATE, cachedOnly = !mayPrompt()) { card, _ ->
+                card.internalAuthenticate(digestInfo)
+            }
             .ifError { return it.err() }
             .andThen(::padded)
     }

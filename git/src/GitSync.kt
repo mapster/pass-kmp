@@ -56,6 +56,16 @@ internal class GitSync(
     suspend fun resolve(choices: Map<ConflictedFile, ConflictSide>): Outcome<SyncResult, SyncError> =
         run(Resolution(choices))
 
+    /** Runs [block] while no sync does, or returns null at once when one is running. */
+    suspend fun <T : Any> unlessRunning(block: suspend () -> T): T? {
+        if (!mutex.tryLock()) return null
+        return try {
+            block()
+        } finally {
+            mutex.unlock()
+        }
+    }
+
     /** What is in conflict with what the remote had last. */
     fun conflicts(): Outcome<List<ConflictedFile>, GitIoFailure> {
         val remoteTip = git("conflicts") { repository.resolve(trackingRef) }.ifError { return it.err() }

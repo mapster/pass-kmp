@@ -15,6 +15,7 @@ import no.rosbach.pass.core.errors.RemoteRejected
 import no.rosbach.pass.core.errors.UnknownHostKey
 import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.ifError
+import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.SyncResult.Synced
 import no.rosbach.pass.crypto.CardSession
 import no.rosbach.pass.crypto.PassCrypto
@@ -100,7 +101,7 @@ class GitHardwareTest {
         assertContains(authenticationKeys, identity.fingerprint, "The card's key isn't the [A] subkey of the test key")
 
         val credentials = object : GitCredentialProvider {
-            override fun sshSigners(remote: RemoteUrl) = listOf(CardSshSigner(session, identity))
+            override fun sshSigners(remote: RemoteUrl) = listOf(CardSshSigner(session, identity)).ok()
         }
         val access = GitAccess(credentials, KnownHosts(directory.resolve("known_hosts")))
         val crypto = PassCrypto(keyring, setOf(recipient), session)

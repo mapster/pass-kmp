@@ -114,7 +114,7 @@ internal suspend fun <T> withSshConnection(
     block: suspend (TransportConfigCallback) -> T,
 ): Outcome<T, RemoteError> {
     GitEnvironment.install()
-    val signers = access.credentials.sshSigners(remote)
+    val signers = access.credentials.sshSigners(remote).ifError { return it.err() }
     return withContext(Dispatchers.IO) {
         val connection = SshConnection(remote, access, signers, coroutineContext.job)
         // Undispatched, so that it is in place even when the caller is cancelled right now.

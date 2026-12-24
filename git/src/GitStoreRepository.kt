@@ -30,6 +30,7 @@ import no.rosbach.pass.git.transport.withSshConnection
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.dircache.DirCacheCheckout
 import org.eclipse.jgit.lib.Constants
+import org.eclipse.jgit.lib.NullProgressMonitor
 import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.Ref
 import org.eclipse.jgit.lib.RefUpdate
@@ -106,6 +107,30 @@ class GitStoreRepository private constructor(
     override fun unpushedCommits(): Outcome<Int, GitIoFailure> = git("unpushed commits") {
         countCommits(repository, repository.resolve(Constants.HEAD), repository.resolve(trackingRef(branch)))
     }
+
+    /**
+     * Packs what has piled up, when it is worth it, inside [exclusive]. Deletes nothing that a branch still has.
+     *
+     * This is JGit's automatic gc. It does nothing until there are more than about 50 packs, of which each sync that
+     * pulls something adds one, or 6700 loose objects. Then it packs everything that a ref or its log leads to, and
+     * deletes the packs and loose objects that this replaces. What nothing leads to is only deleted when it is more
+     * than two weeks old: gc takes it out of the old packs as new loose objects, whose age starts then.
+     *
+     * What must survive:
+     * - An interrupted integration is finished first, by [exclusive]. When that fails, its commits are kept by the ref
+     *   that [InterruptedIntegration] has under `refs/`, which counts as much as a branch. The ref itself may move to
+     *   `packed-refs`, where it is found too.
+     * - What a fetch has written has no ref until the fetch ends. Its pack is safe even so: it has a `.keep` file until
+     *   then, and gc deletes no pack younger than an hour. But a fetch can also find that it has a commit already, left
+     *   from an attempt that was cut off weeks ago, just as gc deletes that. Gc and a fetch can also want the same
+     *   ref's lock. So while a sync runs, this does nothing, and leaves it to the next time.
+     */
+    suspend fun tidy(): Outcome<Unit, GitIoFailure> = sync.unlessRunning {
+        exclusive {
+            // In this thread, as the settings say.
+            git("tidy") { readingTrees { repository.autoGC(NullProgressMonitor.INSTANCE) } }
+        }
+    } ?: Unit.ok()
 
     override fun close() = repository.close()
 
@@ -354,14 +379,17 @@ class GitStoreRepository private constructor(
             )
         }
 
-        /** Git locks a file by creating `<file>.lock`. No one else uses the clone, so any lock is from a crash. */
+        /**
+         * Git locks a file by creating `<file>.lock`, and gc makes `gc.pid`, which stops the next one for 12 hours. No
+         * one else uses the clone, so any lock is from a crash.
+         */
         private fun removeLocks(directory: Path) {
             val gitDirectory = directory.resolve(Constants.DOT_GIT)
             val inside = Files.list(gitDirectory).use { it.toList() }
             val refs = Files.walk(gitDirectory.resolve("refs")).use { it.toList() }
             for (file in inside + refs) {
-                val isLock = file.name.endsWith(".lock") && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
-                if (isLock) Files.delete(file)
+                val isLock = file.name.endsWith(".lock") || file == gitDirectory.resolve("gc.pid")
+                if (isLock && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) Files.delete(file)
             }
         }
 
@@ -424,7 +452,7 @@ class GitStoreRepository private constructor(
         /**
          * With `core.filemode`, JGit would start `sh`. The index isn't covered by a setting, see [commitAll]. With
          * `fetch.autogc`, JGit would collect garbage outside [exclusive]. `gc.auto` wouldn't stop that when there are
-         * many packs.
+         * many packs. With `gc.autoDetach`, [tidy] would do its work on another thread, after [exclusive] has ended.
          */
         private val SETTINGS = mapOf(
             ("core" to "autocrlf") to false,
@@ -434,6 +462,7 @@ class GitStoreRepository private constructor(
             ("core" to "fsyncRefFiles") to true,
             ("commit" to "gpgsign") to false,
             ("fetch" to "autogc") to false,
+            ("gc" to "autoDetach") to false,
         )
 
         /** These take precedence over any `.gitattributes`. Entries are binary, also when armored. */
