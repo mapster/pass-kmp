@@ -33,6 +33,10 @@ in `ui` takes about 20 seconds. Only have one such app running, since the MCP se
 `--jvm-args=-Dsun.security.smartcardio.library=/nonexistent`, which keeps it from finding a card. When it ends, it
 locks the card if that has accepted a PIN from it.
 
+`scripts/install-local.sh` installs to `~/.local` when it gets no argument. Always give it a temp directory. An app
+installed by it takes the option above from the environment, as
+`JAVA_TOOL_OPTIONS=-Dsun.security.smartcardio.library=/nonexistent`.
+
 ## Modules & tests
 
 - `core`: store model, `Outcome` and error values, and filesystem access. No Bouncy Castle, Compose or Android UI.
@@ -45,8 +49,10 @@ locks the card if that has accepted a PIN from it.
 - `app`: what the apps do, without how it looks. No Compose, AWT or `java.smartcardio`.
 - `ui`: Compose UI shared by the apps. No `card` or AWT.
 - `androidApp`, `desktopApp`: the application entry points.
+- `quick`: the `passkmp` command, in Kotlin/Native for Linux. No dependencies. It finds the socket by the same rules as
+  `DesktopPaths` and sends what `ipc/Commands.kt` reads, both in `desktopApp`: change them together.
 
-Default test run: `./kotlin test -p jvm`.
+Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m quick -p linuxX64`.
 
 - Hardware tests carry `@Tag("hardware")` and `assumeTrue(System.getenv("PASSKMP_HW_TEST") == "1")`.
   `scripts/setup-hw-test-card.sh` turns a spare YubiKey into the test card (it erases that card's OpenPGP keys); the

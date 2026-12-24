@@ -1,0 +1,8 @@
+# The `passkmp` command. It has no dependencies, so that it starts at once.
+product:
+  type: linux/app
+  platforms: [linuxX64]
+
+settings:
+  native:
+    entryPoint: no.rosbach.pass.quick.main
