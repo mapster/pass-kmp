@@ -11,24 +11,30 @@ On **Linux**, with Sway in mind:
 
 - A popup that finds an entry as you type, with the ones you use most first. Enter copies the password, Shift+Enter the
   login, and Ctrl+Enter the URL.
-- The clipboard is emptied after 45 seconds, and when the app quits.
+- The clipboard is emptied after 45 seconds, when the computer sleeps or logind locks the session, and when the app quits.
 - A main window to look through the store, unlock an entry, and change the settings.
 - A setup that clones the store over SSH with the YubiKey's authentication key, and asks which keys to trust.
-- Sync with the git host, in the background when the PIN is remembered, or when you ask for it.
-- The PIN is remembered for 15 minutes without use. It is forgotten when the computer sleeps, or logind locks the session.
+- Sync with the git host, in the background when the PIN is remembered, or when you ask for it. Only the app's own copy of
+  the store is synced.
+- The PIN is remembered for 15 minutes without use. When the computer sleeps, or logind locks the session, it is forgotten,
+  and whatever the app is doing for you ends: PIN prompts, copies and unlocked entries.
 - A tray icon, and warnings before a key expires.
 
 The YubiKey must have RSA keys for encryption and authentication in its OpenPGP application, and `pcscd` must be running.
 
 ## What doesn't, yet
 
-- **Adding, changing or deleting entries.** The app only reads the store, so use `pass` for that.
+- **Adding, changing or deleting entries.** The app only reads the store, so use `pass` for that. This version never commits
+  or pushes a change to a file. If something else changes files in the app's own copy, a sync does nothing, and says so.
 - Resolving conflicts, and generating passwords.
 - **macOS and Windows are untested.** The code for them is there, but there is no global shortcut, and sleep doesn't forget
   the PIN.
 - The Android app is only an empty window.
 - One-time passwords, and keys that aren't RSA.
 - `swaylock` alone doesn't make the app forget the PIN. `loginctl lock-session` does.
+- **Clipboard managers under Sway keep the passwords that you copy** in their history. The app marks them as secret, but
+  Sway doesn't pass that on. `pgrep -af 'wl-paste|cliphist|clipman'` shows whether one runs: look for `wl-paste --watch`,
+  `cliphist` or `clipman`.
 
 ## Getting started
 
