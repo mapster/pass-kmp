@@ -6,4 +6,4 @@ dependencies:
   - //core
   - //git: exported
   - $libs.jgit: exported # GitTestServer hands out its repository
-  - $libs.sshd.core
+  - $libs.sshd.core: exported # and its hooks get the session

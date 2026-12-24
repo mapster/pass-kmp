@@ -46,7 +46,7 @@ sealed interface DeleteEntryError
 sealed interface MoveEntryError
 
 /** Future: typealias SshIdentityError = CardIoError | NoAuthenticationKey | UnsupportedCardKey */
-sealed interface SshIdentityError
+sealed interface SshIdentityError : UseCardError
 
 /**
  * Future: typealias RemoteError =
@@ -68,7 +68,10 @@ sealed interface OpenError
 sealed interface IntegrateError : SyncError
 
 /** Future: typealias SyncError = RemoteError | IntegrateError | RemoteHistoryRewritten */
-sealed interface SyncError
+sealed interface SyncError : UseCardError
+
+/** Future: typealias UseCardError = SyncError | SshIdentityError | AppFileUnusable */
+sealed interface UseCardError
 
 // Store leaves.
 
@@ -89,7 +92,7 @@ data class StoreIoFailure(val operation: String, val detail: String) :
 // App leaves.
 
 /** A file of the app's own can't be read, understood or written. [detail] never quotes its content. */
-data class AppFileUnusable(val file: String, val detail: String)
+data class AppFileUnusable(val file: String, val detail: String) : UseCardError
 
 // Card leaves.
 

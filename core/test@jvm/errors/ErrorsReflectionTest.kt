@@ -16,6 +16,7 @@ class ErrorsReflectionTest {
         EntryAlreadyExists::class.java,
         NoGpgId::class.java,
         StoreIoFailure::class.java,
+        AppFileUnusable::class.java,
         CardUnavailable::class.java,
         CardStatusError::class.java,
         MalformedCardData::class.java,

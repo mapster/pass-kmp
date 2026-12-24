@@ -79,7 +79,7 @@ class StoreSession private constructor(
     /** The entries as of the last [refresh]. */
     val listing: StateFlow<StoreListing> = mutableListing.asStateFlow()
 
-    /** The top-level folders with entries in them, sorted as the entries are. */
+    /** The top-level folders with entries in them, sorted by name, whatever the case. */
     val profiles: StateFlow<List<String>> = mutableProfiles.asStateFlow()
 
     /** What is wrong with the keys of the recipients in the store, as of the last [refresh]. Most urgent first. */
@@ -114,6 +114,8 @@ class StoreSession private constructor(
         val found = store.list().ifError { return it.err() }
         mutableListing.value = found
         mutableProfiles.value = found.names.filter { it.parent != null }.map { it.segments.first() }.distinct()
+            // The names come sorted by their whole paths, where `work-old/a` is before `work/a`.
+            .sortedWith(String.CASE_INSENSITIVE_ORDER.thenBy { it })
         return Unit.ok()
     }
 

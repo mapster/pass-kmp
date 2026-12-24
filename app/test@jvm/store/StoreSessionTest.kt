@@ -178,6 +178,14 @@ class StoreSessionTest {
     }
 
     @Test
+    fun `profiles are sorted by their own names`() = runBlocking {
+        // As whole paths, `work-old/a` comes before `work/a`.
+        write(*files(testKey, entries = listOf("work/a", "work-old/a", "Work/a", "a/b")))
+
+        assertEquals(listOf("a", "Work", "work", "work-old"), open().profiles.value)
+    }
+
+    @Test
     fun `a store that can't be opened as a repository can still be read`() = runBlocking {
         clone(*files(testKey))
         paths.store.resolve(".git/HEAD").deleteExisting()

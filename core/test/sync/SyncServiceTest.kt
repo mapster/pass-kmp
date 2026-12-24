@@ -87,6 +87,38 @@ class SyncServiceTest {
     }
 
     @Test
+    fun `isStale tells whether syncIfStale would sync`() = runBlocking<Unit> {
+        assertTrue(service.isStale(3.minutes))
+        assertEquals(synced, service.sync())
+
+        clock.now += 3.minutes
+        assertFalse(service.isStale(3.minutes))
+        assertTrue(service.isStale(2.minutes))
+    }
+
+    @Test
+    fun `an unattended sync that lacked the PIN is as if it hadn't been tried`() = runBlocking<Unit> {
+        remote.outcome = unreachable.err()
+        assertEquals(unreachable.err(), service.sync())
+        clock.now += 11.minutes
+        remote.outcome = PinEntryCancelled.err()
+        remote.unpushed = 3.ok()
+
+        assertEquals(PinEntryCancelled.err(), service.syncIfStale(unattended = true))
+        assertEquals(SyncState(false, 3, null, unreachable, emptyList()), state)
+        assertTrue(service.isStale())
+    }
+
+    @Test
+    fun `any other error of an unattended sync counts`() = runBlocking<Unit> {
+        remote.outcome = unreachable.err()
+
+        assertEquals(unreachable.err(), service.syncIfStale(unattended = true))
+        assertEquals(unreachable, state.lastError)
+        assertFalse(service.isStale())
+    }
+
+    @Test
     fun `sync and resolve count as attempts`() = runBlocking<Unit> {
         assertEquals(synced, service.sync())
         assertNull(service.syncIfStale())
