@@ -11,6 +11,7 @@ import no.rosbach.pass.core.IntegrityScan
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.PassService
 import no.rosbach.pass.core.PasswordStore
+import no.rosbach.pass.core.StoreListing
 import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.crypto.EntryCrypto
 import no.rosbach.pass.core.crypto.Plaintext
@@ -122,8 +123,8 @@ class PassServiceEndToEndTest {
         service.writeNow(name, entry()).throwIfError()
 
         assertExampleEntry(service.readNow(name).throwIfError())
-        assertEquals(listOf(name).ok(), service.list())
-        assertEquals(IntegrityScan(emptyList(), emptyList()).ok(), service.scanIntegrity())
+        assertEquals(StoreListing(listOf(name), emptyList()).ok(), service.list())
+        assertEquals(IntegrityScan(emptyList(), emptyList(), emptyList()).ok(), service.scanIntegrity())
     }
 
     @Test
@@ -131,7 +132,7 @@ class PassServiceEndToEndTest {
         val service = service(expiredKey)
 
         assertIs<RecipientExpired>(assertIs<Outcome.Err<*>>(service.writeNow(name, entry())).error)
-        assertEquals(emptyList<EntryName>().ok(), service.list())
+        assertEquals(StoreListing(emptyList(), emptyList()).ok(), service.list())
 
         service.writeNow(name, entry(), allowExpiredRecipients = true).throwIfError()
         assertExampleEntry(service.readNow(name).throwIfError())
@@ -203,7 +204,7 @@ class PassServiceEndToEndTest {
         assertExampleEntry(entry)
         service.writeNow(name, entry).throwIfError()
 
-        assertEquals(IntegrityScan(emptyList(), emptyList()).ok(), service.scanIntegrity())
+        assertEquals(IntegrityScan(emptyList(), emptyList(), emptyList()).ok(), service.scanIntegrity())
         assertExampleEntry(service.readNow(name).throwIfError())
     }
 
@@ -214,7 +215,7 @@ class PassServiceEndToEndTest {
         store.write(garbage, Ciphertext("not a message".encodeToByteArray())).throwIfError()
         store.write(name, unprotectedMessage(validKey)).throwIfError()
 
-        assertEquals(IntegrityScan(listOf(name), listOf(garbage)).ok(), service.scanIntegrity())
+        assertEquals(IntegrityScan(listOf(name), listOf(garbage), emptyList()).ok(), service.scanIntegrity())
     }
 
     @Test

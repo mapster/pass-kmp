@@ -117,8 +117,8 @@ class PassServiceHistoryTest {
     fun `the change and its commit are in the same exclusive block`() = runBlocking<Unit> {
         val before = mutableListOf<List<EntryName>>()
         val atCommit = mutableListOf<List<EntryName>>()
-        history.beforeBlock = { before += store.list().throwIfError() }
-        history.onCommit = { atCommit += store.list().throwIfError() }
+        history.beforeBlock = { before += store.list().throwIfError().names }
+        history.onCommit = { atCommit += store.list().throwIfError().names }
 
         service.write(name, entry()).throwIfError()
         service.move(name, other).throwIfError()

@@ -9,6 +9,7 @@ import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.PassService
 import no.rosbach.pass.core.PasswordStore
+import no.rosbach.pass.core.StoreListing
 import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.errors.CloneError
@@ -179,7 +180,7 @@ class StoreSyncEndToEndTest {
         val a = App("a").apply { firstRun() }
         val b = App("b").apply { firstRun() }
         for (app in listOf(a, b)) {
-            assertEquals(listOf(existing).ok(), app.service.list())
+            assertEquals(StoreListing(listOf(existing), emptyList()).ok(), app.service.list())
             assertEquals("existing\n", app.read(existing))
         }
 

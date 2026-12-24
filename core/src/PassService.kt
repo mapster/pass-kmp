@@ -26,7 +26,8 @@ class PassService(
     private val history: StoreHistory = NoHistory,
     private val clock: Clock = Clock.System,
 ) {
-    fun list(): Outcome<List<EntryName>, StoreIoFailure> = store.list()
+    /** All entries, and the directories that can't be read. An error only when the store's root can't be read. */
+    fun list(): Outcome<StoreListing, StoreIoFailure> = store.list()
 
     /** `false` also for a symlinked entry file and for a name that isn't inside the store, as for [read]. */
     fun exists(name: EntryName): Boolean = store.exists(name)
@@ -46,24 +47,28 @@ class PassService(
 
     /**
      * Finds entries that lack integrity protection or can't be parsed as encrypted messages. Judges by the packets
-     * only, so it needs no card. An entry deleted during the scan is left out; one that can't be read fails the scan.
+     * only, so it needs no card. An entry deleted during the scan is left out, and what can't be read is reported in
+     * the result. An error only when the store's root can't be read.
      */
     fun scanIntegrity(): Outcome<IntegrityScan, StoreIoFailure> {
         val unprotected = mutableListOf<EntryName>()
         val malformed = mutableListOf<EntryName>()
-        for (name in store.list().ifError { return it.err() }) {
+        val listing = store.list().ifError { return it.err() }
+        val unreadable = listing.unreadable.toMutableList()
+        for (name in listing.names) {
             val ciphertext = store.read(name).ifError { error ->
                 when (error) {
-                    is EntryNotFound -> continue
-                    is StoreIoFailure -> return error.err()
+                    is EntryNotFound -> Unit
+                    is StoreIoFailure -> unreadable += name.path + ENTRY_SUFFIX
                 }
+                continue
             }
             when (val isProtected = crypto.isIntegrityProtected(ciphertext)) {
                 is Outcome.Ok -> if (!isProtected.value) unprotected += name
                 is Outcome.Err -> malformed += name
             }
         }
-        return IntegrityScan(unprotected, malformed).ok()
+        return IntegrityScan(unprotected, malformed, unreadable.sorted()).ok()
     }
 
     /**
@@ -125,5 +130,13 @@ class PassService(
         store.allRecipientSets().map { sets -> crypto.keyHealth(sets.flatten().distinct(), clock.now(), warnWithin) }
 }
 
-/** Entries that need attention: [unprotected] ones can be repaired by re-encrypting; [malformed] ones can't be read. */
-data class IntegrityScan(val unprotected: List<EntryName>, val malformed: List<EntryName>)
+/**
+ * Entries that need attention: [unprotected] ones can be repaired by re-encrypting, and [malformed] ones aren't
+ * messages that can be read. [unreadable] are the store-relative paths of the directories and entry files (with
+ * `.gpg`) that the filesystem wouldn't let us read, sorted, so nothing is known about what is in them.
+ */
+data class IntegrityScan(
+    val unprotected: List<EntryName>,
+    val malformed: List<EntryName>,
+    val unreadable: List<String>,
+)

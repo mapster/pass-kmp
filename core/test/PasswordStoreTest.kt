@@ -70,7 +70,7 @@ class PasswordStoreTest {
         Files.createSymbolicLink(root.resolve("evil.gpg"), target)
         Files.createSymbolicLink(root.resolve("linkdir"), outside)
 
-        val names = store.list().throwIfError().map { it.path }
+        val names = store.list().throwIfError().names.map { it.path }
 
         assertEquals(
             listOf("personal/example.com", "personal/example.com:8080", "root-entry", "work/mail.example/alice"),
@@ -83,7 +83,79 @@ class PasswordStoreTest {
         assumeFalse(isWindows())
         for (path in listOf("a.gpg", "a\nb.gpg", "a\u2028b.gpg", "\u001B[31m/b.gpg")) file(path)
 
-        assertEquals(listOf(name("a")), store.list().throwIfError())
+        assertEquals(listOf(name("a")), store.list().throwIfError().names)
+    }
+
+    /** Runs [block] while [path] has these POSIX [permissions]. Skips the test where they aren't enforced. */
+    private fun withPermissions(path: Path, permissions: String, block: () -> Unit) {
+        assumeFalse(isWindows(), "POSIX permissions only")
+        val before = Files.getPosixFilePermissions(path)
+        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(permissions))
+        try {
+            assumeFalse(Files.isReadable(path) && Files.isExecutable(path), "not enforced (running as root?)")
+            block()
+        } finally {
+            Files.setPosixFilePermissions(path, before)
+        }
+    }
+
+    @Test
+    fun `an unreadable directory is reported and the rest is listed`() {
+        file("personal/example.com.gpg")
+        file("work/locked/a.gpg")
+        file("work/mail.gpg")
+
+        withPermissions(root.resolve("work/locked"), "---------") {
+            assertEquals(
+                StoreListing(listOf(name("personal/example.com"), name("work/mail")), listOf("work/locked")).ok(),
+                store.list(),
+            )
+        }
+    }
+
+    @Test
+    fun `a directory that can be listed but not entered is reported once`() {
+        file("personal/example.com.gpg")
+        file("work/a.gpg")
+        file("work/b.gpg")
+
+        withPermissions(root.resolve("work"), "r--------") {
+            assertEquals(StoreListing(listOf(name("personal/example.com")), listOf("work")).ok(), store.list())
+        }
+    }
+
+    @Test
+    fun `an unreadable hidden directory is ignored`() {
+        file("a.gpg")
+        file(".gpg-id", "ROOT\n")
+        file(".git/config")
+
+        withPermissions(root.resolve(".git"), "---------") {
+            assertEquals(StoreListing(listOf(name("a")), emptyList()).ok(), store.list())
+            assertEquals(listOf(listOf("ROOT")).ok(), store.allRecipientSets())
+        }
+    }
+
+    @Test
+    fun `an unreadable root is an error`() {
+        file(".password-store/a.gpg")
+        val hiddenRoot = root.resolve(".password-store") // as the usual root, which isn't skipped for its dot
+
+        for (permissions in listOf("---------", "r--------")) {
+            withPermissions(hiddenRoot, permissions) { assertIoFailure(PasswordStore(hiddenRoot).list()) }
+        }
+        assertIoFailure(PasswordStore(root.resolve("absent")).list())
+    }
+
+    @Test
+    fun `allRecipientSets is an error when a gpg-id may be out of reach`() {
+        file(".gpg-id", "ROOT\n")
+        file("work/.gpg-id", "SUB\n")
+
+        for (permissions in listOf("---------", "r--------")) {
+            withPermissions(root.resolve("work"), permissions) { assertIoFailure(store.allRecipientSets()) }
+        }
+        withPermissions(root.resolve("work/.gpg-id"), "---------") { assertIoFailure(store.allRecipientSets()) }
     }
 
     // A power loss can't be tested, only which directories are synced to disk, and that it is after the change.
@@ -138,7 +210,7 @@ class PasswordStoreTest {
         val names = listOf(name("personal/ærøy.no"), name("personal/my bank #2"), name("personal/example.com:8080"))
         names.forEachIndexed { i, n -> store.write(n, Ciphertext(byteArrayOf(i.toByte(), 42))).throwIfError() }
 
-        assertEquals(names.sorted(), store.list().throwIfError())
+        assertEquals(names.sorted(), store.list().throwIfError().names)
         names.forEachIndexed { i, n ->
             assertContentEquals(byteArrayOf(i.toByte(), 42), store.read(n).throwIfError().bytes)
             assertTrue(store.exists(n))
@@ -268,7 +340,7 @@ class PasswordStoreTest {
         Files.createSymbolicLink(link, root)
         val linked = PasswordStore(link)
 
-        assertEquals(listOf("personal/example.com", "work/mail"), linked.list().throwIfError().map { it.path })
+        assertEquals(listOf("personal/example.com", "work/mail"), linked.list().throwIfError().names.map { it.path })
         assertEquals(listOf(listOf("ROOT"), listOf("SUB")), linked.allRecipientSets().throwIfError())
     }
 
@@ -451,7 +523,7 @@ class PasswordStoreTest {
         linked.move(name("a/b"), name("c/d")).throwIfError()
         linked.delete(name("c/d")).throwIfError()
 
-        assertEquals(listOf("top"), store.list().throwIfError().map { it.path })
+        assertEquals(listOf("top"), store.list().throwIfError().names.map { it.path })
     }
 
     @Test

@@ -11,6 +11,7 @@ import no.rosbach.pass.core.errors.StoreMoveError
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.file.AccessDeniedException
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileVisitResult
@@ -42,10 +43,18 @@ class PasswordStore internal constructor(
 ) {
     constructor(root: Path) : this(root, ::forceDirectory)
 
-    /** All entries, sorted. Dot-leading paths, non-`.gpg` files, symlinks and invalid names are skipped. */
-    fun list(): Outcome<List<EntryName>, StoreIoFailure> = io("list") {
+    /**
+     * All entries. Dot-leading paths, non-`.gpg` files, symlinks and invalid names are skipped. A directory that can't
+     * be read is reported in the listing, and is only an error when it's [root].
+     */
+    fun list(): Outcome<StoreListing, StoreIoFailure> = io("list") {
         val names = mutableListOf<EntryName>()
-        walk { _, relative ->
+        val unreadable = sortedSetOf<String>()
+        val onUnreadable = { relative: String, e: IOException ->
+            // Deleted while we were listing, by a sync for example, is not unreadable.
+            if (e !is NoSuchFileException) unreadable += relative
+        }
+        walk(onUnreadable = onUnreadable) { _, relative ->
             if (relative.endsWith(ENTRY_SUFFIX)) {
                 when (val parsed = EntryName.parse(relative.removeSuffix(ENTRY_SUFFIX))) {
                     is Outcome.Ok -> names.add(parsed.value)
@@ -53,7 +62,7 @@ class PasswordStore internal constructor(
                 }
             }
         }
-        names.sorted()
+        StoreListing(names.sorted(), unreadable.toList())
     }
 
     /** `false` also for a symlinked entry file and for a name that isn't inside the store, as for [read]. */
@@ -162,7 +171,10 @@ class PasswordStore internal constructor(
         return if (found.isNullOrEmpty()) NoGpgId(name.path).err() else found.ok()
     }
 
-    /** The recipients of every `.gpg-id` in the store (outside dot-leading directories), distinct, by path. */
+    /**
+     * The recipients of every `.gpg-id` in the store (outside dot-leading directories), distinct, by path. An error
+     * when any directory can't be read, since a set could be missing.
+     */
     fun allRecipientSets(): Outcome<List<List<String>>, StoreIoFailure> = io("recipients") {
         val files = mutableListOf<Path>()
         val isGpgId = { file: Path -> file.fileName.toString() == GPG_ID }
@@ -211,20 +223,46 @@ class PasswordStore internal constructor(
      * Visits regular files under [root] without following symlinks below it; [root] itself is resolved to its real
      * path first, so a symlinked store root works. Dot-leading directories are pruned; dot-leading files are skipped
      * unless [includeDotFile] accepts them. [onFile] gets the file and its `/`-separated path relative to the root.
-     * Throws `IOException`; only call inside [io].
+     *
+     * [onUnreadable] gets the relative path of what can't be read, possibly more than once: a directory, or rarely a
+     * file whose attributes can't be read. The walk goes on past it, unless [onUnreadable] throws, as it does by
+     * default. An unreadable root always throws. Throws `IOException`; only call inside [io].
      */
-    private fun walk(includeDotFile: (Path) -> Boolean = { false }, onFile: (file: Path, relative: String) -> Unit) {
+    private fun walk(
+        includeDotFile: (Path) -> Boolean = { false },
+        onUnreadable: (relative: String, e: IOException) -> Unit = { _, e -> throw e },
+        onFile: (file: Path, relative: String) -> Unit,
+    ) {
         val start = root.toRealPath()
+        fun relative(path: Path) = start.relativize(path).joinToString("/") { it.toString() }
+        fun isHidden(path: Path) = path != start && path.fileName.toString().startsWith('.')
         Files.walkFileTree(start, object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult =
-                if (dir != start && dir.fileName.toString().startsWith('.')) FileVisitResult.SKIP_SUBTREE
-                else FileVisitResult.CONTINUE
+                if (isHidden(dir)) FileVisitResult.SKIP_SUBTREE else FileVisitResult.CONTINUE
 
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                val hidden = file.fileName.toString().startsWith('.')
-                if (attrs.isRegularFile && (!hidden || includeDotFile(file))) {
-                    onFile(file, start.relativize(file).joinToString("/") { it.toString() })
+                if (attrs.isRegularFile && (!isHidden(file) || includeDotFile(file))) onFile(file, relative(file))
+                return FileVisitResult.CONTINUE
+            }
+
+            /** For a directory that can't be opened, or a file whose attributes can't be read. */
+            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
+                val isDirectory = Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS)
+                return when {
+                    isDirectory && isHidden(file) -> FileVisitResult.CONTINUE
+                    // It's the directory around it that we aren't allowed to enter.
+                    !isDirectory && file != start && exc is AccessDeniedException -> failed(file.parent, exc)
+                    else -> failed(file, exc)
                 }
+            }
+
+            /** With an [exc] when the listing of [dir] broke off. */
+            override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult =
+                if (exc == null) FileVisitResult.CONTINUE else failed(dir, exc)
+
+            private fun failed(path: Path, e: IOException): FileVisitResult {
+                if (path == start) throw e
+                onUnreadable(relative(path), e)
                 return FileVisitResult.CONTINUE
             }
         })
@@ -282,11 +320,20 @@ class PasswordStore internal constructor(
     }
 
     private companion object {
-        const val ENTRY_SUFFIX = ".gpg"
         const val GPG_ID = ".gpg-id"
         const val IDENTITIES_DIR = ".gpg-identities"
     }
 }
+
+/** What an entry's file name has after the entry name. */
+internal const val ENTRY_SUFFIX = ".gpg"
+
+/**
+ * The entries in a store, sorted. [unreadable] are the store-relative directories that couldn't be listed, sorted, so
+ * entries in them may be missing from [names]. They are raw file names, which can have characters that [EntryName]
+ * refuses, so take care when showing them.
+ */
+data class StoreListing(val names: List<EntryName>, val unreadable: List<String>)
 
 /**
  * Resolves [relative] against [root], or returns `null` if the result isn't a valid path on this filesystem or
