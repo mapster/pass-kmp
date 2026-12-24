@@ -31,21 +31,27 @@ import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.dircache.DirCacheCheckout
 import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.lib.NullProgressMonitor
+import org.eclipse.jgit.lib.ObjectId
+import org.eclipse.jgit.lib.ObjectInserter
 import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.Ref
 import org.eclipse.jgit.lib.RefUpdate
 import org.eclipse.jgit.lib.Repository
 import org.eclipse.jgit.lib.RepositoryCache
 import org.eclipse.jgit.storage.file.FileRepositoryBuilder
+import org.eclipse.jgit.treewalk.TreeWalk
 import org.eclipse.jgit.util.FS
 import java.io.IOException
 import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.FileAlreadyExistsException
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileAttribute
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
@@ -106,6 +112,37 @@ class GitStoreRepository private constructor(
 
     override fun unpushedCommits(): Outcome<Int, GitIoFailure> = git("unpushed commits") {
         countCommits(repository, repository.resolve(Constants.HEAD), repository.resolve(trackingRef(branch)))
+    }
+
+    /**
+     * Whether the directory has any file that isn't exactly as in the last commit, ignored files and links included. A
+     * file that was deleted isn't one. Reads every file. When a `.gitattributes` made the checkout change a file, that
+     * counts too.
+     */
+    fun hasUncommittedFiles(): Outcome<Boolean, GitIoFailure> = git("look for changes") {
+        val committed = mutableMapOf<String, ObjectId>()
+        TreeWalk(repository).use { walk ->
+            walk.isRecursive = true
+            val _ = walk.addTree(repository.resolve("${Constants.HEAD}^{tree}"))
+            while (walk.next()) committed[walk.pathString] = walk.getObjectId(0)
+        }
+        val gitDirectory = directory.resolve(Constants.DOT_GIT)
+        var found = false
+        val _ = Files.walkFileTree(directory, object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult =
+                if (dir == gitDirectory) FileVisitResult.SKIP_SUBTREE else FileVisitResult.CONTINUE
+
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                val path = directory.relativize(file).joinToString("/") { it.name }
+                val isCommitted = attrs.isRegularFile && ObjectInserter.Formatter().use {
+                    it.idFor(Constants.OBJ_BLOB, Files.readAllBytes(file)) == committed[path]
+                }
+                if (isCommitted) return FileVisitResult.CONTINUE
+                found = true
+                return FileVisitResult.TERMINATE
+            }
+        })
+        found
     }
 
     /**

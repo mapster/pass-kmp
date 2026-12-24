@@ -382,6 +382,29 @@ class GitStoreRepositoryTest {
     }
 
     @Test
+    fun `only files that aren't as committed are uncommitted`() = runBlocking {
+        server.repository.commitFiles("main", file("a/b.gpg", "one"), file("a.txt", ""))
+        clone().use { store ->
+            assertEquals(false.ok(), store.hasUncommittedFiles())
+
+            val nested = target.resolve("new").createDirectory().resolve("entry.gpg")
+            nested.writeText("new")
+            assertEquals(true.ok(), store.hasUncommittedFiles())
+            store.commit("Add it")
+            assertEquals(false.ok(), store.hasUncommittedFiles())
+
+            nested.writeText("changed")
+            assertEquals(true.ok(), store.hasUncommittedFiles())
+            nested.deleteExisting()
+            assertEquals(false.ok(), store.hasUncommittedFiles())
+
+            target.resolve(".git/info/exclude").appendText("ignored\n")
+            target.resolve("ignored").writeText("mine")
+            assertEquals(true.ok(), store.hasUncommittedFiles())
+        }
+    }
+
+    @Test
     fun `commit records additions, edits and deletions with the identity`() = runBlocking {
         val base = server.repository.commitFiles(
             "main",

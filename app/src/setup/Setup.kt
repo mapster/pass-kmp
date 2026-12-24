@@ -11,6 +11,7 @@ import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.store.CardCredentials
 import no.rosbach.pass.app.store.asGitIoFailure
+import no.rosbach.pass.app.store.chooseCard
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.PasswordStore
 import no.rosbach.pass.core.crypto.Fingerprint
@@ -54,8 +55,11 @@ sealed interface SetupStep {
     /** The host isn't known. The user compares the fingerprint of its [key]. */
     data class HostKey(val key: UnknownHostKey) : SetupStep
 
-    /** [keys] are those of everyone that the store is encrypted to. */
-    data class TrustKeys(val keys: List<RecipientKey>, val error: SetupError?) : SetupStep
+    /**
+     * [keys] are those of everyone that the store is encrypted to. [canStartOver] is whether [Setup.startOver] may
+     * delete the store, which is only when setup has cloned it.
+     */
+    data class TrustKeys(val keys: List<RecipientKey>, val canStartOver: Boolean, val error: SetupError?) : SetupStep
 }
 
 /**
@@ -105,17 +109,29 @@ class Setup private constructor(private val context: Context) {
     @Volatile
     private var unknownHost: UnknownHost? = null
 
+    /**
+     * Tells that setup made the clone, from when it is made until its keys are trusted. Git doesn't commit what is in
+     * its own directory, and ignores files that it doesn't know there.
+     */
+    private val marker = context.paths.store.resolve(".git").resolve("passkmp-setup")
+
     private val store = PasswordStore(context.paths.store)
     private val access = GitAccess(CardCredentials(context.settings, context.card.session), context.knownHosts)
 
-    /** From [SetupStep.Card]: chooses the connected card. Needs no PIN. */
-    suspend fun readCard() = work<SetupStep.Card> { from ->
-        mutableStep.value = SetupStep.Card(busy = true, error = null)
+    /**
+     * From [SetupStep.Card], or from [SetupStep.Remote] to use another card than before: chooses the connected card.
+     * Needs no PIN, and forgets the cached one when it is another card. When it fails, the card is the same as before.
+     */
+    suspend fun readCard() = work<SetupStep>({ it is SetupStep.Card || it is SetupStep.Remote }) { from ->
+        mutableStep.value = from.with(busy = true, error = null)
         val identity = CardSshIdentity.read(context.card.session)
-            .ifError { return@work from.copy(error = it) }
-        withContext(Dispatchers.IO) { context.settings.update { it.copy(cardIdentity = identity.toLine()) } }
-            .ifError { return@work from.copy(error = it) }
-        advance().ifError { from.copy(error = it) }
+            .ifError { return@work from.with(busy = false, error = it) }
+        // Not cancellable, or the step could show the key of the old card when the new one is saved.
+        withContext(NonCancellable) {
+            withContext(Dispatchers.IO) { chooseCard(identity, context.settings, context.card) }
+                .ifError { return@withContext from.with(busy = false, error = it) }
+            advance().ifError { from.with(busy = false, error = it) }
+        }
     }
 
     /**
@@ -146,14 +162,18 @@ class Setup private constructor(private val context: Context) {
     suspend fun trustKeys() = work<SetupStep.TrustKeys> { from ->
         val shown = from.keys.mapNotNull { it.fingerprint?.hex }.toSet()
         if (shown.isEmpty()) return@work withContext(Dispatchers.IO) { keysToTrust() }
-        withContext(Dispatchers.IO) { context.settings.update { it.copy(trustedKeys = shown) } }
-            .ifError { return@work from.copy(error = it) }
-        advance().ifError { from.copy(error = it) }
+        // Not cancellable, or the step could still offer to start over when the keys are trusted.
+        withContext(NonCancellable) {
+            withContext(Dispatchers.IO) { context.settings.update { it.copy(trustedKeys = shown) } }
+                .ifError { return@withContext from.copy(error = it) }
+            advance().ifError { from.copy(error = it) }
+        }
     }
 
     /**
      * From [SetupStep.TrustKeys]: deletes the clone, and goes back to [SetupStep.Remote]. The card and the known hosts
-     * are kept. What isn't a clone, or has commits that the server doesn't have, isn't deleted.
+     * are kept. Only what setup has cloned itself is deleted, and only while the server has everything in it: a commit
+     * that isn't pushed, or a file that isn't as committed, stops this with an error.
      */
     suspend fun startOver() = work<SetupStep.TrustKeys> { from ->
         // Not cancellable, or the step could still be about a clone that is gone.
@@ -167,12 +187,12 @@ class Setup private constructor(private val context: Context) {
     }
 
     /**
-     * Runs [block] when the step is an [S] and no other call is working. Its result is the next step, or null when
-     * setup is done. When it is cancelled, the step that is showing stays, no longer busy.
+     * Runs [block] when the step is an [S] that [fits], and no other call is working. Its result is the next step, or
+     * null when setup is done. When it is cancelled, the step that is showing stays, no longer busy.
      */
-    private inline fun <reified S : SetupStep> work(block: (S) -> SetupStep?) {
+    private inline fun <reified S : SetupStep> work(fits: (S) -> Boolean = { true }, block: (S) -> SetupStep?) {
         val from = synchronized(turn) {
-            (step.value as? S)?.takeUnless { working }?.also { working = true }
+            (step.value as? S)?.takeIf { !working && fits(it) }?.also { working = true }
         } ?: return
         var isDone = false
         var next: SetupStep? = null
@@ -195,6 +215,7 @@ class Setup private constructor(private val context: Context) {
             unknownHost = UnknownHost(remote, step)
             return SetupStep.HostKey(error)
         }.close()
+        withContext(NonCancellable) { withContext(Dispatchers.IO) { markClone() } }
         return advance().ifError { step.copy(error = it) }
     }
 
@@ -218,7 +239,11 @@ class Setup private constructor(private val context: Context) {
             identity == null && !canDoWithout -> SetupStep.Card(busy = false, error = null)
             identity != null && !hasStore -> SetupStep.Remote(identity.toLine(), busy = false, error = null)
             !hasTrusted -> keysToTrust()
-            else -> null
+            else -> {
+                // Also at a later start, in case it was left behind.
+                unmarkClone()
+                null
+            }
         }.ok()
     }
 
@@ -231,16 +256,17 @@ class Setup private constructor(private val context: Context) {
 
     /** Everyone that the store is encrypted to, once for each key. The error says why none of them can be trusted. */
     private suspend fun keysToTrust(): SetupStep.TrustKeys {
-        val specs = store.allRecipientSets().ifError { return SetupStep.TrustKeys(emptyList(), it) }
-            .flatten().distinct()
-        if (specs.isEmpty()) return SetupStep.TrustKeys(emptyList(), NoGpgId(""))
-        val files = store.publicKeyFiles().ifError { return SetupStep.TrustKeys(emptyList(), it) }
+        val canStartOver = isMarkedClone()
+        fun none(error: SetupError) = SetupStep.TrustKeys(emptyList(), canStartOver, error)
+        val specs = store.allRecipientSets().ifError { return none(it) }.flatten().distinct()
+        if (specs.isEmpty()) return none(NoGpgId(""))
+        val files = store.publicKeyFiles().ifError { return none(it) }
         val keyring = PublicKeyring.load(files)
         // Without a card, nothing is marked. It isn't needed for this step.
         val onCard = context.card.session.withCard { _, info -> info.decryptionFingerprint }.ifError { null }
         val keys = specs.map { spec -> recipientKey(spec, keyring, onCard) }.distinctBy { it.fingerprint ?: it.spec }
         val error = if (keys.all { it.fingerprint == null }) RecipientNotFound(keys.first().spec) else null
-        return SetupStep.TrustKeys(keys, error)
+        return SetupStep.TrustKeys(keys, canStartOver, error)
     }
 
     private fun recipientKey(spec: String, keyring: PublicKeyring, onCard: Fingerprint?): RecipientKey {
@@ -255,19 +281,35 @@ class Setup private constructor(private val context: Context) {
         )
     }
 
-    /**
-     * Renames the clone in one step, so that a crash can't leave half of it, and returns where it is. After a restart
-     * nothing tells whether setup made it, so this only takes what could be cloned again.
-     */
+    /** Whether setup made what is in [AppPaths.store], and it hasn't been put to use. False when in doubt. */
+    private fun isMarkedClone(): Boolean =
+        Files.isDirectory(context.paths.store, LinkOption.NOFOLLOW_LINKS) &&
+            Files.isDirectory(marker.parent, LinkOption.NOFOLLOW_LINKS) &&
+            Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS)
+
+    /** Best effort: without the marker the clone works, but can't be started over. */
+    private fun markClone() {
+        val _ = io("mark the clone") { Files.createFile(marker) }
+    }
+
+    /** Best effort: setup is done either way, and the next start tries again. */
+    private fun unmarkClone() {
+        if (isMarkedClone()) {
+            val _ = io("unmark the clone") { Files.deleteIfExists(marker) }
+        }
+    }
+
+    /** Renames the clone in one step, so that a crash can't leave half of it, and returns where it is. */
     private fun setCloneAside(): Outcome<Path, SetupError> {
         val directory = context.paths.store
-        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
-            return StoreIoFailure(START_OVER, "the store isn't a directory made by the app").err()
-        }
-        val unpushed = GitStoreRepository.open(directory, NO_COMMITTER, access)
-            .ifError { return it.asGitIoFailure().err() }
-            .use { it.unpushedCommits() }.ifError { return it.err() }
-        if (unpushed > 0) return GitIoFailure(START_OVER, "the store has changes that the server doesn't have").err()
+        if (!isMarkedClone()) return StoreIoFailure(START_OVER, "setup didn't make this store").err()
+        GitStoreRepository.open(directory, NO_COMMITTER, access).ifError { return it.asGitIoFailure().err() }
+            .use { clone ->
+                val unpushed = clone.unpushedCommits().ifError { return it.err() }
+                if (unpushed > 0 || clone.hasUncommittedFiles().ifError { return it.err() }) {
+                    return GitIoFailure(START_OVER, "the store has changes that the server doesn't have").err()
+                }
+            }
         return io(START_OVER) {
             // Named as the temporary directory of a clone.
             val aside = directory.resolveSibling(".${directory.fileName}.tmp-${UUID.randomUUID()}")
@@ -311,6 +353,13 @@ class Setup private constructor(private val context: Context) {
     private fun SetupStep.idle(): SetupStep = when (this) {
         is SetupStep.Card -> copy(busy = false)
         is SetupStep.Remote -> copy(busy = false)
+        is SetupStep.HostKey, is SetupStep.TrustKeys -> this
+    }
+
+    /** For the two steps that [readCard] is for. */
+    private fun SetupStep.with(busy: Boolean, error: SetupError?): SetupStep = when (this) {
+        is SetupStep.Card -> copy(busy = busy, error = error)
+        is SetupStep.Remote -> copy(busy = busy, error = error)
         is SetupStep.HostKey, is SetupStep.TrustKeys -> this
     }
 

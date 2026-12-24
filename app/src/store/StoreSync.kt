@@ -108,18 +108,9 @@ class StoreSync(
         val sync = syncable().ifError { return it.err() }
         return syncing.withLock {
             val identity = CardSshIdentity.read(card.session).ifError { return it.err() }
-            withContext(Dispatchers.IO) { choose(identity) }.ifError { return it.err() }
+            withContext(Dispatchers.IO) { chooseCard(identity, settings, card) }.ifError { return it.err() }
             sync(sync)
         }
-    }
-
-    /** Doesn't suspend, so that a cancellation can't leave the new card with the PIN of the old one. */
-    private fun choose(identity: CardSshIdentity): Outcome<Unit, AppFileUnusable> {
-        val line = identity.toLine()
-        val isAnother = settings.current.value.cardIdentity != line
-        settings.update { it.copy(cardIdentity = line) }.ifError { return it.err() }
-        if (isAnother) card.clearPin()
-        return Unit.ok()
     }
 
     private fun interval() = settings.current.value.syncAfterMinutes.minutes
@@ -155,6 +146,24 @@ class StoreSync(
             is SyncResult.Conflicted -> true
         }
     }
+}
+
+/**
+ * Saves [identity] as the card to log in with. When it is another than before, the cached PIN is forgotten, since the
+ * new card would count it as a failed attempt.
+ *
+ * Doesn't suspend, so that a cancellation can't leave the new card with the PIN of the old one.
+ */
+internal fun chooseCard(
+    identity: CardSshIdentity,
+    settings: SettingsFile,
+    card: CardAccess,
+): Outcome<Unit, AppFileUnusable> {
+    val line = identity.toLine()
+    val isAnother = settings.current.value.cardIdentity != line
+    settings.update { it.copy(cardIdentity = line) }.ifError { return it.err() }
+    if (isAnother) card.clearPin()
+    return Unit.ok()
 }
 
 /** For a sync or setup, which have no errors of their own for a store that isn't a clone. The reason is kept. */

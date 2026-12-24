@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import no.rosbach.pass.app.card.PinPrompts
 import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKeys
@@ -17,9 +18,11 @@ import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.errors.StoreIoFailure
 import no.rosbach.pass.core.throwIfError
+import no.rosbach.pass.crypto.CardSession
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinPurpose
+import no.rosbach.pass.git.ssh.CardSshIdentity
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.lib.Repository
 import org.junit.jupiter.api.AfterEach
@@ -204,6 +207,25 @@ class PassAppTest {
             release.countDown()
         }
         hanging.await().throwIfError()
+    }
+
+    @Test
+    fun `closing waits no longer for a card that never answers while the app starts`() = runBlocking {
+        val session = CardSession(SimCardConnector(SoftwareOpenPgpCard(testKey)), PinPrompts())
+        val identity = CardSshIdentity.read(session).throwIfError()
+        setUp { it.copy(cardIdentity = identity.toLine(), trustedKeys = emptySet()) }
+        paths.store.resolve(".gpg-id").writeText(testKey.recipient + "\n")
+        val reached = CountDownLatch(1)
+        val never = CountDownLatch(1)
+        app = PassApp(paths, { reached.countDown(); never.await(); SimCardConnector(yubiKey).open() }, scope, clock)
+        reached.await()
+        try {
+            assertTrue(measureTime { app.close() } in 1.9.seconds..5.seconds)
+            assertEquals(AppState.Starting, app.state.value)
+        } finally {
+            // Only so that the thread doesn't outlive the test.
+            never.countDown()
+        }
     }
 
     @Test

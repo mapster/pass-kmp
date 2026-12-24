@@ -36,38 +36,56 @@ import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.errors.RecipientNotFound
 import no.rosbach.pass.core.errors.StoreIoFailure
 import no.rosbach.pass.core.errors.UnsupportedRemote
+import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.CardSession
 import no.rosbach.pass.crypto.PassCrypto
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.crypto.keys.PublicKeyring
 import no.rosbach.pass.crypto.pin.Pin
+import no.rosbach.pass.crypto.pin.PinProvider
+import no.rosbach.pass.crypto.pin.PinPurpose
+import no.rosbach.pass.crypto.pin.PinRequest
+import no.rosbach.pass.git.CommitIdentity
+import no.rosbach.pass.git.GitCredentialProvider
+import no.rosbach.pass.git.GitStoreRepository
+import no.rosbach.pass.git.RemoteUrl
 import no.rosbach.pass.git.ssh.CardSshIdentity
+import no.rosbach.pass.git.ssh.CardSshSigner
 import no.rosbach.pass.git.ssh.KnownHosts
+import no.rosbach.pass.git.transport.GitAccess
 import no.rosbach.pass.gitsim.GitTestServer
 import no.rosbach.pass.gitsim.RemoteFile
 import no.rosbach.pass.gitsim.commitFiles
 import no.rosbach.pass.gitsim.file
+import org.eclipse.jgit.api.Git
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createSymbolicLinkPointingTo
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
+import kotlin.io.path.getPosixFilePermissions
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readText
+import kotlin.io.path.setPosixFilePermissions
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -145,7 +163,7 @@ class SetupTest {
     private val setup get() = assertIs<AppState.SettingUp>(app.state.value).setup
 
     @IgnorableReturnValue
-    private inline fun <reified S : SetupStep> step(): S = assertIs<S>(setup.step.value)
+    private inline fun <reified S : SetupStep> step(): S = assertIs<S>(setup.step.value, "${setup.step.value}")
 
     private fun settings() = SettingsFile.open(paths).throwIfError().current.value
 
@@ -158,6 +176,22 @@ class SetupTest {
         val keyFiles = keys.mapIndexed { i, key -> RemoteFile(".gpg-identities/$i.asc", key.publicArmored()) }
         val gpgId = file(".gpg-id", recipients.joinToString("") { it + "\n" })
         return (listOf(RemoteFile("$NAME.gpg", ciphertext.bytes), gpgId) + keyFiles).toTypedArray()
+    }
+
+    private val marker get() = paths.store.resolve(".git/passkmp-setup")
+
+    /** For using a clone without the app. */
+    private fun access(key: TestKey): GitAccess {
+        val session = CardSession(SimCardConnector(SoftwareOpenPgpCard(key)), AlwaysThePin)
+        val identity = runBlocking { CardSshIdentity.read(session) }.throwIfError()
+        val credentials = object : GitCredentialProvider {
+            override fun sshSigners(remote: RemoteUrl) = listOf(CardSshSigner(session, identity)).ok()
+        }
+        return GitAccess(credentials, KnownHosts(paths.knownHosts))
+    }
+
+    private object AlwaysThePin : PinProvider {
+        override suspend fun requestPin(request: PinRequest) = Pin("123456".toCharArray())
     }
 
     private fun serve(vararg files: RemoteFile) {
@@ -201,7 +235,7 @@ class SetupTest {
         assertFalse(paths.knownHosts.exists())
 
         setup.trustHost()
-        assertEquals(TrustKeys(listOf(shown(testKey)), error = null), setup.step.value)
+        assertEquals(TrustKeys(listOf(shown(testKey)), canStartOver = true, error = null), setup.step.value)
         assertEquals(1, prompts.get())
 
         setup.trustKeys()
@@ -271,11 +305,62 @@ class SetupTest {
         assertEquals(line, step<Remote>().publicKey)
     }
 
+    @Test
+    fun `another card can be chosen instead, and isn't sent the PIN of the old one`() = runBlocking {
+        chooseCard()
+        app.card.session.withUnlockedCard(emptySet(), PinPurpose.DECRYPT) { _, _ -> }.throwIfError()
+        assertTrue(app.card.pinCached.value)
+        val before = step<Remote>()
+        val other = SoftwareOpenPgpCard(otherKey, pin = "654321", serial = "0000BEEF")
+        reader.card = other
+
+        setup.readCard()
+
+        val after = step<Remote>()
+        assertNotEquals(before.publicKey, after.publicKey)
+        assertEquals(Remote(checkNotNull(settings().cardIdentity), busy = false, error = null), after)
+        assertFalse(app.card.pinCached.value)
+        onPrompt = { it.submit(Pin("654321".toCharArray())) }
+        server.acceptedKey = CardSshIdentity.parse(after.publicKey)?.publicKey
+        serve(*files(testKey))
+        setup.clone(url)
+        setup.trustHost()
+        step<TrustKeys>()
+        assertEquals(3, other.userPinRetriesLeft)
+    }
+
+    @Test
+    fun `when another card can't be read, the old one stays`() = runBlocking {
+        chooseCard()
+        app.card.clearPin().join()
+        val before = step<Remote>()
+        val saved = settings()
+        reader.card = null
+        val reached = CompletableDeferred<Unit>()
+        onCardUse = {
+            reached.complete(Unit)
+            release.await()
+        }
+
+        val reading = async(Dispatchers.Default) { setup.readCard() }
+        reached.await()
+        assertEquals(before.copy(busy = true), setup.step.value)
+        setup.clone("nonsense")
+        assertEquals(before.copy(busy = true), setup.step.value)
+        release.countDown()
+        reading.await()
+
+        assertEquals(before.copy(error = CardUnavailable(NO_CARD)), setup.step.value)
+        assertEquals(saved, settings())
+    }
+
     // The remote.
 
     @Test
     fun `a URL that can't be used says why and asks nothing of the card`() = runBlocking {
         chooseCard()
+        // Choosing the card has also locked it, in the background.
+        app.card.clearPin().join()
         cardUses.set(0)
 
         for (url in listOf("https://example.com/store.git", "ssh://git:hunter2@example.com/store.git", "")) {
@@ -453,9 +538,9 @@ class SetupTest {
         }
         restart()
         val keys = step<TrustKeys>()
-        assertEquals(listOf(shown(testKey)), keys.keys)
+        assertEquals(TrustKeys(listOf(shown(testKey)), canStartOver = false, error = null), keys)
         setup.startOver()
-        assertIs<GitIoFailure>(step<TrustKeys>().error)
+        assertIs<StoreIoFailure>(step<TrustKeys>().error)
         assertTrue(paths.store.resolve("$NAME.gpg").exists())
 
         setup.trustKeys()
@@ -476,7 +561,7 @@ class SetupTest {
 
         val missing = RecipientKey("someone@example.invalid", fingerprint = null, userId = null, onThisCard = false)
         assertEquals(
-            TrustKeys(listOf(shown(otherKey), shown(testKey, spaced), missing), error = null),
+            TrustKeys(listOf(shown(otherKey), shown(testKey, spaced), missing), canStartOver = true, error = null),
             setup.step.value,
         )
     }
@@ -488,7 +573,8 @@ class SetupTest {
 
         restart()
 
-        assertEquals(TrustKeys(listOf(shown(testKey, onThisCard = false)), error = null), setup.step.value)
+        assertEquals(listOf(shown(testKey, onThisCard = false)), step<TrustKeys>().keys)
+        assertNull(step<TrustKeys>().error)
     }
 
     @Test
@@ -520,12 +606,12 @@ class SetupTest {
     fun `a store without recipients says so`() = runBlocking {
         cloneStore(file("$NAME.gpg", "not encrypted"))
 
-        assertEquals(TrustKeys(emptyList(), NoGpgId("")), setup.step.value)
+        assertEquals(TrustKeys(emptyList(), canStartOver = true, NoGpgId("")), setup.step.value)
         setup.trustKeys()
-        assertEquals(TrustKeys(emptyList(), NoGpgId("")), setup.step.value)
+        assertEquals(TrustKeys(emptyList(), canStartOver = true, NoGpgId("")), setup.step.value)
 
         restart()
-        assertEquals(TrustKeys(emptyList(), NoGpgId("")), setup.step.value)
+        assertEquals(TrustKeys(emptyList(), canStartOver = true, NoGpgId("")), setup.step.value)
     }
 
     @Test
@@ -546,7 +632,7 @@ class SetupTest {
 
         setup.trustKeys()
 
-        assertEquals(TrustKeys(listOf(shown(testKey)), error = null), setup.step.value)
+        assertEquals(TrustKeys(listOf(shown(testKey)), canStartOver = true, error = null), setup.step.value)
         assertEquals(emptySet(), settings().trustedKeys)
     }
 
@@ -558,8 +644,9 @@ class SetupTest {
         val mine = paths.root.resolve("mine").also { it.writeText("mine") }
         val outside = directory.resolve("outside").createDirectory()
         val precious = outside.resolve("precious").also { it.writeText("precious") }
-        paths.store.resolve("directory").createSymbolicLinkPointingTo(outside)
-        paths.store.resolve("file").createSymbolicLinkPointingTo(precious)
+        // Where they don't count as files of the store.
+        paths.store.resolve(".git/info/directory").createSymbolicLinkPointingTo(outside)
+        paths.store.resolve(".git/info/file").createSymbolicLinkPointingTo(precious)
         val before = settings()
         val names = { paths.root.listDirectoryEntries().map { it.name }.toSet() }
         val beside = names() - "store"
@@ -580,6 +667,7 @@ class SetupTest {
     fun `starting over works after a restart too`() = runBlocking {
         cloneStore(file("$NAME.gpg", "not encrypted"))
         restart()
+        assertTrue(step<TrustKeys>().canStartOver)
 
         setup.startOver()
 
@@ -589,18 +677,93 @@ class SetupTest {
 
     @Test
     fun `starting over keeps what the server doesn't have`() = runBlocking {
-        cloneStore(*files(testKey))
-        app.settings.update { it.copy(trustedKeys = setOf(testKey.recipient)) }.throwIfError()
-        val store = assertIs<AppState.Ready>(restart()).store
-        paths.store.resolve("mine.gpg").writeText("mine")
-        checkNotNull(store.repository).exclusive { commit("Add mine") }.throwIfError()
-        app.settings.update { it.copy(trustedKeys = emptySet()) }.throwIfError()
-        restart()
+        cloneStore(*files(testKey), file(".gitignore", "ignored\n"))
+        val changed = paths.store.resolve(".gpg-id")
+        val committed = changed.readText()
 
+        for (name in listOf(".gpg-id", "ignored", "new/mine.gpg")) {
+            val file = paths.store.resolve(name)
+            file.parent.createDirectories()
+            file.writeText("mine")
+            setup.startOver()
+            assertIs<GitIoFailure>(step<TrustKeys>().error, name)
+            assertEquals("mine", file.readText())
+            if (file == changed) file.writeText(committed) else file.deleteExisting()
+        }
+
+        paths.store.resolve("mine.gpg").writeText("mine")
+        GitStoreRepository.open(paths.store, CommitIdentity("test", "test@example.invalid"), access(testKey))
+            .throwIfError().use { it.exclusive { commit("Add mine") }.throwIfError() }
         setup.startOver()
 
         assertIs<GitIoFailure>(step<TrustKeys>().error)
         assertEquals("mine", paths.store.resolve("mine.gpg").readText())
+    }
+
+    @Test
+    fun `a clone that the user placed is never deleted`() = runBlocking<Unit> {
+        serve(*files(testKey))
+        val _ = Files.createDirectory(paths.root)
+        val access = access(testKey)
+        access.knownHosts.trust(server.hostKey("ssh-ed25519")).throwIfError()
+        GitStoreRepository.clone(
+            server.remote, paths.store, CommitIdentity("test", "test@example.invalid"), access,
+        ).throwIfError().close()
+        start()
+        setup.readCard()
+
+        val untracked = paths.store.resolve("mine.gpg")
+        val change = listOf(
+            {},
+            { Git.open(paths.store.toFile()).use { val _ = it.branchCreate().setName("mine").call() } },
+            { untracked.writeText("mine") },
+        )
+        for (each in change) {
+            each()
+            assertFalse(step<TrustKeys>().canStartOver)
+            setup.startOver()
+            assertIs<StoreIoFailure>(step<TrustKeys>().error)
+            assertTrue(paths.store.resolve("$NAME.gpg").exists())
+            restart()
+        }
+        assertEquals("mine", untracked.readText())
+        Git.open(paths.store.toFile()).use { assertNotNull(it.repository.resolve("refs/heads/mine")) }
+    }
+
+    @Test
+    fun `once the keys were trusted, the clone can't be started over`() = runBlocking {
+        cloneStore(*files(testKey))
+        assertTrue(marker.exists())
+        setup.trustKeys()
+        assertIs<AppState.Ready>(app.state.value)
+        assertFalse(marker.exists())
+
+        // As when the settings are lost.
+        app.settings.update { it.copy(trustedKeys = emptySet()) }.throwIfError()
+        restart()
+        assertFalse(step<TrustKeys>().canStartOver)
+        setup.startOver()
+
+        assertIs<StoreIoFailure>(step<TrustKeys>().error)
+        assertTrue(paths.store.resolve("$NAME.gpg").exists())
+    }
+
+    @Test
+    fun `a marker that can't be removed doesn't stop setup, and goes at a later start`() = runBlocking {
+        assumeFalse(System.getProperty("user.name") == "root")
+        cloneStore(*files(testKey))
+        val permissions = marker.parent.getPosixFilePermissions()
+        marker.parent.setPosixFilePermissions(PosixFilePermissions.fromString("r-xr-xr-x"))
+        try {
+            setup.trustKeys()
+            assertIs<AppState.Ready>(app.state.value)
+            assertTrue(marker.exists())
+        } finally {
+            marker.parent.setPosixFilePermissions(permissions)
+        }
+
+        assertIs<AppState.Ready>(restart())
+        assertFalse(marker.exists())
     }
 
     @Test
@@ -620,7 +783,7 @@ class SetupTest {
     private companion object {
         const val NAME = "personal/example.com"
         val testKey = TestKeys.rsa()
-        val otherKey = TestKeys.rsa(bits = 1024)
+        val otherKey = TestKeys.rsa()
         val thirdKey = TestKeys.rsa(bits = 1024)
     }
 }

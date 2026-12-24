@@ -5,10 +5,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -89,11 +89,15 @@ class PassApp(
 
     /**
      * Wipes the cached PIN at once, answers a PIN prompt that is showing with no, locks the card and closes the store.
-     * It waits at most 2 seconds for the card, which may be in use or gone. The [state] stays as it is.
+     * The [state] stays as it is.
      *
-     * Before this, cancel and join every coroutine that uses the store, see [StoreSync]. This blocks, so don't call it
-     * on the UI thread, or on a thread that the scope of the app needs. The scope itself isn't cancelled. Closing it
-     * again does nothing.
+     * The card may be in use, or never answer. So this waits at most 2 seconds in all for the card to be locked and for
+     * a start that is still going on, and then goes on without them. The card may then stay unlocked until it is
+     * unplugged. A start that ends later opens nothing.
+     *
+     * Before this, cancel and join every coroutine that uses the store or a [Setup], see [StoreSync]. This blocks, so
+     * don't call it on the UI thread, or on a thread that the scope of the app needs. The scope itself isn't cancelled.
+     * Closing it again does nothing.
      */
     override fun close() {
         synchronized(stateLock) {
@@ -104,19 +108,21 @@ class PassApp(
             val locking = card.clearPin()
             // It would keep the card busy for as long as the user likes.
             card.prompt.value?.cancel()
+            starting.cancel()
             runBlocking {
-                starting.coroutineContext[Job]?.cancelAndJoin()
-                val _ = withTimeoutOrNull(LOCK_TIMEOUT) { locking.join() }
+                val _ = withTimeoutOrNull(CARD_TIMEOUT) {
+                    starting.coroutineContext.job.join()
+                    locking.join()
+                }
             }
         } finally {
-            starting.cancel()
             cardScope.cancel()
             (state.value as? AppState.Ready)?.store?.close()
         }
     }
 
     private companion object {
-        val LOCK_TIMEOUT = 2.seconds
+        val CARD_TIMEOUT = 2.seconds
 
         /** A scope that ends with this one, and can be cancelled, or fail, without it. */
         fun CoroutineScope.child() = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext[Job]))

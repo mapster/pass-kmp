@@ -18,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectory
 import kotlin.io.path.readBytes
@@ -26,7 +27,9 @@ import kotlin.io.path.writeBytes
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 /**
  * The git command line and the app work on the same store. Git runs with a home directory and settings of its own,
@@ -78,6 +81,21 @@ class GitCliCompatibilityTest {
     }
 
     private fun assertUnchanged(clone: Path) = assertEquals("", git(clone, "status", "--porcelain"))
+
+    /** The app's setup leaves a file of its own in `.git` for a while. */
+    @Test
+    fun `a file in the git directory is never committed, and git doesn't mind it`() = runBlocking {
+        val marker = Files.createFile(mine.target.resolve(".git/passkmp-setup"))
+        assertUnchanged(mine.target)
+
+        mine.reopen()
+        mine.save(B, "b\n")
+        mine.syncAll()
+
+        assertTrue(Files.exists(marker))
+        assertSound(mine.target)
+        assertFalse("passkmp-setup" in git(mine.target, "log", "--name-only", "--format=", "origin/main"))
+    }
 
     @Test
     fun `git finds nothing wrong after commits, a replay and a resolved conflict`() = runBlocking<Unit> {
