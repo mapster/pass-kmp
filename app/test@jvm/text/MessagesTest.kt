@@ -1,0 +1,150 @@
+package no.rosbach.pass.app.text
+
+import no.rosbach.pass.app.store.KeyWarning
+import no.rosbach.pass.core.crypto.Fingerprint
+import no.rosbach.pass.core.errors.*
+import no.rosbach.pass.crypto.keys.SubkeyUsage.AUTHENTICATION
+import no.rosbach.pass.crypto.keys.SubkeyUsage.ENCRYPTION
+import java.time.ZoneId
+import java.time.ZoneOffset
+import kotlin.reflect.KClass
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.time.Instant
+
+class MessagesTest {
+    private val fingerprint = Fingerprint("0123456789ABCDEF0123456789ABCDEF01234567")
+    private val expiry = Instant.parse("2026-12-01T12:00:00Z")
+
+    /** At least one of each leaf, with [text] wherever there can be text from outside. */
+    private fun errors(text: String): List<Any> = listOf(
+        EntryNotFound(text), StoreIoFailure(text, text), FieldMissing(text), ClipboardBusy,
+        CardStatusError(0x6982), MalformedCardData(text), WrongPin(3), WrongPin(1), WrongPin(0), PinBlocked, PinTooLong,
+        PinKdfUnsupported, PinEntryCancelled, NoMatchingKey(listOf(text, text), text),
+        NoMatchingKey(listOf(text), null),
+        IntegrityCheckFailed, NotIntegrityProtected, UnsupportedMessage(text), MalformedMessage(text),
+        RemoteUnreachable(text), UnknownHostKey(text, 22, text, text), HostKeyChanged(text, 2222, text),
+        AuthenticationRejected(text), AuthenticationTimedOut(text), RemoteRejected(text), GitIoFailure(text, text),
+        CloneTargetNotEmpty, RemoteHasNoBranch, UnrepresentableNames(List(5) { text }), RemoteHistoryRewritten,
+        NoAuthenticationKey, UnsupportedCardKey(text), UnsupportedRemote(text), AppFileUnusable(text, text),
+        NoGpgId(""), NoGpgId(text), RecipientNotFound(text), NotAClone(text),
+    ) + CardUnavailableReason.entries.map(::CardUnavailable)
+
+    private fun warnings(text: String): List<KeyWarning> = listOf(
+        KeyWarning.NotFound(text),
+        KeyWarning.Untrusted(text, fingerprint),
+        KeyWarning.Revoked(text, ENCRYPTION),
+        KeyWarning.Expired(text, ENCRYPTION, expiry),
+        KeyWarning.ExpiresSoon(text, AUTHENTICATION, expiry, 30),
+    )
+
+    /** What each set says about [error], for the sets that have it. */
+    private fun messages(error: Any): List<String> = listOfNotNull(
+        (error as? CopyError)?.message(),
+        (error as? SyncError)?.message(),
+        (error as? UseCardError)?.message(),
+        (error as? SetupError)?.message(),
+        (error as? StartError)?.message(),
+        (error as? OpenError)?.message(),
+        (error as? CardIoError)?.message(),
+        (error as? CardFailure)?.message(),
+        (error as? RemoteError)?.message(),
+        (error as? AppFileUnusable)?.message(),
+    )
+
+    private fun allMessages(text: String) = errors(text).flatMap(::messages) + warnings(text).map { it.message() }
+
+    /** The classes in a sealed set. `KClass.sealedSubclasses` would need kotlin-reflect. */
+    private fun leaves(set: Class<*>): Set<Class<*>> =
+        if (set.isSealed) set.permittedSubclasses.flatMap(::leaves).toSet() else setOf(set)
+
+    private fun leaves(vararg sets: KClass<*>): Set<Class<*>> = sets.flatMap { leaves(it.java) }.toSet()
+
+    @Test
+    fun `every error has a message`() {
+        val shown = leaves(
+            CopyError::class, SyncError::class, UseCardError::class, SetupError::class, StartError::class,
+            OpenError::class, CardIoError::class, AppFileUnusable::class,
+        )
+        assertTrue(shown.size > 30, "$shown")
+        assertEquals(shown, errors("text").map { it.javaClass }.toSet())
+        assertEquals(leaves(KeyWarning::class), warnings("text").map { it.javaClass }.toSet())
+
+        for (message in allMessages("text")) {
+            assertTrue(message.endsWith("."), message)
+            assertFalse(message.endsWith(".."), message)
+        }
+    }
+
+    @Test
+    fun `an error says the same in every set`() {
+        for (error in errors("text")) assertEquals(1, messages(error).toSet().size, "$error: ${messages(error)}")
+    }
+
+    @Test
+    fun `no message has a control character`() {
+        for (message in allMessages("a\u0000\u001B[2J\r\n\t\u202E\u200B\u2028\uDB40\uDC41z")) {
+            assertFalse(message.any { it.isISOControl() }, message)
+            assertEquals(message.forDisplay(), message)
+        }
+    }
+
+    @Test
+    fun `a wrong PIN says how many attempts are left`() {
+        assertEquals("Wrong PIN. 2 attempts left.", WrongPin(2).message())
+        assertEquals("Wrong PIN. 1 attempt left before the PIN is blocked.", WrongPin(1).message())
+        assertEquals(PinBlocked.message(), WrongPin(0).message())
+        assertEquals(
+            "The PIN is blocked. Unblock it with the reset code or admin PIN, for example with \"gpg --card-edit\".",
+            PinBlocked.message(),
+        )
+    }
+
+    @Test
+    fun `a card that can't be used says why`() {
+        for (reason in CardUnavailableReason.entries) {
+            assertEquals(reason.userMessage, CardUnavailable(reason).message())
+        }
+        assertContains(CardStatusError(0x0A82).message(), "0A82")
+    }
+
+    @Test
+    fun `a changed host key names the host and the fingerprint`() {
+        val message = HostKeyChanged("example.com", 2222, "SHA256:abc").message()
+        assertTrue(message.startsWith("Someone may be intercepting the connection."), message)
+        for (part in listOf("example.com", "2222", "SHA256:abc")) assertContains(message, part)
+    }
+
+    @Test
+    fun `an expired key says when, and what to do`() {
+        assertEquals(
+            "Your encryption subkey expired on 2026-12-01. Renew it and commit the new public key to .gpg-identities/.",
+            KeyWarning.Expired("test@example.invalid", ENCRYPTION, expiry).message(ZoneOffset.UTC),
+        )
+        assertEquals(
+            "Your authentication subkey expires on 2026-12-01. Renew it and commit the new public key to " +
+                ".gpg-identities/.",
+            KeyWarning.ExpiresSoon("test@example.invalid", AUTHENTICATION, expiry, 30).message(ZoneOffset.UTC),
+        )
+    }
+
+    @Test
+    fun `dates are in the time zone of the user`() {
+        val warning = KeyWarning.Expired("test@example.invalid", ENCRYPTION, Instant.parse("2026-12-01T23:30:00Z"))
+        assertContains(warning.message(ZoneId.of("Europe/Oslo")), "2026-12-02")
+        assertContains(warning.message(ZoneId.of("America/New_York")), "2026-12-01")
+    }
+
+    @Test
+    fun `a long list is cut`() {
+        val message = UnrepresentableNames(List(1000) { "name$it" }).message()
+        assertContains(message, "name0, name1, name2 and 997 more.")
+    }
+
+    @Test
+    fun `a store without any gpg-id says so`() =
+        assertTrue(NoGpgId("").message().startsWith("There is no .gpg-id in this store."))
+}

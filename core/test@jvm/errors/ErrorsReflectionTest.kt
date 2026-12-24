@@ -17,6 +17,8 @@ class ErrorsReflectionTest {
         NoGpgId::class.java,
         StoreIoFailure::class.java,
         AppFileUnusable::class.java,
+        FieldMissing::class.java,
+        ClipboardBusy::class.java,
         CardUnavailable::class.java,
         CardStatusError::class.java,
         MalformedCardData::class.java,

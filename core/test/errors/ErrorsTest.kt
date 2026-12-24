@@ -62,6 +62,18 @@ class ErrorsTest {
         assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
     }
 
+    private fun describe(error: CopyError): String = when (error) {
+        is ReadEntryError -> describe(error)
+        is FieldMissing -> "FieldMissing"
+        ClipboardBusy -> "ClipboardBusy"
+    }
+
+    @Test
+    fun `exhaustive when over CopyError covers every leaf`() {
+        val leaves: List<CopyError> = listOf(EntryNotFound("personal/example.com"), FieldMissing("login"), ClipboardBusy)
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
+
     /** Exhaustive, no `else`, over the write-side sets. */
     private fun describe(error: WriteEntryError): String = when (error) {
         is NoGpgId -> "NoGpgId"

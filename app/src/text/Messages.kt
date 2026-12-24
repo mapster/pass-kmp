@@ -1,0 +1,234 @@
+package no.rosbach.pass.app.text
+
+import no.rosbach.pass.app.store.KeyWarning
+import no.rosbach.pass.core.errors.AppFileUnusable
+import no.rosbach.pass.core.errors.AuthenticationRejected
+import no.rosbach.pass.core.errors.AuthenticationTimedOut
+import no.rosbach.pass.core.errors.CardFailure
+import no.rosbach.pass.core.errors.CardIoError
+import no.rosbach.pass.core.errors.CardStatusError
+import no.rosbach.pass.core.errors.CardUnavailable
+import no.rosbach.pass.core.errors.ClipboardBusy
+import no.rosbach.pass.core.errors.CloneError
+import no.rosbach.pass.core.errors.CloneTargetNotEmpty
+import no.rosbach.pass.core.errors.CopyError
+import no.rosbach.pass.core.errors.DecryptError
+import no.rosbach.pass.core.errors.EntryNotFound
+import no.rosbach.pass.core.errors.FieldMissing
+import no.rosbach.pass.core.errors.GitIoFailure
+import no.rosbach.pass.core.errors.HostKeyChanged
+import no.rosbach.pass.core.errors.IntegrityCheckFailed
+import no.rosbach.pass.core.errors.MalformedCardData
+import no.rosbach.pass.core.errors.MalformedMessage
+import no.rosbach.pass.core.errors.NoAuthenticationKey
+import no.rosbach.pass.core.errors.NoGpgId
+import no.rosbach.pass.core.errors.NoMatchingKey
+import no.rosbach.pass.core.errors.NotAClone
+import no.rosbach.pass.core.errors.NotIntegrityProtected
+import no.rosbach.pass.core.errors.OpenError
+import no.rosbach.pass.core.errors.PinBlocked
+import no.rosbach.pass.core.errors.PinEntryCancelled
+import no.rosbach.pass.core.errors.PinKdfUnsupported
+import no.rosbach.pass.core.errors.PinTooLong
+import no.rosbach.pass.core.errors.RecipientNotFound
+import no.rosbach.pass.core.errors.RemoteError
+import no.rosbach.pass.core.errors.RemoteHasNoBranch
+import no.rosbach.pass.core.errors.RemoteHistoryRewritten
+import no.rosbach.pass.core.errors.RemoteRejected
+import no.rosbach.pass.core.errors.RemoteUnreachable
+import no.rosbach.pass.core.errors.SetupError
+import no.rosbach.pass.core.errors.SshIdentityError
+import no.rosbach.pass.core.errors.StartError
+import no.rosbach.pass.core.errors.StoreIoFailure
+import no.rosbach.pass.core.errors.SyncError
+import no.rosbach.pass.core.errors.UnknownHostKey
+import no.rosbach.pass.core.errors.UnrepresentableNames
+import no.rosbach.pass.core.errors.UnsupportedCardKey
+import no.rosbach.pass.core.errors.UnsupportedMessage
+import no.rosbach.pass.core.errors.UnsupportedRemote
+import no.rosbach.pass.core.errors.UseCardError
+import no.rosbach.pass.core.errors.WrongPin
+import no.rosbach.pass.crypto.keys.SubkeyUsage
+import java.time.ZoneId
+import kotlin.time.Instant
+import kotlin.time.toJavaInstant
+
+// What to tell the user about each error: what is wrong, and what to do about it if there is something to do.
+//
+// Each `message()` is for one set, and leaves what it shares with other sets to theirs, so that every leaf has its
+// words in one place. The function for the narrowest type is the one that is called, also after a smart cast.
+// Everything from outside the app goes through forDisplay().
+
+/** For a failed copy of an entry. */
+fun CopyError.message(): String = when (this) {
+    is DecryptError -> message()
+    is StoreIoFailure -> message()
+    is EntryNotFound -> "${name.forDisplay()} is no longer in the store."
+    is FieldMissing -> "This entry has no ${field.forDisplay()}."
+    ClipboardBusy -> "Another program is using the clipboard. Try again."
+}
+
+fun DecryptError.message(): String = when (this) {
+    is CardFailure -> message()
+    IntegrityCheckFailed ->
+        "This entry was damaged or changed after it was encrypted. Get an earlier version of it from the git history."
+    NotIntegrityProtected ->
+        "This entry isn't protected against tampering, so it wasn't opened. Encrypt it again with a newer gpg."
+    is UnsupportedMessage -> "This entry is encrypted in a way that the app doesn't support. ${detail.sentence()}"
+    is MalformedMessage -> "This entry isn't a readable encrypted file. ${detail.sentence()}"
+}
+
+fun CardFailure.message(): String = when (this) {
+    is CardIoError -> message()
+    is WrongPin -> when (retriesLeft) {
+        0 -> PinBlocked.message()
+        1 -> "Wrong PIN. 1 attempt left before the PIN is blocked."
+        else -> "Wrong PIN. $retriesLeft attempts left."
+    }
+    PinBlocked ->
+        "The PIN is blocked. Unblock it with the reset code or admin PIN, for example with \"gpg --card-edit\"."
+    PinTooLong -> "This PIN is too long for a YubiKey. Check it and try again."
+    PinKdfUnsupported ->
+        "This YubiKey wants hashed PINs, which the app doesn't support. Turn that off with \"kdf-setup off\" in " +
+            "\"gpg --card-edit\"."
+    PinEntryCancelled -> "No PIN was entered."
+    is NoMatchingKey -> {
+        val has = cardKeyId?.let { "This YubiKey has the key ${it.forDisplay()}" } ?: "This YubiKey has no key for this"
+        "$has. Use one with ${messageKeyIds.shortList(" or ")}."
+    }
+}
+
+fun CardIoError.message(): String = when (this) {
+    is CardUnavailable -> reason.userMessage
+    is CardStatusError ->
+        "The YubiKey refused the request (status ${"%04X".format(statusWord)}). Connect it again, or use another."
+    is MalformedCardData -> "The YubiKey gave an answer that can't be understood. Connect it again, or use another."
+}
+
+fun SshIdentityError.message(): String = when (this) {
+    is CardIoError -> message()
+    NoAuthenticationKey ->
+        "This YubiKey has no authentication key, which is needed for SSH. Add one with gpg."
+    is UnsupportedCardKey ->
+        "The authentication key on this YubiKey can't be used. Only RSA keys are supported. ${detail.sentence()}"
+}
+
+fun RemoteError.message(): String = when (this) {
+    is CardFailure -> message()
+    is GitIoFailure -> message()
+    is RemoteUnreachable -> "Can't reach ${host.forDisplay()}. Check the network and try again."
+    is UnknownHostKey ->
+        "${address(host, port)} isn't known yet. Check that its key has the fingerprint ${fingerprint.forDisplay()}."
+    is HostKeyChanged ->
+        "Someone may be intercepting the connection. ${address(host, port)} has another key than before, with the " +
+            "fingerprint ${fingerprint.forDisplay()}. The connection was stopped. Ask whoever runs the host " +
+            "if they changed it."
+    is AuthenticationRejected ->
+        "${host.forDisplay()} doesn't accept the SSH key on this YubiKey. Add the key there and try again."
+    is AuthenticationTimedOut ->
+        "${host.forDisplay()} stopped waiting for the login. Try again, and be quicker with the PIN or the touch."
+    is RemoteRejected -> "The server refused the request. ${detail.sentence()}"
+}
+
+fun CloneError.message(): String = when (this) {
+    is RemoteError -> message()
+    is UnrepresentableNames -> message()
+    CloneTargetNotEmpty -> "There are already files where the store should be. Move them away and try again."
+    RemoteHasNoBranch -> "The repository is empty, or has no default branch. Push a store to it and try again."
+}
+
+fun SyncError.message(): String = when (this) {
+    is RemoteError -> message()
+    is UnrepresentableNames -> message()
+    RemoteHistoryRewritten ->
+        "The server's history was replaced, so nothing was synced. Put the old history back, or make a new clone."
+}
+
+/** For a failed change to another card. */
+fun UseCardError.message(): String = when (this) {
+    is SyncError -> message()
+    is SshIdentityError -> message()
+    is AppFileUnusable -> message()
+}
+
+/** For a failed step of the setup. */
+fun SetupError.message(): String = when (this) {
+    is CloneError -> message()
+    is SshIdentityError -> message()
+    is UnsupportedRemote -> message()
+    is AppFileUnusable -> message()
+    is StoreIoFailure -> message()
+    is NoGpgId ->
+        if (name.isEmpty()) "There is no .gpg-id in this store. If it's the right repository, run \"pass init\" in it."
+        else "There is no .gpg-id for ${name.forDisplay()}. Create one with \"pass init\"."
+    is RecipientNotFound ->
+        "The store has no key for ${spec.forDisplay()}. Commit the public key to .gpg-identities/ and try again."
+}
+
+/** For an app that can't start. */
+fun StartError.message(): String = when (this) {
+    is AppFileUnusable -> message()
+    is StoreIoFailure -> message()
+}
+
+/** For a store that can be read, but not synced. */
+fun OpenError.message(): String = when (this) {
+    is NotAClone -> "The store can't be synced. ${detail.sentence()}"
+    is UnsupportedRemote -> message()
+    is GitIoFailure -> message()
+}
+
+// Leaves of several sets.
+
+fun AppFileUnusable.message(): String =
+    "The app can't use its file ${file.forDisplay()}. ${detail.sentence()} Check the file and try again."
+
+fun StoreIoFailure.message(): String =
+    "The store's files can't be used (${operation.forDisplay()}). ${detail.sentence()}"
+
+fun GitIoFailure.message(): String = "Git failed (${operation.forDisplay()}). ${detail.sentence()}"
+
+fun UnsupportedRemote.message(): String = "The address of the repository can't be used. ${reason.sentence()}"
+
+fun UnrepresentableNames.message(): String =
+    "This computer can't have files with these names, or not side by side: ${paths.shortList(", ")}. Rename them on " +
+        "another computer and try again."
+
+/** Dates are those in [zone]. */
+fun KeyWarning.message(zone: ZoneId = ZoneId.systemDefault()): String = when (this) {
+    is KeyWarning.NotFound ->
+        "The store has no key to encrypt to ${recipient.forDisplay()} with. Commit the public key to .gpg-identities/."
+    is KeyWarning.Untrusted ->
+        "You haven't trusted the key of ${recipient.forDisplay()}. Check that its fingerprint is " +
+            "${fingerprint.hex.chunked(4).joinToString(" ")}."
+    is KeyWarning.Revoked ->
+        "The ${usage.label} subkey of ${recipient.forDisplay()} was revoked. Commit a new public key to " +
+            ".gpg-identities/."
+    is KeyWarning.Expired -> "Your ${usage.label} subkey expired on ${at.date(zone)}. $RENEW"
+    is KeyWarning.ExpiresSoon -> "Your ${usage.label} subkey expires on ${at.date(zone)}. $RENEW"
+}
+
+private const val RENEW = "Renew it and commit the new public key to .gpg-identities/."
+
+private val SubkeyUsage.label: String
+    get() = when (this) {
+        SubkeyUsage.ENCRYPTION -> "encryption"
+        SubkeyUsage.AUTHENTICATION -> "authentication"
+    }
+
+private fun Instant.date(zone: ZoneId): String = toJavaInstant().atZone(zone).toLocalDate().toString()
+
+private fun address(host: String, port: Int): String =
+    host.forDisplay() + if (port == SSH_PORT) "" else " (port $port)"
+
+/** For the details of an error, some of which already end as a sentence. */
+private fun String.sentence(): String = forDisplay().let { if (it.endsWith('.')) it else "$it." }
+
+/** A server can name as many as it likes. */
+private fun List<String>.shortList(separator: String): String {
+    val more = size - MAX_LISTED
+    return take(MAX_LISTED).joinToString(separator) { it.forDisplay() } + if (more > 0) " and $more more" else ""
+}
+
+private const val MAX_LISTED = 3
+private const val SSH_PORT = 22

@@ -94,8 +94,12 @@ class CardAccess(
         val _ = session.withCard { card, _ -> card.lock() }
     }
 
-    /** Wipes the PIN if it has expired, and updates [pinCached]. */
-    private fun checkPin() = synchronized(pinCheck) { cached.value = cache.isCached }
+    /** Whether the PIN is cached at this moment, where [pinCached] can miss for a while that it has expired. */
+    internal fun isPinCached(): Boolean = checkPin()
+
+    /** Wipes the PIN if it has expired, updates [pinCached], and returns it. */
+    @IgnorableReturnValue
+    private fun checkPin(): Boolean = synchronized(pinCheck) { cache.isCached.also { cached.value = it } }
 
     private fun Settings.pinPolicy() = PinCachePolicy.IdleTimeout(pinIdleMinutes.minutes)
 

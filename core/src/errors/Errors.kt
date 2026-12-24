@@ -34,7 +34,10 @@ sealed interface DecryptError : ReadEntryError
 sealed interface EncryptError : WriteEntryError
 
 /** Future: typealias ReadEntryError = StoreAccessError | DecryptError */
-sealed interface ReadEntryError
+sealed interface ReadEntryError : CopyError
+
+/** Future: typealias CopyError = ReadEntryError | FieldMissing | ClipboardBusy */
+sealed interface CopyError
 
 /** Future: typealias WriteEntryError = RecipientsError | EncryptError | StoreIoFailure | GitIoFailure */
 sealed interface WriteEntryError
@@ -103,6 +106,14 @@ data class StoreIoFailure(val operation: String, val detail: String) :
 
 /** A file of the app's own can't be read, understood or written. [detail] never quotes its content. */
 data class AppFileUnusable(val file: String, val detail: String) : UseCardError, SetupError, StartError
+
+// Copy leaves.
+
+/** The entry has no such line, or nothing on it. [field] is `login` or `url`. */
+data class FieldMissing(val field: String) : CopyError
+
+/** Another program is using the clipboard at this moment. Nothing was copied. */
+data object ClipboardBusy : CopyError
 
 // Card leaves.
 
