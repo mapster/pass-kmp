@@ -1,0 +1,162 @@
+package no.rosbach.pass.ui.main
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.maxLengthReject
+import androidx.compose.foundation.text.input.then
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import no.rosbach.pass.app.Settings
+import no.rosbach.pass.app.browse.MainModel
+import no.rosbach.pass.app.text.forDisplay
+import no.rosbach.pass.app.text.message
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.crypto.Fingerprint
+import no.rosbach.pass.core.errors.AppFileUnusable
+import no.rosbach.pass.git.ssh.CardSshIdentity
+import no.rosbach.pass.ui.components.Buttons
+import no.rosbach.pass.ui.components.ErrorText
+import no.rosbach.pass.ui.components.ExactlyText
+import no.rosbach.pass.ui.components.NoteText
+import no.rosbach.pass.ui.components.PinGuard
+import no.rosbach.pass.ui.components.PlainText
+import no.rosbach.pass.ui.components.PublicKey
+import no.rosbach.pass.ui.components.ScrollArea
+
+@Composable
+internal fun SettingsPanel(model: MainModel, guard: PinGuard, onQuit: () -> Unit) = ScrollArea(Modifier.fillMaxSize()) {
+    val settings by model.settings.collectAsState()
+    Title("Times")
+    NumberSetting(
+        "Forget the PIN after", "minutes without use", settings.pinIdleMinutes, Settings.PIN_IDLE_MINUTES, guard,
+    ) { model.save { old -> old.copy(pinIdleMinutes = it) } }
+    NumberSetting(
+        "Clear the clipboard after", "seconds", settings.clipboardSeconds, Settings.CLIPBOARD_SECONDS, guard,
+    ) { model.save { old -> old.copy(clipboardSeconds = it) } }
+    NumberSetting(
+        "Sync by itself after", "minutes, when you use the app", settings.syncAfterMinutes, Settings.SYNC_AFTER_MINUTES,
+        guard,
+    ) { model.save { old -> old.copy(syncAfterMinutes = it) } }
+    NumberSetting(
+        "Warn about a key", "days before it expires", settings.expiryWarningDays, Settings.EXPIRY_WARNING_DAYS, guard,
+    ) { model.save { old -> old.copy(expiryWarningDays = it) } }
+
+    HorizontalDivider()
+    Title("SSH key of your YubiKey")
+    val line = settings.cardIdentity?.takeIf { CardSshIdentity.parse(it) != null }
+    if (line != null) {
+        PublicKey(line, model.clipboard)
+    } else {
+        PlainText("No YubiKey has been chosen for the sync. Connect it first.")
+        OutlinedButton(
+            onClick = {
+                guard.rest()
+                model.useConnectedCard()
+            },
+        ) { Text("Use this YubiKey") }
+    }
+
+    HorizontalDivider()
+    Title("Trusted keys")
+    NoteText("New passwords are only encrypted to these.")
+    for (key in settings.trustedKeys.sorted()) ExactlyText(Fingerprint(key).forDisplay())
+
+    HorizontalDivider()
+    val isPinCached by model.pinCached.collectAsState()
+    PlainText(if (isPinCached) "The PIN is remembered." else "The PIN isn't remembered.")
+    Buttons {
+        OutlinedButton(model::forgetPin, enabled = isPinCached) { Text("Forget PIN") }
+        OutlinedButton(onQuit) { Text("Quit") }
+    }
+}
+
+@Composable
+private fun Title(text: String) = Text(
+    text = text,
+    modifier = Modifier.semantics { heading() },
+    style = MaterialTheme.typography.titleMedium,
+)
+
+/**
+ * A number that is saved with its button or Enter, and not while it is typed. [saved] is what is saved now. What [save]
+ * doesn't take stays in the field, with the reason below it.
+ */
+@Composable
+internal fun NumberSetting(
+    label: String,
+    unit: String,
+    saved: Int,
+    range: IntRange,
+    guard: PinGuard,
+    save: suspend (Int) -> Outcome<Unit, AppFileUnusable>,
+) {
+    val text = remember(saved) { TextFieldState(saved.toString()) }
+    var error by remember(saved) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    fun onSave() {
+        val outOfRange = "Enter a number from ${range.first} to ${range.last}."
+        val number = text.text.toString().trim().toIntOrNull()
+        if (number == null) {
+            error = outOfRange
+            return
+        }
+        scope.launch {
+            val outcome = save(number)
+            // The reason that comes with the outcome has the name that the setting has in the file.
+            error = (outcome as? Outcome.Err)?.error?.let { if (number in range) it.message() else outOfRange }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        PlainText(label)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                state = text,
+                modifier = Modifier
+                    .width(96.dp)
+                    .semantics { contentDescription = "$label, in $unit" }
+                    .onPreviewKeyEvent { event ->
+                        val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
+                        if (isEnter && event.type == KeyEventType.KeyDown) onSave()
+                        isEnter
+                    },
+                isError = error != null,
+                inputTransformation = guard.guard.then(InputTransformation.maxLengthReject(6)),
+                lineLimits = TextFieldLineLimits.SingleLine,
+            )
+            NoteText(unit, Modifier.weight(1f, fill = false))
+            if (text.text.toString() != saved.toString()) Button(::onSave) { Text("Save") }
+        }
+        error?.let { ErrorText(it) }
+    }
+}

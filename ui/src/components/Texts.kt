@@ -1,0 +1,82 @@
+package no.rosbach.pass.ui.components
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.text.forDisplay
+import no.rosbach.pass.app.text.message
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.errors.ClipboardBusy
+
+/** Read aloud when it appears. */
+@Composable
+internal fun ErrorText(text: String, modifier: Modifier = Modifier) = Text(
+    text = text,
+    modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    color = MaterialTheme.colorScheme.error,
+    style = MaterialTheme.typography.bodyMedium,
+)
+
+@Composable
+internal fun PlainText(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium)
+
+/** Less important than [PlainText]. */
+@Composable
+internal fun NoteText(text: String, modifier: Modifier = Modifier) = Text(
+    text = text,
+    modifier = modifier,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    style = MaterialTheme.typography.bodySmall,
+)
+
+/** For what is compared or typed letter by letter. It isn't reordered by letters written from right to left. */
+@Composable
+internal fun ExactlyText(text: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) = Text(
+    text = text,
+    modifier = modifier,
+    maxLines = maxLines,
+    overflow = TextOverflow.Ellipsis,
+    style = MaterialTheme.typography.bodyMedium
+        .copy(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr),
+)
+
+/** Buttons side by side, or below each other when there is no room for that. */
+@Composable
+internal fun Buttons(content: @Composable () -> Unit) = FlowRow(
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    itemVerticalAlignment = Alignment.CenterVertically,
+) { content() }
+
+/** The [line] to add at a git host. It stays on the clipboard, since the user takes a while to get there. */
+@Composable
+internal fun PublicKey(line: String, clipboard: SecretClipboard) = Column(
+    modifier = Modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+) {
+    var outcome by remember(line) { mutableStateOf<Outcome<Unit, ClipboardBusy>?>(null) }
+    ExactlyText(line.forDisplay(), maxLines = 3)
+    Buttons {
+        OutlinedButton(onClick = { outcome = clipboard.copyToKeep(line.toCharArray()) }) { Text("Copy") }
+        if (outcome is Outcome.Ok) NoteText("Copied.", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+    (outcome as? Outcome.Err)?.let { ErrorText(it.error.message()) }
+}

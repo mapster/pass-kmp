@@ -7,7 +7,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -36,6 +35,8 @@ import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.core.sync.SyncState
 import no.rosbach.pass.crypto.keys.SubkeyUsage
 import no.rosbach.pass.ui.AppTheme
+import no.rosbach.pass.ui.components.LocalClock
+import no.rosbach.pass.ui.semantics
 import no.rosbach.pass.ui.typeText
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
@@ -250,16 +251,6 @@ class QuickPopupTest {
             assertEquals("sh", query())
             searchField().assertIsFocused()
         }
-    }
-
-    /** Everything in the semantics tree, also what is cleared away or merged. */
-    private fun ComposeUiTest.semantics(): String = buildString {
-        fun add(node: SemanticsNode) {
-            node.config.forEach { append(it.key.name).append('=').append(it.value).append('\n') }
-            node.children.forEach(::add)
-        }
-        add(onRoot(useUnmergedTree = true).fetchSemanticsNode())
-        add(onRoot().fetchSemanticsNode())
     }
 
     /** The search field has only [query], also after undoing, and [typed] is nowhere. */

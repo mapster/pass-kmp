@@ -1,5 +1,6 @@
 package no.rosbach.pass.app.text
 
+import no.rosbach.pass.core.crypto.Fingerprint
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -61,5 +62,28 @@ class DisplayTest {
     fun `indices still fit`() {
         val family = "\uD83D\uDC68\u200D\uD83D\uDC67/example"
         assertEquals("\uD83D\uDC68\uFFFD\uD83D\uDC67/example", family.forDisplay())
+    }
+
+    private fun assertExact(expected: String, text: String) {
+        val shown = text.forExactDisplay()
+        assertEquals(expected, shown.text)
+        assertEquals(expected != text, shown.hasHidden)
+    }
+
+    @Test
+    fun `in exact text, everything that looks like nothing is replaced`() {
+        assertExact("correct horse", "correct horse")
+        assertExact("a\uFFFDb", "a\u200Bb")
+        assertExact("a\uFFFDb", "a\u202Eb")
+        assertExact("\uFFFDab\uFFFD\uFFFD", " ab  ")
+        assertExact("a\uFFFDb \uFFFDc", "a\u00A0b \u2003c")
+        assertExact("\uFFFD\uFFFD", "  ")
+        assertExact("", "")
+    }
+
+    @Test
+    fun `a fingerprint is in groups of four`() {
+        val fingerprint = Fingerprint("0123456789ABCDEF0123456789ABCDEF01234567")
+        assertEquals("0123 4567 89AB CDEF 0123 4567 89AB CDEF 0123 4567", fingerprint.forDisplay())
     }
 }

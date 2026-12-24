@@ -1,0 +1,177 @@
+package no.rosbach.pass.ui.main
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.dp
+import no.rosbach.pass.app.browse.Browser
+import no.rosbach.pass.app.browse.BrowserState
+import no.rosbach.pass.app.copy.EntryField
+import no.rosbach.pass.app.quick.QuickPhase
+import no.rosbach.pass.app.text.ExactText
+import no.rosbach.pass.app.text.forDisplay
+import no.rosbach.pass.app.text.forExactDisplay
+import no.rosbach.pass.app.text.message
+import no.rosbach.pass.core.Entry
+import no.rosbach.pass.ui.components.Buttons
+import no.rosbach.pass.ui.components.CardHint
+import no.rosbach.pass.ui.components.CardWorking
+import no.rosbach.pass.ui.components.ErrorText
+import no.rosbach.pass.ui.components.ExactlyText
+import no.rosbach.pass.ui.components.NoteText
+import no.rosbach.pass.ui.components.PinGuard
+import no.rosbach.pass.ui.components.RestingPlace
+import no.rosbach.pass.ui.components.ScrollArea
+
+/** The entry that is selected in [browser], whose state is [state]. [isEmpty] is whether the store has no entries. */
+@Composable
+internal fun EntryDetails(state: BrowserState, isEmpty: Boolean, browser: Browser, guard: PinGuard) {
+    val name = state.selected
+    if (name == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            NoteText(if (isEmpty) "There are no entries in this store." else "Choose an entry to see it here.")
+        }
+        return
+    }
+    // By the title, so that Tab goes on from there.
+    val place = remember { RestingPlace() }
+    ScrollArea(Modifier.fillMaxSize()) {
+        Text(
+            text = name.path.forDisplay(),
+            modifier = place.modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Ltr),
+        )
+        val entry = state.entry
+        if (entry != null) {
+            LaunchedEffect(entry) { guard.rest(place) }
+            UnlockedEntry(entry) { browser.copy(it) }
+            return@ScrollArea
+        }
+        when (val phase = state.phase) {
+            is QuickPhase.WaitingForCard -> Waiting(browser) { CardHint(phase.reason) }
+            is QuickPhase.Working -> Waiting(browser) { CardWorking(phase.since) }
+            is QuickPhase.Pin, is QuickPhase.Failed, QuickPhase.Searching -> {
+                if (phase is QuickPhase.Failed) ErrorText(phase.error.message())
+                LockedEntry(
+                    onUnlock = {
+                        guard.rest(place)
+                        browser.unlock()
+                    },
+                    onCopy = {
+                        guard.rest(place)
+                        browser.copy(it)
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** Something is going on, which can be stopped. */
+@Composable
+private fun Waiting(browser: Browser, hint: @Composable () -> Unit) = Column(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalAlignment = Alignment.CenterHorizontally,
+) {
+    hint()
+    TextButton(onClick = { val _ = browser.back() }) { Text("Cancel") }
+}
+
+@Composable
+private fun LockedEntry(onUnlock: () -> Unit, onCopy: (EntryField) -> Unit) = Buttons {
+    Button(onUnlock) { Text("Unlock") }
+    for ([field, label] in listOf(
+        EntryField.PASSWORD to "Copy password", EntryField.LOGIN to "Copy login", EntryField.URL to "Copy URL",
+    )) {
+        OutlinedButton(onClick = { onCopy(field) }) { Text(label) }
+    }
+}
+
+/**
+ * The content of [entry]. The password is only in what Compose knows while it is shown, and so are the lines that
+ * aren't the login or the URL, as they may be secrets too.
+ *
+ * ## String exposure
+ *
+ * Compose shows only `String`s, which can't be wiped. So these stay in memory, also after [Entry.clear], until they are
+ * collected:
+ * - the password, from when **Show** is pressed: the text that is shown, and the layout and semantics made from it.
+ * - the login and the URL, from when the entry is unlocked, and the other lines from when they are shown. The [Entry]
+ *   has all of them as `String`s in any case.
+ *
+ * They are let go of when the entry is cleared or hidden, as this is left then. An accessibility service gets what is
+ * shown.
+ */
+@Composable
+internal fun UnlockedEntry(entry: Entry, onCopy: (EntryField) -> Unit) {
+    var isPasswordShown by remember(entry) { mutableStateOf(false) }
+    val password = remember(entry, isPasswordShown) {
+        if (isPasswordShown) entry.password.concatToString().forExactDisplay() else null
+    }
+    EntryLine("Password", password, onCopy = { onCopy(EntryField.PASSWORD) }) {
+        TextButton(onClick = { isPasswordShown = !isPasswordShown }) { Text(if (isPasswordShown) "Hide" else "Show") }
+    }
+    val login = remember(entry) { entry.login }
+    val url = remember(entry) { entry.url }
+    if (!login.isNullOrEmpty()) EntryLine("Login", login.forExactDisplay(), { onCopy(EntryField.LOGIN) })
+    if (!url.isNullOrEmpty()) EntryLine("URL", url.forExactDisplay(), { onCopy(EntryField.URL) })
+
+    // The login and the URL are each on a line of their own.
+    if (entry.lines.size > listOfNotNull(login, url).size) AllLines(entry)
+}
+
+/** [text] is null while it is hidden. */
+@Composable
+private fun EntryLine(
+    label: String,
+    text: ExactText?,
+    onCopy: () -> Unit,
+    toggle: @Composable () -> Unit = {},
+) = Column(Modifier.fillMaxWidth()) {
+    NoteText(label)
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Always as many dots, so that they don't tell how long it is.
+        if (text == null) ExactlyText(DOTS, Modifier.weight(1f).semantics { contentDescription = "Hidden" })
+        else ExactlyText(text.text, Modifier.weight(1f))
+        toggle()
+        TextButton(onCopy) { Text("Copy") }
+    }
+    if (text?.hasHidden == true) {
+        val what = if (label == "URL") label else label.lowercase()
+        NoteText("The $what has characters that can't be seen, shown as \uFFFD here. Copy gives the real ones.")
+    }
+}
+
+@Composable
+private fun AllLines(entry: Entry) {
+    var isShown by remember(entry) { mutableStateOf(false) }
+    TextButton(onClick = { isShown = !isShown }) { Text(if (isShown) "Hide all lines" else "Show all lines") }
+    if (!isShown) return
+    val lines = remember(entry) { entry.lines.map { it.forExactDisplay() } }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (line in lines) ExactlyText(line.text)
+    }
+    if (lines.any { it.hasHidden }) NoteText("\uFFFD stands for a character that can't be seen.")
+}
+
+private const val DOTS = "••••••••••"

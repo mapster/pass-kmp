@@ -1,0 +1,225 @@
+package no.rosbach.pass.app.browse
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import no.rosbach.pass.app.AppPaths
+import no.rosbach.pass.app.SettingsFile
+import no.rosbach.pass.app.UsageFile
+import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.copy.EntryCopier
+import no.rosbach.pass.app.copy.FakeClipboard
+import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.quick.QuickPhase
+import no.rosbach.pass.app.store.KeyWarning
+import no.rosbach.pass.app.store.StoreSession
+import no.rosbach.pass.app.store.StoreSync
+import no.rosbach.pass.cardsim.SimCardConnector
+import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
+import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.errors.AppFileUnusable
+import no.rosbach.pass.core.errors.CardUnavailable
+import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
+import no.rosbach.pass.core.errors.NoMatchingKey
+import no.rosbach.pass.core.errors.UnknownHostKey
+import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.throwIfError
+import no.rosbach.pass.crypto.pin.Pin
+import no.rosbach.pass.git.CommitIdentity
+import no.rosbach.pass.git.GitCredentialProvider
+import no.rosbach.pass.git.GitStoreRepository
+import no.rosbach.pass.git.RemoteUrl
+import no.rosbach.pass.git.ssh.CardSshIdentity
+import no.rosbach.pass.git.ssh.CardSshSigner
+import no.rosbach.pass.git.ssh.KnownHosts
+import no.rosbach.pass.git.transport.GitAccess
+import no.rosbach.pass.gitsim.GitTestServer
+import no.rosbach.pass.gitsim.commitFiles
+import no.rosbach.pass.gitsim.file
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+
+/** Against a real SSH server. */
+@Timeout(30)
+class MainModelTest {
+    @TempDir
+    lateinit var directory: Path
+
+    private val scope = CoroutineScope(Dispatchers.Default)
+    private val open = mutableListOf<AutoCloseable>()
+    private val reader = SimCardConnector(SoftwareOpenPgpCard(testKey))
+
+    private lateinit var server: GitTestServer
+    private lateinit var card: CardAccess
+    private lateinit var settings: SettingsFile
+    private lateinit var model: MainModel
+
+    @AfterEach
+    fun close() {
+        scope.cancel()
+        for (each in open.reversed()) each.close()
+    }
+
+    /** With a clone that hasn't been synced, no PIN cached, and a host that is known only if [trusted]. */
+    private suspend fun start(trusted: Boolean = true) {
+        val paths = AppPaths(directory)
+        settings = SettingsFile.open(paths).throwIfError()
+        card = CardAccess(reader, settings.current, scope)
+        val identity = CardSshIdentity.read(card.session).throwIfError()
+        settings.update { it.copy(cardIdentity = identity.toLine()) }.throwIfError()
+        server = GitTestServer(directory.resolve("remote.git"), identity.publicKey).also { open += it }
+        commit("personal/example.com")
+
+        // With another file for the known hosts, so that the app's own can be left empty.
+        val setupHosts = KnownHosts(directory.resolve("setup-hosts"))
+        setupHosts.trust(server.hostKey("ssh-ed25519")).throwIfError()
+        val credentials = object : GitCredentialProvider {
+            override fun sshSigners(remote: RemoteUrl) = listOf(CardSshSigner(card.session, identity)).ok()
+        }
+        val setup = CommitIdentity("setup", "setup@example.invalid")
+        answering {
+            GitStoreRepository.clone(server.remote, paths.store, setup, GitAccess(credentials, setupHosts))
+                .throwIfError().close()
+        }
+        card.clearPin().join()
+
+        val knownHosts = KnownHosts(paths.knownHosts)
+        if (trusted) knownHosts.trust(server.hostKey("ssh-ed25519")).throwIfError()
+        val store = StoreSession.open(paths, settings, card, knownHosts).throwIfError().also { open += it }
+        val clipboard = SecretClipboard(FakeClipboard(), settings.current, scope)
+        val copier = EntryCopier(store, card, clipboard, UsageFile(paths), scope)
+        val browser = Browser(store, copier, card, scope)
+        val sync = StoreSync(store, card, settings, knownHosts)
+        model = MainModel(store, sync, browser, settings, card, clipboard, scope)
+    }
+
+    private fun commit(vararg entries: String) {
+        val gpgId = file(".gpg-id", testKey.recipient + "\n")
+        val key = file(".gpg-identities/test.asc", testKey.publicArmored().decodeToString())
+        val _ = server.repository
+            .commitFiles("main", gpgId, key, *entries.map { file("$it.gpg", it) }.toTypedArray())
+    }
+
+    /** Runs [block], and gives the PIN when it is asked for. */
+    private suspend fun answering(block: suspend () -> Unit) {
+        val job = scope.async { block() }
+        card.prompt.filterNotNull().first().submit(Pin("123456".toCharArray()))
+        job.await()
+    }
+
+    private suspend fun until(condition: () -> Boolean) = withTimeout(10.seconds) { while (!condition()) delay(2) }
+
+    /** The prompt is there as for the user, in the state of the browser. */
+    private suspend fun enterPin() {
+        until { model.browser.state.value.phase is QuickPhase.Pin }
+        assertIs<QuickPhase.Pin>(model.browser.state.value.phase).prompt.submit(Pin("123456".toCharArray()))
+    }
+
+    private suspend fun awaitDone() = until { !model.isSyncing.value }
+
+    private val lastError get() = model.syncState?.value?.lastError
+    private val listed get() = model.listing.value.names.map { it.path }
+
+    @Test
+    fun `sync now asks for the PIN and lists what was pulled`() = runBlocking {
+        start()
+        commit("personal/example.com", "work/new")
+
+        model.syncNow()
+        model.syncNow()
+        enterPin()
+        awaitDone()
+
+        assertEquals(listOf("personal/example.com", "work/new"), listed)
+        assertEquals(listOf("personal", "work"), model.profiles.value)
+        assertEquals(1, server.authentications - AUTHENTICATIONS_BEFORE)
+        assertNull(lastError)
+        assertNull(model.syncError.value)
+    }
+
+    @Test
+    fun `a host that isn't known can be trusted, and is then synced with`() = runBlocking {
+        start(trusted = false)
+        model.syncNow()
+        awaitDone()
+        val key = assertIs<UnknownHostKey>(lastError)
+        assertNull(model.syncError.value, "it is in the state of the sync")
+
+        model.trustHost(key)
+        enterPin()
+        awaitDone()
+
+        assertNull(lastError)
+    }
+
+    @Test
+    fun `another YubiKey can be used, and what kept it from that is an error`() = runBlocking {
+        start()
+        reader.card = SoftwareOpenPgpCard(otherKey)
+        model.syncNow()
+        enterPin()
+        awaitDone()
+        assertIs<NoMatchingKey>(lastError)
+
+        reader.card = null
+        model.useConnectedCard()
+        awaitDone()
+        assertEquals(CardUnavailable(NO_CARD), model.syncError.value)
+
+        reader.card = SoftwareOpenPgpCard(testKey)
+        model.useConnectedCard()
+        enterPin()
+        awaitDone()
+        assertNull(model.syncError.value)
+        assertNull(lastError)
+    }
+
+    @Test
+    fun `a prompt that is cancelled is no error of its own`() = runBlocking {
+        start()
+        model.syncNow()
+        until { model.browser.state.value.phase is QuickPhase.Pin }
+        assertTrue(model.browser.back())
+        awaitDone()
+        assertNull(model.syncError.value)
+    }
+
+    @Test
+    fun `settings are saved or refused, and the key warnings follow them`() = runBlocking {
+        start()
+        val fingerprint = testKey.primaryFingerprint.hex
+        assertEquals(1, model.keyWarnings.value.filterIsInstance<KeyWarning.Untrusted>().size)
+
+        val refused = assertIs<Outcome.Err<AppFileUnusable>>(model.save { it.copy(clipboardSeconds = 4) })
+        assertEquals("the setting clipboardSeconds must be from 5 to 600", refused.error.detail)
+        assertEquals(45, model.settings.value.clipboardSeconds)
+
+        model.save { it.copy(trustedKeys = setOf(fingerprint)) }.throwIfError()
+        assertFalse(model.keyWarnings.value.isEmpty(), "only the days count here")
+        model.save { it.copy(expiryWarningDays = 30) }.throwIfError()
+        assertEquals(emptyList(), model.keyWarnings.value)
+    }
+
+    private companion object {
+        /** That of the clone. */
+        const val AUTHENTICATIONS_BEFORE = 1
+        val testKey = TestKeys.rsa()
+        val otherKey = TestKeys.rsa()
+    }
+}

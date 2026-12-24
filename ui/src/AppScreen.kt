@@ -1,0 +1,67 @@
+package no.rosbach.pass.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
+import no.rosbach.pass.app.AppState
+import no.rosbach.pass.app.browse.MainModel
+import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.text.message
+import no.rosbach.pass.ui.components.ErrorText
+import no.rosbach.pass.ui.components.PlainText
+import no.rosbach.pass.ui.main.MainScreen
+import no.rosbach.pass.ui.setup.SetupScreen
+
+/**
+ * Shows whatever [app] is doing: starting, setting up, ready or broken. It fills its window, which can be as small as
+ * 720x480 dp.
+ *
+ * [main] is made by the caller once [app] is [AppState.Ready]. Until then it is null, and the app seems to be starting.
+ * When the window is closed or minimised, the caller calls `main.browser.hide()`. [card] and [clipboard] are the ones
+ * of the app; [clipboard] is null until the settings have been read. The setup works in [scope], so that it goes on
+ * when the window is closed; cancel and join it before closing the app. [onQuit] ends the app.
+ */
+@Composable
+fun AppScreen(
+    app: AppState,
+    main: MainModel?,
+    card: CardAccess,
+    clipboard: SecretClipboard?,
+    scope: CoroutineScope,
+    onQuit: () -> Unit,
+) = Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    when (app) {
+        AppState.Starting -> Starting()
+        is AppState.SettingUp -> if (clipboard == null) Starting() else SetupScreen(app.setup, card, clipboard, scope)
+        is AppState.Ready -> if (main == null) Starting() else MainScreen(main, onQuit)
+        is AppState.Broken -> Centered {
+            ErrorText(app.error.message())
+            OutlinedButton(onQuit) { Text("Quit") }
+        }
+    }
+}
+
+@Composable
+private fun Starting() = Centered { PlainText("Starting…") }
+
+@Composable
+private fun Centered(content: @Composable () -> Unit) = Box(Modifier.fillMaxSize(), Alignment.Center) {
+    Column(
+        modifier = Modifier.padding(24.dp).widthIn(max = 560.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) { content() }
+}

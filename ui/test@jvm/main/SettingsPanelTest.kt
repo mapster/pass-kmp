@@ -1,0 +1,143 @@
+package no.rosbach.pass.ui.main
+
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.v2.runComposeUiTest
+import kotlinx.coroutines.runBlocking
+import no.rosbach.pass.app.SettingsFile
+import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.quick.QuickPhase
+import no.rosbach.pass.cardsim.SimCardConnector
+import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
+import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.core.throwIfError
+import no.rosbach.pass.git.ssh.CardSshIdentity
+import no.rosbach.pass.ui.AppTheme
+import no.rosbach.pass.ui.components.PinGuard
+import no.rosbach.pass.ui.quick.PopupFixture
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+@OptIn(ExperimentalTestApi::class)
+@Timeout(60)
+class SettingsPanelTest {
+    @TempDir
+    lateinit var directory: Path
+
+    private val fixture by lazy { PopupFixture(directory) }
+    private val settings get() = fixture.settings.current.value
+    private var quits = 0
+
+    @AfterTest
+    fun stop() = fixture.close()
+
+    private fun ComposeUiTest.show() {
+        fixture.start(listOf("personal/mail"))
+        val guard = PinGuard { QuickPhase.Searching }
+        setContent { AppTheme { SettingsPanel(fixture.main, guard) { quits++ } } }
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.await(condition: () -> Boolean) {
+        waitUntil(timeoutMillis = 10_000) { condition() }
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.field(label: String) = onNode(hasContentDescription(label, substring = true))
+
+    @Test
+    fun `each number is saved with its button, and not before`() {
+        runComposeUiTest {
+            show()
+            val cases = listOf(
+                "Forget the PIN after" to { settings.pinIdleMinutes },
+                "Clear the clipboard after" to { settings.clipboardSeconds },
+                "Sync by itself after" to { settings.syncAfterMinutes },
+                "Warn about a key" to { settings.expiryWarningDays },
+            )
+            for ([label, saved] in cases) {
+                onNodeWithText("Save").assertDoesNotExist()
+                val before = saved()
+                field(label).performScrollTo().performTextReplacement("33")
+                waitForIdle()
+                assertEquals(before, saved())
+                onNodeWithText("Save").performClick()
+                await { saved() == 33 }
+            }
+            assertEquals(settings, SettingsFile.open(fixture.paths).throwIfError().current.value)
+        }
+    }
+
+    @Test
+    fun `a setting out of range can't be saved`() {
+        runComposeUiTest {
+            show()
+            for (typed in listOf("4", "601", "", "x", "999999")) {
+                field("Clear the clipboard after").performTextReplacement(typed)
+                field("Clear the clipboard after").performKeyInput { pressKey(Key.Enter) }
+                waitUntil { runCatching { onNodeWithText(RANGE).assertIsDisplayed() }.isSuccess }
+                assertEquals(45, settings.clipboardSeconds)
+            }
+            field("Clear the clipboard after").performTextReplacement("10")
+            onNodeWithText("Save").performClick()
+            await { settings.clipboardSeconds == 10 }
+            onNodeWithText(RANGE).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `the public key is copied to stay, and trusted keys are listed`() {
+        runComposeUiTest {
+            show()
+            onNodeWithText("No YubiKey has been chosen for the sync. Connect it first.").performScrollTo()
+                .assertIsDisplayed()
+
+            val connector = SimCardConnector(SoftwareOpenPgpCard(testKey))
+            val card = CardAccess(connector, fixture.settings.current, fixture.scope)
+            val line = runBlocking { CardSshIdentity.read(card.session) }.throwIfError().toLine()
+            val _ = fixture.settings.update {
+                it.copy(cardIdentity = line, trustedKeys = setOf("0123456789ABCDEF0123456789ABCDEF01234567"))
+            }
+            waitForIdle()
+            onNodeWithText("Copy").performScrollTo().performClick()
+            assertEquals(line, fixture.clipboard)
+            assertNull(fixture.main.clipboard.clearsAt.value)
+            onNodeWithText("0123 4567 89AB CDEF 0123 4567 89AB CDEF 0123 4567").performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `the PIN can be forgotten, and the app quit`() {
+        runComposeUiTest {
+            show()
+            onNodeWithText("Forget PIN").performScrollTo().assertIsNotEnabled()
+            fixture.unlock()
+            waitForIdle()
+            onNodeWithText("Forget PIN").performClick()
+            await { !fixture.main.pinCached.value }
+
+            onNodeWithText("Quit").performClick()
+            assertEquals(1, quits)
+        }
+    }
+
+    private companion object {
+        const val RANGE = "Enter a number from 5 to 600."
+        val testKey = TestKeys.rsa()
+    }
+}

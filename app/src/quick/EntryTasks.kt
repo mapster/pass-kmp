@@ -1,0 +1,208 @@
+package no.rosbach.pass.app.quick
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.card.PinPrompt
+import no.rosbach.pass.app.card.PromptSource
+import no.rosbach.pass.app.copy.EntryCopier
+import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.errors.CopyError
+import no.rosbach.pass.core.errors.PinBlocked
+import no.rosbach.pass.core.errors.PinEntryCancelled
+import no.rosbach.pass.core.errors.PinTooLong
+import no.rosbach.pass.core.errors.WrongPin
+import no.rosbach.pass.crypto.pin.PinPurpose
+import no.rosbach.pass.crypto.pin.PinRequest
+
+/** Something to do with an entry that takes the card, through an [EntryCopier]. */
+internal interface EntryTask {
+    /** Null while it is being searched for. */
+    val entry: EntryName?
+
+    /** Does it, or returns null when there was nothing to do. It is called again after a wrong PIN. */
+    suspend fun run(): Outcome<Unit, CopyError>?
+
+    /** Called after [run] has succeeded, while holding the lock, unless it was stopped before that. */
+    fun onSuccess() = Unit
+}
+
+/**
+ * The one [EntryTask] that goes on in a window, the PIN for it, and how the last one failed. The windows have one each.
+ *
+ * When no PIN is remembered, a task asks for that at once, without waiting for the card, and the PIN is kept until the
+ * card is ready. It is only ever used for that task, and wiped if the task ends without it. When there is no card, it
+ * is wiped too, and asked for again once there is one. After a wrong PIN, another PIN starts the task again.
+ *
+ * The tasks run in [scope]. Everything else here is only called while holding [lock]. [onChange] is called with it held
+ * when [phase] may have changed, and must call [followCard] before it reads that. Call it, too, when something changes
+ * in [card] or [copier].
+ */
+internal class EntryTasks(
+    private val copier: EntryCopier,
+    private val card: CardAccess,
+    private val scope: CoroutineScope,
+    private val lock: Any,
+    private val onChange: () -> Unit,
+) {
+    /** One that was replaced in [running] changes nothing any more. */
+    private class Running(val task: EntryTask) {
+        lateinit var job: Job
+
+        /** What its PIN comes from, or null while none is needed. */
+        var prompt: PinPrompt? = null
+        var isWaiting = false
+    }
+
+    /** [retry] asks for another PIN, when that is what it takes. */
+    class Failure(val error: CopyError, val task: EntryTask, val retry: PinPrompt?) {
+        val isPinBlocked: Boolean get() = error == PinBlocked || error == WrongPin(0)
+    }
+
+    private var running: Running? = null
+
+    var failure: Failure? = null
+        private set
+
+    /** Whether nothing goes on, not even waiting for another PIN. There may be an error to show. */
+    val isIdle: Boolean get() = running == null && failure?.retry == null
+
+    val phase: QuickPhase
+        get() {
+            val running = running
+            val asked = running?.prompt?.takeUnless { it.isAnswered }
+            val failure = failure
+            val elsewhere = promptElsewhere()
+            return when {
+                // Before one from elsewhere, so that the field isn't replaced under the user's fingers.
+                asked != null -> QuickPhase.Pin(asked, running.task.entry)
+                failure?.retry?.isAnswered == false ->
+                    QuickPhase.Pin(failure.retry, failure.task.entry, failure.error)
+                elsewhere != null -> QuickPhase.Pin(elsewhere)
+                running != null -> copier.waitingFor.value?.let(QuickPhase::WaitingForCard)
+                    ?: QuickPhase.Working(card.busySince.value)
+                failure != null -> QuickPhase.Failed(failure.error)
+                else -> QuickPhase.Searching
+            }
+        }
+
+    /** A prompt that something else in the app waits for, such as a sync. */
+    fun promptElsewhere(): PinPrompt? =
+        card.prompt.value?.takeUnless { it.isAnswered || it === running?.prompt }
+
+    fun isRunning(task: EntryTask): Boolean = running?.task === task
+
+    /** Starts [task], when [isIdle]. */
+    fun start(task: EntryTask) = start(task, if (card.isPinCached()) null else newPrompt())
+
+    private fun start(task: EntryTask, prompt: PinPrompt?) {
+        val run = Running(task)
+        run.prompt = prompt
+        val source = PromptSource { request -> promptFor(run, request) }
+        run.job = scope.launch(source, CoroutineStart.LAZY) { run(run) }
+        running = run
+        failure = null
+        onChange()
+        // However it ends, also when it never got to run.
+        val _ = run.job.invokeOnCompletion { synchronized(lock) { run.prompt?.discard() } }
+        val _ = run.job.start()
+    }
+
+    private suspend fun run(run: Running) {
+        val outcome = run.task.run()
+        synchronized(lock) {
+            if (running !== run) return
+            running = null
+            run.prompt?.discard()
+            val error = (outcome as? Outcome.Err)?.error?.takeUnless { it == PinEntryCancelled }
+            if (error != null) failed(run.task, error) else onChange()
+            if (outcome is Outcome.Ok) run.task.onSuccess()
+        }
+    }
+
+    /** Shows that [task] failed. */
+    fun failed(task: EntryTask, error: CopyError) {
+        failure = Failure(error, task, retryPrompt(error))
+        onChange()
+    }
+
+    private fun changed() = synchronized(lock) { onChange() }
+
+    /** One that shows before the card asks for the PIN. */
+    private fun newPrompt() =
+        PinPrompt(PinRequest(PinPurpose.DECRYPT, card.session.lastKnownRetriesLeft)) { changed() }
+
+    /** The prompt for a [request] by the card session, which may have a PIN already. */
+    private fun promptFor(run: Running, request: PinRequest): PinPrompt = synchronized(lock) {
+        onChange()
+        val shown = run.prompt?.takeUnless { it.isTaken }
+        if (shown != null) return shown
+        // The remembered PIN is gone.
+        val prompt = PinPrompt(request) { changed() }
+        run.prompt = prompt
+        if (running === run) onChange() else prompt.discard()
+        prompt
+    }
+
+    /** While there is no card, nothing is asked for, and a PIN from before that is gone. */
+    fun followCard() {
+        val run = running ?: return
+        val isWaiting = copier.waitingFor.value != null
+        if (isWaiting == run.isWaiting) return
+        run.isWaiting = isWaiting
+        run.prompt?.discard()
+        run.prompt = if (isWaiting || card.isPinCached()) null else newPrompt()
+    }
+
+    /** The prompt for another PIN after [error], if that would help. The task starts again once it has one. */
+    private fun retryPrompt(error: CopyError): PinPrompt? {
+        val retriesLeft = when (error) {
+            is WrongPin -> error.retriesLeft.takeIf { it > 0 } ?: return null
+            PinTooLong -> card.session.lastKnownRetriesLeft
+            else -> return null
+        }
+        return PinPrompt(PinRequest(PinPurpose.DECRYPT, retriesLeft)) { hasPin -> retry(hasPin) }
+    }
+
+    private fun retry(hasPin: Boolean): Unit = synchronized(lock) {
+        val failed = failure ?: return
+        if (hasPin) return start(failed.task, failed.retry)
+        failure = null
+        onChange()
+    }
+
+    /** Stops the task that goes on. What its job does after this counts for nothing. */
+    fun stop() {
+        val stopped = running ?: return
+        running = null
+        stopped.prompt?.discard()
+        stopped.job.cancel()
+        onChange()
+    }
+
+    /** Forgets the last error, and stops asking for another PIN after it. */
+    fun forgetFailure() {
+        val forgotten = failure ?: return
+        failure = null
+        forgotten.retry?.discard()
+        onChange()
+    }
+
+    /**
+     * Stops what is going on and returns true, or returns false when there is nothing to stop. That is a PIN prompt,
+     * whoever it is for, a task, or an error that is showing. [shown] is the [phase] that the user sees.
+     */
+    fun back(shown: QuickPhase): Boolean {
+        val elsewhere = promptElsewhere()
+        if (elsewhere == null && running == null && failure == null) return false
+        stop()
+        forgetFailure()
+        // Only when it is the one that shows, and not behind a prompt of ours.
+        if ((shown as? QuickPhase.Pin)?.prompt === elsewhere) elsewhere?.cancel()
+        onChange()
+        return true
+    }
+}

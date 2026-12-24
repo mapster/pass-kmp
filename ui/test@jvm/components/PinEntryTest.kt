@@ -4,7 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -31,6 +30,7 @@ import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinPurpose
 import no.rosbach.pass.crypto.pin.PinRequest
 import no.rosbach.pass.ui.AppTheme
+import no.rosbach.pass.ui.semantics
 import no.rosbach.pass.ui.typeText
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -71,16 +71,6 @@ class PinEntryTest {
     private fun ComposeUiTest.pressEnter() = onRoot().performKeyInput { pressKey(Key.Enter) }
 
     private fun ComposeUiTest.pinField() = onNode(PASSWORD_FIELD)
-
-    /** Everything in the semantics tree, also what is cleared away or merged. */
-    private fun ComposeUiTest.semantics(): String = buildString {
-        fun add(node: SemanticsNode) {
-            node.config.forEach { append(it.key.name).append('=').append(it.value).append('\n') }
-            node.children.forEach(::add)
-        }
-        add(onRoot(useUnmergedTree = true).fetchSemanticsNode())
-        add(onRoot().fetchSemanticsNode())
-    }
 
     @Test
     fun `the PIN goes out as typed and the field is empty afterwards`() {

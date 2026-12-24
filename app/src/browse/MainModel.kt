@@ -1,0 +1,115 @@
+package no.rosbach.pass.app.browse
+
+import kotlin.time.Instant
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import no.rosbach.pass.app.Settings
+import no.rosbach.pass.app.SettingsFile
+import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.store.KeyWarning
+import no.rosbach.pass.app.store.StoreSession
+import no.rosbach.pass.app.store.StoreSync
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.StoreListing
+import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.AppFileUnusable
+import no.rosbach.pass.core.errors.OpenError
+import no.rosbach.pass.core.errors.PinEntryCancelled
+import no.rosbach.pass.core.errors.UnknownHostKey
+import no.rosbach.pass.core.errors.UseCardError
+import no.rosbach.pass.core.ifError
+import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.sync.SyncResult
+import no.rosbach.pass.core.sync.SyncState
+
+/**
+ * What the main window works with while the app is ready. It outlives the window: a sync goes on when that is closed.
+ *
+ * Everything runs in [scope]. Cancel and join it before closing [store], see [StoreSync].
+ */
+class MainModel(
+    private val store: StoreSession,
+    private val sync: StoreSync,
+    val browser: Browser,
+    private val settingsFile: SettingsFile,
+    private val card: CardAccess,
+    val clipboard: SecretClipboard,
+    private val scope: CoroutineScope,
+) {
+    val listing: StateFlow<StoreListing> get() = store.listing
+    val profiles: StateFlow<List<String>> get() = store.profiles
+    val keyWarnings: StateFlow<List<KeyWarning>> get() = store.keyWarnings
+    val settings: StateFlow<Settings> get() = settingsFile.current
+    val pinCached: StateFlow<Boolean> get() = card.pinCached
+
+    /** See [CardAccess.busySince]. */
+    val cardBusySince: StateFlow<Instant?> get() = card.busySince
+
+    /** How the sync is going, or null when [syncProblem] says why the store can't be synced. */
+    val syncState: StateFlow<SyncState>? get() = store.sync?.state
+    val syncProblem: OpenError? get() = store.syncProblem
+
+    private val mutableIsSyncing = MutableStateFlow(false)
+
+    /** Whether something that the user started here is going on, from before [syncState] says so. */
+    val isSyncing: StateFlow<Boolean> = mutableIsSyncing.asStateFlow()
+
+    private val mutableSyncError = MutableStateFlow<UseCardError?>(null)
+
+    /** What kept the last thing that the user started here from getting as far as a sync, or null. */
+    val syncError: StateFlow<UseCardError?> = mutableSyncError.asStateFlow()
+
+    init {
+        scope.launch {
+            // It is outdated when there is another sync, such as one in the background.
+            syncState?.map { it.running }?.distinctUntilChanged()?.collect { if (it) mutableSyncError.value = null }
+        }
+    }
+
+    /** These three do as in [StoreSync], and nothing while another of them goes on. They return at once. */
+    fun syncNow() = start { sync.now() }
+
+    fun trustHost(key: UnknownHostKey) = start { sync.trustHost(key) }
+
+    fun useConnectedCard() = start { sync.useConnectedCard() }
+
+    private fun start(action: suspend () -> Outcome<SyncResult, UseCardError>) {
+        if (!mutableIsSyncing.compareAndSet(expect = false, update = true)) return
+        mutableSyncError.value = null
+        scope.launch {
+            try {
+                val error = (action() as? Outcome.Err)?.error
+                // What the sync itself failed with is in its state.
+                mutableSyncError.value =
+                    error?.takeUnless { it == PinEntryCancelled || it == syncState?.value?.lastError }
+            } finally {
+                mutableIsSyncing.value = false
+            }
+        }
+    }
+
+    /** Saves the settings as [SettingsFile.update] does. The key warnings follow them. */
+    suspend fun save(change: (Settings) -> Settings): Outcome<Unit, AppFileUnusable> = scope.async {
+        val before = settings.value.expiryWarningDays
+        withContext(Dispatchers.IO) { settingsFile.update(change) }.ifError { return@async it.err() }
+        if (settings.value.expiryWarningDays != before) {
+            // When the store can't be read now, the warnings stay as they were.
+            val _ = store.refresh()
+        }
+        Unit.ok()
+    }.await()
+
+    /** Forgets the PIN, and locks the card in the background. */
+    fun forgetPin() {
+        card.clearPin()
+    }
+}

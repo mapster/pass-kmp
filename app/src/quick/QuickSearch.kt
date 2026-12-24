@@ -1,16 +1,13 @@
 package no.rosbach.pass.app.quick
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -21,7 +18,6 @@ import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.UsageFile
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.card.PinPrompt
-import no.rosbach.pass.app.card.PromptSource
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.EntryField
 import no.rosbach.pass.app.store.KeyWarning
@@ -33,16 +29,9 @@ import no.rosbach.pass.core.errors.CardIoError
 import no.rosbach.pass.core.errors.CopyError
 import no.rosbach.pass.core.errors.FieldMissing
 import no.rosbach.pass.core.errors.OpenError
-import no.rosbach.pass.core.errors.PinBlocked
-import no.rosbach.pass.core.errors.PinEntryCancelled
-import no.rosbach.pass.core.errors.PinTooLong
-import no.rosbach.pass.core.errors.WrongPin
-import no.rosbach.pass.core.search.EntrySearch
 import no.rosbach.pass.core.search.SearchHit
 import no.rosbach.pass.core.search.profile
 import no.rosbach.pass.core.sync.SyncState
-import no.rosbach.pass.crypto.pin.PinPurpose
-import no.rosbach.pass.crypto.pin.PinRequest
 import kotlin.time.Instant
 
 /**
@@ -62,14 +51,14 @@ class QuickSearch(
     private val settings: SettingsFile,
     private val scope: CoroutineScope,
 ) {
-    /** Guards every change of [own] and [copying]. */
+    /** Guards every change of [own] and [copies]. */
     private val lock = Any()
     private val own = MutableStateFlow(
-        Own(Request("", store.listing.value.names, settings.current.value.activeProfile)),
+        Own(SearchRequest("", store.listing.value.names, settings.current.value.activeProfile)),
     )
 
-    /** The copy that is going on. One that was replaced here changes nothing any more. */
-    private var copying: Copying? = null
+    /** The copy that is going on, or how the last one failed. */
+    private val copies: EntryTasks = EntryTasks(copier, card, scope, lock, onChange = { change { it } })
 
     private val mutableState = MutableStateFlow(currentState())
 
@@ -99,9 +88,8 @@ class QuickSearch(
             merge(card.prompt, copier.waitingFor, card.busySince, store.keyWarnings).collect { change { it } }
         }
         scope.launch {
-            own.map { it.request }.distinctUntilChanged { old, new -> old === new }.collectLatest { request ->
-                val answer = withContext(Dispatchers.Default) { answer(request) }
-                change { if (it.request === request) it.answered(answer) else it }
+            answerLatest(own.map { it.request }, usage::score) { answer ->
+                change { if (it.request === answer.request) it.answered(answer) else it }
             }
         }
         scope.launch { store.listing.collect { listing -> change { it.withNames(listing.names) } } }
@@ -117,41 +105,16 @@ class QuickSearch(
     /** Only while holding [lock]. */
     private fun currentState(): QuickState {
         val own = own.value
-        val copying = copying
-        val asked = copying?.prompt?.takeUnless { it.isAnswered }
-        val failure = own.failure
-        val elsewhere = promptElsewhere()
-        val phase = when {
-            // Before one from elsewhere, so that the field isn't replaced under the user's fingers.
-            asked != null -> QuickPhase.Pin(asked, copying.name)
-            failure?.retry?.isAnswered == false -> QuickPhase.Pin(failure.retry, failure.name, failure.error)
-            elsewhere != null -> QuickPhase.Pin(elsewhere)
-            copying != null ->
-                copier.waitingFor.value?.let(QuickPhase::WaitingForCard) ?: QuickPhase.Working(card.busySince.value)
-            failure != null -> QuickPhase.Failed(failure.error)
-            else -> QuickPhase.Searching
-        }
         val answer = own.answer
         return QuickState(
-            answer?.hits.orEmpty(), own.selectedIndex, answer?.profile, phase, store.keyWarnings.value,
+            answer?.hits.orEmpty(), own.selectedIndex, answer?.profile, copies.phase, store.keyWarnings.value,
         )
-    }
-
-    /** A prompt that something else in the app waits for, such as a sync. Only while holding [lock]. */
-    private fun promptElsewhere(): PinPrompt? =
-        card.prompt.value?.takeUnless { it.isAnswered || it === copying?.prompt }
-
-    private fun answer(request: Request): Answer {
-        val inProfile = request.names.filter { it.profile == request.profile }
-        val isAll = request.profile == null || inProfile.isEmpty()
-        val hits = EntrySearch.search(request.query, if (isAll) request.names else inProfile, usage::score)
-        return Answer(request, request.profile.takeUnless { isAll }, hits)
     }
 
     /** Everything that [state] is made of is read while holding [lock], so the last to write it has the newest. */
     private fun change(block: (Own) -> Own) = synchronized(lock) {
         own.value = block(own.value)
-        copying?.let(::followCard)
+        copies.followCard()
         mutableState.value = currentState()
     }
 
@@ -165,11 +128,10 @@ class QuickSearch(
     fun opened() {
         synchronized(lock) {
             val isAsking = state.value.phase is QuickPhase.Pin
-            if (!isAsking) stopCopying()
-            change {
-                val failure = it.failure?.takeIf { failure -> isAsking && failure.retry != null }
-                Own(Request("", store.listing.value.names, it.request.profile), failure = failure)
-            }
+            change { Own(SearchRequest("", store.listing.value.names, it.request.profile)) }
+            if (!isAsking) copies.stop()
+            // One that waits for another PIN is only there while that is asked for.
+            if (copies.isIdle) copies.forgetFailure()
             mutableOpenings.value++
         }
         // When the store can't be listed, what is known is still there.
@@ -183,30 +145,32 @@ class QuickSearch(
      * query.
      */
     fun search(query: String): Unit = synchronized(lock) {
-        if (query == own.value.request.query || copying != null || own.value.failure?.retry != null) return
-        change { it.searching(Request(query, it.request.names, it.request.profile)) }
+        if (query == own.value.request.query || !copies.isIdle) return
+        copies.forgetFailure()
+        change { it.searching(SearchRequest(query, it.request.names, it.request.profile)) }
     }
 
     /** Moves the selection down [by] so many hits, and stops at the ends. */
     fun move(by: Int): Unit = synchronized(lock) {
         if (!isListShowing()) return
-        change { it.moved(by).copy(failure = null) }
+        copies.forgetFailure()
+        change { it.moved(by) }
     }
 
     /** Goes from all to each profile and back to all. Which one it is, is kept in the settings. */
     fun nextProfile(): Unit = synchronized(lock) {
         if (!isListShowing()) return
         val profiles = store.profiles.value
+        copies.forgetFailure()
         change {
             // One that is gone isn't found, so the first comes after it, as after all.
             val next = profiles.getOrNull(profiles.indexOf(it.request.profile) + 1)
-            it.searching(Request(it.request.query, it.request.names, next))
+            it.searching(SearchRequest(it.request.query, it.request.names, next))
         }
     }
 
     /** Whether the user can choose from the list, or sees an error in its place. */
-    private fun isListShowing() =
-        copying == null && own.value.failure?.retry == null && promptElsewhere() == null
+    private fun isListShowing() = copies.isIdle && copies.promptElsewhere() == null
 
     /**
      * Copies [field] of the selected entry. While the newest query is still being searched for, it waits for that. Does
@@ -221,145 +185,50 @@ class QuickSearch(
      * answering the prompt. Nothing does when the PIN is blocked.
      */
     fun choose(field: EntryField): Unit = synchronized(lock) {
-        val failure = own.value.failure
-        if (!isListShowing() || failure == null && own.value.isNothingFound || failure.isBlocked()) return
-        val isRetry = failure != null && failure.error !is FieldMissing && field == EntryField.PASSWORD
-        start(failure?.name, if (isRetry) failure.field else field)
+        val failure = copies.failure
+        if (!isListShowing() || failure == null && own.value.isNothingFound || failure?.isPinBlocked == true) return
+        val failed = failure?.task as Copy?
+        val isRetry = failed != null && failure.error !is FieldMissing && field == EntryField.PASSWORD
+        copies.start(Copy(failed?.entry, if (isRetry) failed.field else field))
     }
 
     /** Selects [name] and copies its password, as for a click on it. Only does something while the list shows. */
     fun choose(name: EntryName): Unit = synchronized(lock) {
-        if (!isListShowing() || own.value.failure != null) return
+        if (!isListShowing() || copies.failure != null) return
         change { it.selecting(name) }
-        start(name, EntryField.PASSWORD)
+        copies.start(Copy(name, EntryField.PASSWORD))
     }
 
-    /** Copies from [name], or from the selected entry. [answered] is a prompt that has a PIN for it already. */
-    private fun start(name: EntryName?, field: EntryField, answered: PinPrompt? = null) {
-        val copy = Copying(name, field)
-        copy.prompt = answered ?: if (card.isPinCached()) null else newPrompt()
-        val source = PromptSource { request -> promptFor(copy, request) }
-        copy.job = scope.launch(source, CoroutineStart.LAZY) { run(copy) }
-        copying = copy
-        change { it.copy(failure = null) }
-        // However it ends, also when it never got to run.
-        val _ = copy.job.invokeOnCompletion { synchronized(lock) { copy.prompt?.discard() } }
-        val _ = copy.job.start()
-    }
+    /** Copies from [entry], or from the selected one when that is null. */
+    private inner class Copy(entry: EntryName?, val field: EntryField) : EntryTask {
+        override var entry: EntryName? = entry
+            private set
 
-    private suspend fun run(copy: Copying) {
-        val name = copy.name ?: own.first { it.isAnswered }.selected
-        change {
-            copy.name = name
-            it
+        override suspend fun run(): Outcome<Unit, CopyError>? {
+            val name = entry ?: own.first { it.isAnswered }.selected ?: return null
+            change {
+                entry = name
+                it
+            }
+            return copier.copy(name, field)
         }
-        val outcome = name?.let { copier.copy(it, copy.field) }
-        synchronized(lock) {
-            if (copying !== copy) return
-            copying = null
-            copy.prompt?.discard()
-            val error = (outcome as? Outcome.Err)?.error?.takeUnless { it == PinEntryCancelled }
-            change { it.copy(failure = error?.let { e -> Failure(e, name, copy.field, retryPrompt(e)) }) }
-            if (name == null || outcome !is Outcome.Ok) return
-            check(mutableCopied.tryEmit(name))
+
+        override fun onSuccess() {
+            check(mutableCopied.tryEmit(checkNotNull(entry)))
+            // On its own, so that nothing which stops a copy stops this.
+            scope.launch { sync.inBackground() }
         }
-        // On its own, so that nothing which stops a copy stops this.
-        scope.launch { sync.inBackground() }
-    }
-
-    /** One that shows before the card asks for the PIN. */
-    private fun newPrompt() =
-        PinPrompt(PinRequest(PinPurpose.DECRYPT, card.session.lastKnownRetriesLeft)) { change { it } }
-
-    /** The prompt for a [request] by the card session, which may have a PIN already. */
-    private fun promptFor(copy: Copying, request: PinRequest): PinPrompt = synchronized(lock) {
-        change { it }
-        val shown = copy.prompt?.takeUnless { it.isTaken }
-        if (shown != null) return shown
-        // The remembered PIN is gone.
-        val prompt = PinPrompt(request) { change { it } }
-        copy.prompt = prompt
-        if (copying === copy) change { it } else prompt.discard()
-        prompt
-    }
-
-    /** While there is no card, nothing is asked for, and a PIN from before that is gone. Only while holding [lock]. */
-    private fun followCard(copy: Copying) {
-        val isWaiting = copier.waitingFor.value != null
-        if (isWaiting == copy.isWaiting) return
-        copy.isWaiting = isWaiting
-        copy.prompt?.discard()
-        copy.prompt = if (isWaiting || card.isPinCached()) null else newPrompt()
-    }
-
-    /** The prompt for another PIN after [error], if that would help. The copy starts again once it has one. */
-    private fun retryPrompt(error: CopyError): PinPrompt? {
-        val retriesLeft = when (error) {
-            is WrongPin -> error.retriesLeft.takeIf { it > 0 } ?: return null
-            PinTooLong -> card.session.lastKnownRetriesLeft
-            else -> return null
-        }
-        return PinPrompt(PinRequest(PinPurpose.DECRYPT, retriesLeft)) { hasPin -> retry(hasPin) }
-    }
-
-    private fun retry(hasPin: Boolean): Unit = synchronized(lock) {
-        val failure = own.value.failure ?: return
-        if (hasPin) start(failure.name, failure.field, failure.retry) else change { it.copy(failure = null) }
-    }
-
-    private fun Failure?.isBlocked() = this != null && (error == PinBlocked || error == WrongPin(0))
-
-    /** Only while holding [lock]. What the job does after this counts for nothing. */
-    private fun stopCopying() {
-        val stopped = copying ?: return
-        copying = null
-        stopped.prompt?.discard()
-        stopped.job.cancel()
-        change { it }
     }
 
     /**
      * Stops what is going on and returns true, or returns false when there is nothing to stop. That is a PIN prompt,
      * whoever it is for, a copy, or an error that is showing. The search stays as it is.
      */
-    fun back(): Boolean = synchronized(lock) {
-        val phase = state.value.phase
-        val elsewhere = promptElsewhere()
-        if (elsewhere == null && copying == null && own.value.failure == null) return false
-        stopCopying()
-        own.value.failure?.retry?.discard()
-        // Only when it is the one that shows, and not behind a prompt of ours.
-        if ((phase as? QuickPhase.Pin)?.prompt === elsewhere) elsewhere?.cancel()
-        change { it.copy(failure = null) }
-        true
-    }
+    fun back(): Boolean = synchronized(lock) { copies.back(state.value.phase) }
 
     /** Forgets the PIN, and locks the card in the background. */
     fun forgetPin() {
         card.clearPin()
-    }
-
-    /** What to search for. It is about which one, not what is in it: the same again can give another order. */
-    private class Request(val query: String, val names: List<EntryName>, val profile: String?)
-
-    /** [profile] is null when it is gone. */
-    private class Answer(val request: Request, val profile: String?, val hits: List<SearchHit>)
-
-    /** [retry] asks for another PIN, when that is what it takes. */
-    private data class Failure(
-        val error: CopyError,
-        val name: EntryName,
-        val field: EntryField,
-        val retry: PinPrompt?,
-    )
-
-    /** A copy from [name], which is null until the search is done. Guarded by [lock]. */
-    private class Copying(var name: EntryName?, val field: EntryField) {
-        lateinit var job: Job
-
-        /** What its PIN comes from, or null while none is needed. */
-        var prompt: PinPrompt? = null
-        var isWaiting = false
     }
 
     /**
@@ -367,11 +236,10 @@ class QuickSearch(
      * [anchor], or after the start when there is none, in the answer to [request].
      */
     private data class Own(
-        val request: Request,
-        val answer: Answer? = null,
+        val request: SearchRequest,
+        val answer: SearchAnswer? = null,
         val anchor: EntryName? = null,
         val offset: Int = 0,
-        val failure: Failure? = null,
     ) {
         val isAnswered: Boolean get() = answer?.request === request
         val isNothingFound: Boolean get() = isAnswered && answer?.hits.isNullOrEmpty()
@@ -386,9 +254,9 @@ class QuickSearch(
 
         val selected: EntryName? get() = answer?.hits?.getOrNull(selectedIndex)?.name
 
-        fun searching(request: Request) = copy(request = request, anchor = null, offset = 0, failure = null)
+        fun searching(request: SearchRequest) = copy(request = request, anchor = null, offset = 0)
 
-        fun answered(answer: Answer): Own = copy(answer = answer).settled()
+        fun answered(answer: SearchAnswer): Own = copy(answer = answer).settled()
 
         fun moved(by: Int): Own {
             val moved = copy(offset = offset + by)
@@ -407,7 +275,7 @@ class QuickSearch(
         /** The selection stays on its entry, so that a sync can't put another one under the user's finger. */
         fun withNames(names: List<EntryName>): Own {
             if (names == request.names) return this
-            val changed = copy(request = Request(request.query, names, request.profile))
+            val changed = copy(request = SearchRequest(request.query, names, request.profile))
             return if (isAnswered) changed.copy(anchor = selected, offset = 0) else changed
         }
     }

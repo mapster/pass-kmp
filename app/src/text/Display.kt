@@ -1,5 +1,7 @@
 package no.rosbach.pass.app.text
 
+import no.rosbach.pass.core.crypto.Fingerprint
+
 private const val REPLACEMENT = '\uFFFD'
 
 /**
@@ -26,6 +28,28 @@ fun String.forDisplay(): String {
     }
     return shown.concatToString()
 }
+
+/** In groups of four, which are easier to compare. */
+fun Fingerprint.forDisplay(): String = hex.chunked(4).joinToString(" ")
+
+/** [hasHidden] is whether [text] has U+FFFD in the place of something. */
+class ExactText(val text: String, val hasHidden: Boolean)
+
+/**
+ * As [String.forDisplay], for text that the user may want to type somewhere else, such as a password. So what looks
+ * like nothing, or like a common space, is also replaced: spaces at the ends, and spaces of other kinds.
+ */
+fun String.forExactDisplay(): ExactText {
+    val shown = forDisplay().toCharArray()
+    val inner = indexOfFirst { it != ' ' }..indexOfLast { it != ' ' }
+    for (i in shown.indices) {
+        if (shown[i] == ' ' && i !in inner || shown[i] != ' ' && shown[i].isSpaceChar()) shown[i] = REPLACEMENT
+    }
+    val text = shown.concatToString()
+    return ExactText(text, hasHidden = text != this)
+}
+
+private fun Char.isSpaceChar() = Character.isSpaceChar(this)
 
 private fun isMisleading(codePoint: Int, previous: Int): Boolean = when (Character.getType(codePoint).toByte()) {
     Character.CONTROL,

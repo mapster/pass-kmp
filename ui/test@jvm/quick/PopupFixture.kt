@@ -13,6 +13,8 @@ import kotlinx.coroutines.runBlocking
 import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.UsageFile
+import no.rosbach.pass.app.browse.Browser
+import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.SecretClipboard
@@ -43,11 +45,17 @@ import java.util.concurrent.CountDownLatch
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeBytes
 
-/** A popup's model with a store of its own, which isn't a clone, and a simulated card with the PIN 123456. */
-internal class PopupFixture(directory: Path) : AutoCloseable {
-    private val scope = CoroutineScope(Dispatchers.Default)
-    private val paths = AppPaths(directory)
-    private val settings = SettingsFile.open(paths).throwIfError()
+/**
+ * The models of the popup and of the main window, with a store of their own, which isn't a clone, and a simulated card
+ * with the PIN 123456. Every entry holds [content].
+ */
+internal class PopupFixture(
+    directory: Path,
+    private val content: String = "secret\nlogin: me\nurl: example.com\n",
+) : AutoCloseable {
+    val scope = CoroutineScope(Dispatchers.Default)
+    val paths = AppPaths(directory)
+    val settings = SettingsFile.open(paths).throwIfError()
     private val sim = SimCardConnector(SoftwareOpenPgpCard(testKey))
 
     @Volatile
@@ -88,23 +96,32 @@ internal class PopupFixture(directory: Path) : AutoCloseable {
     lateinit var model: QuickSearch
         private set
 
+    lateinit var main: MainModel
+        private set
+
+    lateinit var store: StoreSession
+        private set
+
     /** Makes the store with an entry for each of [names], and the model. */
     fun start(names: List<String>) = runBlocking {
         val crypto = PassCrypto(PublicKeyring.of(testKey.publicRing), setOf(testKey.primaryFingerprint), card.session)
-        val entry = Plaintext("secret\nlogin: me\nurl: example.com\n".encodeToByteArray())
+        val entry = Plaintext(content.encodeToByteArray())
             .use { crypto.encrypt(it, listOf(testKey.recipient), allowExpired = false) }.throwIfError()
         for (name in names) {
             paths.store.resolve("$name.gpg").apply { parent.createDirectories() }.writeBytes(entry.bytes)
         }
         val knownHosts = KnownHosts(paths.knownHosts)
-        val store = StoreSession.open(paths, settings, card, knownHosts).throwIfError()
+        store = StoreSession.open(paths, settings, card, knownHosts).throwIfError()
         val system = object : SystemClipboard {
             override fun put(text: CharArray, secret: Boolean) = Unit.ok().also { clipboard = text.concatToString() }
             override fun clearOwn() = Unit.ok().also { clipboard = null }
         }
         val usage = UsageFile(paths)
-        val copier = EntryCopier(store, card, SecretClipboard(system, settings.current, scope), usage, scope)
-        model = QuickSearch(store, StoreSync(store, card, settings, knownHosts), copier, card, usage, settings, scope)
+        val secrets = SecretClipboard(system, settings.current, scope)
+        val copier = EntryCopier(store, card, secrets, usage, scope)
+        val sync = StoreSync(store, card, settings, knownHosts)
+        model = QuickSearch(store, sync, copier, card, usage, settings, scope)
+        main = MainModel(store, sync, Browser(store, copier, card, scope), settings, card, secrets, scope)
         val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) { model.copied.collect { copied += it.path } }
     }
 

@@ -47,11 +47,11 @@ class EntryCopier(
     private val usage: UsageFile,
     private val scope: CoroutineScope,
 ) {
-    /** Held by a [copy], so that [waitingFor] is about one at a time. */
+    /** Held by a [copy] or [open], so that [waitingFor] is about one at a time. */
     private val copying = Mutex()
     private val mutableWaitingFor = MutableStateFlow<CardIoError?>(null)
 
-    /** Why [copy] can't use the card yet, or null when it isn't waiting for one. */
+    /** Why [copy] or [open] can't use the card yet, or null when it isn't waiting for one. */
     val waitingFor: StateFlow<CardIoError?> = mutableWaitingFor.asStateFlow()
 
     /**
@@ -66,18 +66,54 @@ class EntryCopier(
      *
      * A second call waits for the first one to end. After cancelling and joining a call, nothing more is copied by it.
      */
-    suspend fun copy(name: EntryName, field: EntryField): Outcome<Unit, CopyError> = copying.withLock {
-        try {
-            if (card.isPinCached()) {
-                val outcome = copyNow(name, field)
-                if (!outcome.isMissingCard()) return outcome
+    suspend fun copy(name: EntryName, field: EntryField): Outcome<Unit, CopyError> = whenCardIsThere {
+        read(name) { entry ->
+            try {
+                copyFrom(entry, name, field)
+            } finally {
+                entry.clear()
             }
-            waitForCard().ifError { return it.err() }
-            copyNow(name, field)
-        } finally {
-            mutableWaitingFor.value = null
         }
     }
+
+    /**
+     * Decrypts the entry and gives it to [onOpened], who clears it. Waits for a card in the same way as [copy], and in
+     * the same queue. This isn't a use of the entry. After cancelling and joining a call, [onOpened] isn't called.
+     */
+    suspend fun open(name: EntryName, onOpened: (Entry) -> Unit): Outcome<Unit, CopyError> = whenCardIsThere {
+        read(name) { onOpened(it).ok() }
+    }
+
+    /** Copies [field] of [entry], which was opened as [name], so this needs no card. The caller still owns [entry]. */
+    fun copyFrom(entry: Entry, name: EntryName, field: EntryField): Outcome<Unit, CopyError> {
+        val text = when (field) {
+            EntryField.PASSWORD -> entry.password.copyOf()
+            EntryField.LOGIN -> entry.login.toChars() ?: return FieldMissing("login").err()
+            EntryField.URL -> entry.url.toChars() ?: return FieldMissing("url").err()
+        }
+        try {
+            clipboard.copy(text, secret = field == EntryField.PASSWORD).ifError { return it.err() }
+        } finally {
+            text.fill('\u0000')
+        }
+        scope.launch(Dispatchers.IO) { usage.record(name) }
+        return Unit.ok()
+    }
+
+    /** Runs [use], and once more when it turns out that there was no card. */
+    private suspend fun whenCardIsThere(use: suspend () -> Outcome<Unit, CopyError>): Outcome<Unit, CopyError> =
+        copying.withLock {
+            try {
+                if (card.isPinCached()) {
+                    val outcome = use()
+                    if (!outcome.isMissingCard()) return outcome
+                }
+                waitForCard().ifError { return it.err() }
+                use()
+            } finally {
+                mutableWaitingFor.value = null
+            }
+        }
 
     private suspend fun waitForCard(): Outcome<Unit, CardIoError> {
         while (true) {
@@ -93,29 +129,20 @@ class EntryCopier(
         return Unit.ok()
     }
 
-    private suspend fun copyNow(name: EntryName, field: EntryField): Outcome<Unit, CopyError> {
+    /** Decrypts the entry and gives it to [use], who clears it. */
+    private suspend fun read(name: EntryName, use: (Entry) -> Outcome<Unit, CopyError>): Outcome<Unit, CopyError> {
         // Outside, as a cancelled withContext drops what its block returned.
         var opened: Entry? = null
         try {
             val entry = withContext(Dispatchers.IO) {
                 store.passwords.read(name).also { opened = (it as? Outcome.Ok)?.value }
             }.ifError { return it.err() }
-            val text = when (field) {
-                EntryField.PASSWORD -> entry.password
-                EntryField.LOGIN -> entry.login.toChars() ?: return FieldMissing("login").err()
-                EntryField.URL -> entry.url.toChars() ?: return FieldMissing("url").err()
-            }
-            try {
-                currentCoroutineContext().ensureActive()
-                clipboard.copy(text, secret = field == EntryField.PASSWORD).ifError { return it.err() }
-            } finally {
-                text.fill('\u0000')
-            }
+            currentCoroutineContext().ensureActive()
+            opened = null
+            return use(entry)
         } finally {
             opened?.clear()
         }
-        scope.launch(Dispatchers.IO) { usage.record(name) }
-        return Unit.ok()
     }
 
     private fun String?.toChars(): CharArray? = this?.takeIf { it.isNotEmpty() }?.toCharArray()

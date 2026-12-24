@@ -48,6 +48,7 @@ import no.rosbach.pass.core.errors.UnsupportedMessage
 import no.rosbach.pass.core.errors.UnsupportedRemote
 import no.rosbach.pass.core.errors.UseCardError
 import no.rosbach.pass.core.errors.WrongPin
+import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.crypto.keys.SubkeyUsage
 import java.time.ZoneId
 import kotlin.time.Instant
@@ -197,13 +198,20 @@ fun UnrepresentableNames.message(): String =
     "This computer can't have files with these names, or not side by side: ${paths.shortList(", ")}. Rename them on " +
         "another computer and try again."
 
+/** For a sync that stopped since these files were changed on both sides. */
+fun conflictMessage(conflicts: List<ConflictedFile>): String {
+    val names = conflicts.joinToString(", ") { (it.entry?.path ?: it.path).forDisplay() }
+    return "The same entries were changed on two devices: $names. Sync has stopped, and nothing is lost. Resolve it " +
+        "with git for now; a later version of the app will help."
+}
+
 /** Dates are those in [zone]. */
 fun KeyWarning.message(zone: ZoneId = ZoneId.systemDefault()): String = when (this) {
     is KeyWarning.NotFound ->
         "The store has no key to encrypt to ${recipient.forDisplay()} with. Commit the public key to .gpg-identities/."
     is KeyWarning.Untrusted ->
         "You haven't trusted the key of ${recipient.forDisplay()}. Check that its fingerprint is " +
-            "${fingerprint.hex.chunked(4).joinToString(" ")}."
+            "${fingerprint.forDisplay()}."
     is KeyWarning.Revoked ->
         "The ${usage.label} subkey of ${recipient.forDisplay()} was revoked. Commit a new public key to " +
             ".gpg-identities/."

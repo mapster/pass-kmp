@@ -2,14 +2,13 @@ package no.rosbach.pass.app.copy
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import no.rosbach.pass.app.Settings
+import no.rosbach.pass.app.delayEvenAsleep
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.ClipboardBusy
@@ -33,8 +32,8 @@ interface SystemClipboard {
 }
 
 /**
- * Copies to [system], and clears it when [Settings.clipboardSeconds] have passed, whether or not the text was a secret.
- * What another program has copied since is left alone. Can be used from several threads.
+ * Copies to [system]. What [copy] put there is cleared when [Settings.clipboardSeconds] have passed, whether or not
+ * it was a secret. What another program has copied since is left alone. Can be used from several threads.
  *
  * The time is up when either the clock or the running time of the computer says so. The clock counts the time that the
  * computer slept, and is looked at every second. A clock that is set back doesn't keep the text for longer.
@@ -66,6 +65,18 @@ class SecretClipboard(
     }
 
     /**
+     * Copies [text], which is no secret and isn't cleared later, such as a public key that is pasted minutes from now.
+     * It takes the place of an earlier copy, so there is nothing left to clear. After an error, that one is still
+     * cleared at its own time.
+     */
+    @Synchronized
+    fun copyToKeep(text: CharArray): Outcome<Unit, ClipboardBusy> {
+        system.put(text, secret = false).ifError { return it.err() }
+        stopTimer()
+        return Unit.ok()
+    }
+
+    /**
      * Clears what was copied here last, unless that has been done. When another program is using the clipboard, it is
      * tried again every second, in the scope.
      */
@@ -73,6 +84,10 @@ class SecretClipboard(
     fun clearNow() {
         if (clearsAt.value == null) return
         system.clearOwn().ifError { return clearAfter(RETRY_INTERVAL) }
+        stopTimer()
+    }
+
+    private fun stopTimer() {
         timer?.cancel()
         timer = null
         mutableClearsAt.value = null
@@ -83,8 +98,7 @@ class SecretClipboard(
         val end = clock.now() + time
         mutableClearsAt.value = end
         timer = scope.launch {
-            // Delays don't count the time that the computer sleeps.
-            val _ = withTimeoutOrNull(time) { while (clock.now() < end) delay(CLOCK_INTERVAL) }
+            clock.delayEvenAsleep(time)
             timeIsUp(coroutineContext.job)
         }
     }
@@ -100,6 +114,5 @@ class SecretClipboard(
 
     private companion object {
         val RETRY_INTERVAL = 1.seconds
-        val CLOCK_INTERVAL = 1.seconds
     }
 }

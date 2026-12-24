@@ -1,6 +1,5 @@
 package no.rosbach.pass.ui.quick
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,12 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -32,15 +25,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -56,24 +46,14 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.key.utf16CodePoint
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Instant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -84,35 +64,29 @@ import no.rosbach.pass.app.quick.QuickState
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
-import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.errors.CopyError
 import no.rosbach.pass.core.errors.FieldMissing
 import no.rosbach.pass.core.errors.OpenError
 import no.rosbach.pass.core.errors.PinBlocked
 import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.errors.WrongPin
-import no.rosbach.pass.core.search.SearchHit
 import no.rosbach.pass.core.search.profile
 import no.rosbach.pass.core.sync.SyncState
 import no.rosbach.pass.ui.components.CardHint
 import no.rosbach.pass.ui.components.CardWorking
 import no.rosbach.pass.ui.components.Hint
+import no.rosbach.pass.ui.components.HitList
 import no.rosbach.pass.ui.components.PinEntry
 import no.rosbach.pass.ui.components.PinInput
-import kotlin.time.Clock
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.days
-import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
+import no.rosbach.pass.ui.components.PinInputs
+import no.rosbach.pass.ui.components.PinSubject
+import no.rosbach.pass.ui.components.ago
+import no.rosbach.pass.ui.components.counted
+import no.rosbach.pass.ui.components.now
+import no.rosbach.pass.ui.components.typed
 
 /** Whether ⌘ is used where other systems have Ctrl. */
 internal val LocalIsMac = staticCompositionLocalOf { System.getProperty("os.name").orEmpty().startsWith("Mac") }
-
-/** What tells how long ago something was. */
-internal val LocalClock = staticCompositionLocalOf<Clock> { Clock.System }
 
 /**
  * Finds an entry and copies from it, with only the keyboard. It fills its window.
@@ -136,7 +110,7 @@ fun QuickPopup(model: QuickSearch, onClose: () -> Unit, focus: FocusRequester) {
         snapshotFlow { query.text.text.toString() }.collect { query.send() }
     }
 
-    val pins = remember(model) { PinInputs(model) }
+    val pins = remember(model) { PinInputs { (model.state.value.phase as? QuickPhase.Pin)?.prompt } }
     LaunchedEffect(pins) { model.state.collect { pins.follow() } }
     val pin = pins.current?.takeIf { it.prompt === (state.phase as? QuickPhase.Pin)?.prompt }
     // Before the next key, so that none is lost between the fields. The PIN field does the same.
@@ -160,13 +134,17 @@ fun QuickPopup(model: QuickSearch, onClose: () -> Unit, focus: FocusRequester) {
             HorizontalDivider()
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 when (val phase = state.phase) {
-                    QuickPhase.Searching -> if (state.hits.isEmpty()) NothingFound(state) else HitList(state) {
-                        query.send()
-                        model.choose(it)
-                    }
+                    QuickPhase.Searching ->
+                        if (state.hits.isEmpty()) NothingFound(state)
+                        else HitList(state.hits, state.selected) {
+                            query.send()
+                            model.choose(it)
+                        }
                     is QuickPhase.WaitingForCard -> CardHint(phase.reason)
                     is QuickPhase.Pin -> if (pin != null) {
-                        PinEntry(pin, focus, phase.error?.message()) { phase.entry?.let { PinSubject(it) } }
+                        PinEntry(pin, focus, phase.error?.message()) {
+                            phase.entry?.let { PinSubject(it.path.forDisplay()) }
+                        }
                     }
                     is QuickPhase.Working -> CardWorking(phase.since)
                     is QuickPhase.Failed -> CopyFailed(phase.error)
@@ -206,23 +184,6 @@ private class QueryInput(private val model: QuickSearch) {
     val guard = InputTransformation { if (!model.state.value.phase.takesQuery()) revertAllChanges() }
 }
 
-/** The PIN that is being typed, for the prompt that [model] shows. Used on the UI thread. */
-private class PinInputs(private val model: QuickSearch) {
-    var current by mutableStateOf<PinInput?>(null)
-        private set
-
-    /** Starts anew when the prompt is another one, maybe before its field shows, and returns [current]. */
-    @IgnorableReturnValue
-    fun follow(): PinInput? {
-        val prompt = (model.state.value.phase as? QuickPhase.Pin)?.prompt
-        if (current?.prompt !== prompt) {
-            current?.clear()
-            current = prompt?.let(::PinInput)
-        }
-        return current
-    }
-}
-
 /** Whether typing is for the search. When the PIN has just been blocked, it may be the PIN once more. */
 private fun QuickPhase.takesQuery(): Boolean =
     this == QuickPhase.Searching || this is QuickPhase.Failed && !error.isPinBlocked()
@@ -235,14 +196,9 @@ private fun CopyError.isPinBlocked() = this == PinBlocked || this is WrongPin
  */
 private fun onTyped(event: KeyEvent, model: QuickSearch, pin: PinInput?): Boolean {
     if (model.state.value.phase.takesQuery() || pin?.isFocused == true) return false
-    // On the desktop, a letter comes as an event of its own, which is neither down nor up.
-    val char = event.utf16CodePoint.toChar()
-    if (event.type == KeyEventType.Unknown && !char.isISOControl() && char != NO_CHAR) pin?.type(char)
+    event.typed()?.let { pin?.type(it) }
     return true
 }
-
-/** What AWT gives when a key has no character. */
-private const val NO_CHAR = '\uFFFF'
 
 /** Does what [event] is for, and returns whether that is something. [pin] is the PIN field, when that is showing. */
 private fun onKey(event: KeyEvent, model: QuickSearch, isMac: Boolean, onClose: () -> Unit, pin: PinInput?): Boolean {
@@ -346,119 +302,6 @@ private fun CopyFailed(error: CopyError) = Hint(
     color = MaterialTheme.colorScheme.error,
 )
 
-/** The entry that the PIN is for, since the search may be another one by now. */
-@Composable
-private fun PinSubject(entry: EntryName) = EndOfText(
-    text = AnnotatedString(entry.path.forDisplay()),
-    style = MaterialTheme.typography.bodyMedium
-        .copy(color = MaterialTheme.colorScheme.onSurfaceVariant, textDirection = TextDirection.Ltr),
-)
-
-@Composable
-private fun HitList(state: QuickState, onClick: (EntryName) -> Unit) {
-    val list = rememberLazyListState()
-    LaunchedEffect(state.hits, state.selected) { list.showRow(state.selected, state.hits.size) }
-    LazyColumn(Modifier.fillMaxSize().selectableGroup(), list) {
-        itemsIndexed(state.hits) { i, hit -> HitRow(hit, i == state.selected) { onClick(hit.name) } }
-    }
-}
-
-/** Scrolls no further than needed to have all of the row at [index] in view. All rows are equally high. */
-private suspend fun LazyListState.showRow(index: Int, count: Int) {
-    // The list may not have been laid out with these rows yet.
-    val info = snapshotFlow { layoutInfo }.first { it.totalItemsCount == count && it.visibleItemsInfo.isNotEmpty() }
-    val height = info.viewportEndOffset - info.viewportStartOffset
-    val row = info.visibleItemsInfo.find { it.index == index }
-    val first = info.visibleItemsInfo.first()
-    when {
-        index < first.index || row != null && row.offset < info.viewportStartOffset -> scrollToItem(index)
-        row == null || row.offset + row.size > info.viewportEndOffset ->
-            scrollToItem(index, (first.size - height).coerceAtMost(0))
-    }
-}
-
-@Composable
-private fun HitRow(hit: SearchHit, isSelected: Boolean, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val profile = hit.name.profile
-    // The indices of the matches fit this too.
-    val name = hit.name.path.forDisplay()
-    val rest = profile?.let { it.length + 1 } ?: 0
-    val match = SpanStyle(color = colors.primary, fontWeight = FontWeight.Bold)
-    // Not reordered by letters that are written from right to left.
-    val style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Ltr)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(if (isSelected) colors.secondaryContainer else colors.surface)
-            // The focus stays in the search field.
-            .focusProperties { canFocus = false }
-            .pointerHoverIcon(PointerIcon.Hand)
-            .selectable(isSelected, onClick = onClick)
-            .heightIn(min = 36.dp)
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (profile != null) {
-            Text(
-                text = highlighted(name, 0, profile.length, hit.matched, match),
-                modifier = Modifier.widthIn(max = 160.dp),
-                color = colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr),
-            )
-        }
-        EndOfText(
-            text = highlighted(name, rest, name.length, hit.matched, match),
-            style = style.copy(color = if (isSelected) colors.onSecondaryContainer else colors.onSurface),
-            modifier = Modifier.weight(1f),
-        )
-    }
-}
-
-/** The part of [text] from [start] to [end], with those of [matched] that are in it in [style]. */
-private fun highlighted(text: String, start: Int, end: Int, matched: List<Int>, style: SpanStyle): AnnotatedString =
-    buildAnnotatedString {
-        append(text, start, end)
-        for (index in matched) if (index in start..<end) addStyle(style, index - start, index - start + 1)
-    }
-
-/**
- * One line of text, with its end in view when it is too long, since that is what tells long names apart. Compose has
- * `TextOverflow.StartEllipsis` for this, but not on the desktop.
- */
-@Composable
-private fun EndOfText(text: AnnotatedString, style: TextStyle, modifier: Modifier = Modifier) {
-    Layout(
-        content = {
-            Text(
-                text = text,
-                modifier = Modifier.clipToBounds().layout { measurable, constraints ->
-                    val whole = measurable.measure(Constraints())
-                    val width = whole.width.coerceAtMost(constraints.maxWidth)
-                    layout(width, whole.height) { whole.place(width - whole.width, 0) }
-                },
-                softWrap = false,
-                maxLines = 1,
-                style = style,
-            )
-            Text("…", Modifier.clearAndSetSemantics {}, style = style)
-        },
-        modifier = modifier,
-    ) { [text, dots], constraints ->
-        val dotsShown = dots.measure(Constraints())
-        val isWhole = text.maxIntrinsicWidth(Constraints.Infinity) <= constraints.maxWidth
-        val start = if (isWhole) 0 else dotsShown.width
-        val shown = text.measure(Constraints(maxWidth = (constraints.maxWidth - start).coerceAtLeast(0)))
-        layout((start + shown.width).coerceAtLeast(constraints.minWidth), shown.height) {
-            if (!isWhole) dotsShown.place(0, 0)
-            shown.place(start, 0)
-        }
-    }
-}
-
 /** How the sync is going, whether the PIN is remembered, and [warning], which is the most urgent one. */
 @Composable
 internal fun Footer(
@@ -513,20 +356,6 @@ private fun FooterText(text: String, color: Color) = Text(
     style = MaterialTheme.typography.bodySmall,
 )
 
-/** The time, updated often enough for telling minutes. */
-@Composable
-private fun now(): Instant {
-    val clock = LocalClock.current
-    var now by remember(clock) { mutableStateOf(clock.now()) }
-    LaunchedEffect(clock) {
-        while (true) {
-            delay(10.seconds)
-            now = clock.now()
-        }
-    }
-    return now
-}
-
 internal class SyncStatus(val text: String, val isError: Boolean = false)
 
 /** The one thing that is most worth saying about the sync, or null when there is nothing to say yet. */
@@ -546,12 +375,3 @@ internal fun syncStatus(sync: SyncState?, problem: OpenError?, now: Instant): Sy
         else -> null
     }
 }
-
-private fun ago(time: Duration): String = when {
-    time < 1.minutes -> "just now"
-    time < 1.hours -> "${time.inWholeMinutes} min ago"
-    time < 1.days -> "${time.inWholeHours} h ago"
-    else -> "${counted(time.inWholeDays.toInt(), "day")} ago"
-}
-
-private fun counted(count: Int, what: String) = if (count == 1) "1 $what" else "$count ${what}s"

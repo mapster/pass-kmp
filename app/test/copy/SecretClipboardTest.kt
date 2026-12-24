@@ -148,6 +148,30 @@ class SecretClipboardTest {
     }
 
     @Test
+    fun `text to keep isn't cleared, not even by the timer of an earlier copy`() {
+        copy("one")
+        pass(30.seconds)
+        clipboard.copyToKeep("key".toCharArray()).throwIfError()
+        assertNull(clipboard.clearsAt.value)
+        assertEquals(false, system.secret)
+
+        pass(10.minutes)
+        clipboard.clearNow()
+
+        assertEquals("key", system.text)
+    }
+
+    @Test
+    fun `when text to keep can't be copied, the earlier copy is cleared at its time`() {
+        copy("one")
+        system.busy = true
+        assertEquals(ClipboardBusy.err(), clipboard.copyToKeep("key".toCharArray()))
+        system.busy = false
+        pass(45.seconds)
+        assertNull(system.text)
+    }
+
+    @Test
     fun `a failed copy leaves the earlier one to be cleared at its time`() {
         copy("one")
         pass(30.seconds)

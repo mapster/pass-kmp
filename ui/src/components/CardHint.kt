@@ -29,19 +29,25 @@ import kotlin.time.Instant
 @Composable
 fun CardHint(reason: CardIoError) = Hint(reason.message())
 
-/**
- * The card is working [since] then, or isn't in use when that is null. When it takes long, it probably waits for a
- * touch. The card doesn't say so.
- */
+/** The card is working [since] then, or isn't in use when that is null. */
 @Composable
-fun CardWorking(since: Instant?) {
+fun CardWorking(since: Instant?) = Hint(workingText(since))
+
+/** What to say while the card is working, as in [CardWorking], or while something is that may use it. */
+@Composable
+internal fun workingText(since: Instant?, text: String = "Working…"): String =
+    if (mayWaitForTouch(since)) "Touch your YubiKey if it blinks." else text
+
+/** When it takes long, it probably waits for a touch. The card doesn't say so. */
+@Composable
+private fun mayWaitForTouch(since: Instant?): Boolean {
     var isSlow by remember(since) { mutableStateOf(false) }
     LaunchedEffect(since) {
         if (since == null) return@LaunchedEffect
         delay(TOUCH_AFTER)
         isSlow = true
     }
-    Hint(if (isSlow) "Touch your YubiKey if it blinks." else "Working…")
+    return isSlow
 }
 
 /** A message in the place of what it is about, read aloud when it appears. [detail] says what the keys do. */

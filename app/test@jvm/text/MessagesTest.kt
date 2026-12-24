@@ -8,6 +8,8 @@ import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.errors.*
 import no.rosbach.pass.core.throwIfError
+import no.rosbach.pass.core.sync.ConflictVersion
+import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.crypto.keys.SubkeyUsage.AUTHENTICATION
 import no.rosbach.pass.crypto.keys.SubkeyUsage.ENCRYPTION
 import org.junit.jupiter.api.io.TempDir
@@ -67,6 +69,17 @@ class MessagesTest {
     )
 
     private fun allMessages(text: String) = errors(text).flatMap(::messages) + warnings(text).map { it.message() }
+
+    @Test
+    fun `a conflict names the entries, through forDisplay`() {
+        val version = ConflictVersion("1", expiry)
+        val files = listOf("work/a\u202Eb.gpg", ".gpg-id").map { ConflictedFile(it, version, version) }
+        assertEquals(
+            "The same entries were changed on two devices: work/a\uFFFDb, .gpg-id. Sync has stopped, and nothing is " +
+                "lost. Resolve it with git for now; a later version of the app will help.",
+            conflictMessage(files),
+        )
+    }
 
     /** The classes in a sealed set. `KClass.sealedSubclasses` would need kotlin-reflect. */
     private fun leaves(set: Class<*>): Set<Class<*>> =
