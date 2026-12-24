@@ -46,7 +46,7 @@ sealed interface DeleteEntryError
 sealed interface MoveEntryError
 
 /** Future: typealias SshIdentityError = CardIoError | NoAuthenticationKey | UnsupportedCardKey */
-sealed interface SshIdentityError : UseCardError
+sealed interface SshIdentityError : UseCardError, SetupError
 
 /**
  * Future: typealias RemoteError =
@@ -59,7 +59,7 @@ sealed interface RemoteError : CloneError, SyncError
  * Future: typealias CloneError =
  *     RemoteError | GitIoFailure | CloneTargetNotEmpty | RemoteHasNoBranch | UnrepresentableNames
  */
-sealed interface CloneError
+sealed interface CloneError : SetupError
 
 /** Future: typealias OpenError = NotAClone | UnsupportedRemote | GitIoFailure */
 sealed interface OpenError
@@ -73,6 +73,16 @@ sealed interface SyncError : UseCardError
 /** Future: typealias UseCardError = SyncError | SshIdentityError | AppFileUnusable */
 sealed interface UseCardError
 
+/**
+ * Future: typealias SetupError =
+ *     CloneError | SshIdentityError | UnsupportedRemote | AppFileUnusable | StoreIoFailure | NoGpgId |
+ *     RecipientNotFound
+ */
+sealed interface SetupError
+
+/** Future: typealias StartError = AppFileUnusable | StoreIoFailure */
+sealed interface StartError
+
 // Store leaves.
 
 /** An entry name failed validation. Standalone: belongs to no set. */
@@ -82,17 +92,17 @@ data class EntryNotFound(val name: String) : StoreAccessError, StoreMoveError
 
 data class EntryAlreadyExists(val name: String) : StoreMoveError
 
-/** No `.gpg-id` applies to the entry [name]. */
-data class NoGpgId(val name: String) : RecipientsError
+/** No `.gpg-id` applies to the entry [name]. When [name] is empty, the store has no recipients anywhere. */
+data class NoGpgId(val name: String) : RecipientsError, SetupError
 
 /** A filesystem operation failed; translated from java.nio `IOException` at the boundary. */
 data class StoreIoFailure(val operation: String, val detail: String) :
-    StoreAccessError, StoreMoveError, RecipientsError, WriteEntryError
+    StoreAccessError, StoreMoveError, RecipientsError, WriteEntryError, SetupError, StartError
 
 // App leaves.
 
 /** A file of the app's own can't be read, understood or written. [detail] never quotes its content. */
-data class AppFileUnusable(val file: String, val detail: String) : UseCardError
+data class AppFileUnusable(val file: String, val detail: String) : UseCardError, SetupError, StartError
 
 // Card leaves.
 
@@ -134,7 +144,7 @@ data class MalformedMessage(val detail: String) : DecryptError
 
 // Encrypt leaves.
 
-data class RecipientNotFound(val spec: String) : EncryptError
+data class RecipientNotFound(val spec: String) : EncryptError, SetupError
 
 data class RecipientUntrusted(val spec: String, val primaryFingerprint: Fingerprint) : EncryptError
 
@@ -151,7 +161,7 @@ data object NoAuthenticationKey : SshIdentityError
 data class UnsupportedCardKey(val detail: String) : SshIdentityError
 
 /** A remote URL that can't be used. [reason] never quotes the URL, since that may hold a password. */
-data class UnsupportedRemote(val reason: String) : OpenError
+data class UnsupportedRemote(val reason: String) : OpenError, SetupError
 
 /** A local file that git needs, such as the known hosts or the repository, could not be read or written. */
 data class GitIoFailure(val operation: String, val detail: String) :

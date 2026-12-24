@@ -199,7 +199,7 @@ class StoreSession private constructor(
 }
 
 /** Logs in with the card's key that is in the settings at that moment. */
-private class CardCredentials(private val settings: SettingsFile, private val session: CardSession) :
+internal class CardCredentials(private val settings: SettingsFile, private val session: CardSession) :
     GitCredentialProvider {
     /** See [StoreSession.syncMayPrompt]. */
     @Volatile

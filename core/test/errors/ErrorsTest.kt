@@ -374,4 +374,80 @@ class ErrorsTest {
         )
         assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
     }
+
+    private fun describe(error: SetupError): String = when (error) {
+        is RemoteUnreachable -> "RemoteUnreachable"
+        is UnknownHostKey -> "UnknownHostKey"
+        is HostKeyChanged -> "HostKeyChanged"
+        is AuthenticationRejected -> "AuthenticationRejected"
+        is AuthenticationTimedOut -> "AuthenticationTimedOut"
+        is RemoteRejected -> "RemoteRejected"
+        is GitIoFailure -> "GitIoFailure"
+        is CardUnavailable -> "CardUnavailable"
+        is CardStatusError -> "CardStatusError"
+        is MalformedCardData -> "MalformedCardData"
+        is WrongPin -> "WrongPin"
+        PinBlocked -> "PinBlocked"
+        PinTooLong -> "PinTooLong"
+        PinKdfUnsupported -> "PinKdfUnsupported"
+        PinEntryCancelled -> "PinEntryCancelled"
+        is NoMatchingKey -> "NoMatchingKey"
+        CloneTargetNotEmpty -> "CloneTargetNotEmpty"
+        RemoteHasNoBranch -> "RemoteHasNoBranch"
+        is UnrepresentableNames -> "UnrepresentableNames"
+        NoAuthenticationKey -> "NoAuthenticationKey"
+        is UnsupportedCardKey -> "UnsupportedCardKey"
+        is UnsupportedRemote -> "UnsupportedRemote"
+        is AppFileUnusable -> "AppFileUnusable"
+        is StoreIoFailure -> "StoreIoFailure"
+        is NoGpgId -> "NoGpgId"
+        is RecipientNotFound -> "RecipientNotFound"
+    }
+
+    @Test
+    fun `exhaustive when over SetupError covers every leaf`() {
+        val leaves: List<SetupError> = listOf(
+            RemoteUnreachable("example.com"),
+            UnknownHostKey("example.com", 22, "key", "SHA256:fingerprint"),
+            HostKeyChanged("example.com", 22, "SHA256:fingerprint"),
+            AuthenticationRejected("example.com"),
+            AuthenticationTimedOut("example.com"),
+            RemoteRejected("detail"),
+            GitIoFailure("read", "detail"),
+            CardUnavailable(CardUnavailableReason.NO_CARD),
+            CardStatusError(0x6982),
+            MalformedCardData("detail"),
+            WrongPin(2),
+            PinBlocked,
+            PinTooLong,
+            PinKdfUnsupported,
+            PinEntryCancelled,
+            NoMatchingKey(listOf("0123456789ABCDEF"), null),
+            CloneTargetNotEmpty,
+            RemoteHasNoBranch,
+            UnrepresentableNames(listOf("personal/Example.com.gpg", "personal/example.com.gpg")),
+            NoAuthenticationKey,
+            UnsupportedCardKey("detail"),
+            UnsupportedRemote("reason"),
+            AppFileUnusable("settings.json", "detail"),
+            StoreIoFailure("list", "detail"),
+            NoGpgId(""),
+            RecipientNotFound("test@example.invalid"),
+        )
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
+
+    private fun describe(error: StartError): String = when (error) {
+        is AppFileUnusable -> "AppFileUnusable"
+        is StoreIoFailure -> "StoreIoFailure"
+    }
+
+    @Test
+    fun `exhaustive when over StartError covers every leaf`() {
+        val leaves: List<StartError> = listOf(
+            AppFileUnusable("settings.json", "detail"),
+            StoreIoFailure("list", "detail"),
+        )
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
 }

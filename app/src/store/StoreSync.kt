@@ -157,8 +157,8 @@ class StoreSync(
     }
 }
 
-/** For a sync, which has no errors of its own for a store that isn't a clone. The reason is kept. */
-private fun OpenError.asGitIoFailure(): GitIoFailure = when (this) {
+/** For a sync or setup, which have no errors of their own for a store that isn't a clone. The reason is kept. */
+internal fun OpenError.asGitIoFailure(): GitIoFailure = when (this) {
     is GitIoFailure -> this
     is NotAClone -> GitIoFailure(OPEN, detail)
     is UnsupportedRemote -> GitIoFailure(OPEN, reason)
