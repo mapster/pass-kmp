@@ -8,6 +8,7 @@ import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.AuthenticationRejected
 import no.rosbach.pass.core.errors.AuthenticationTimedOut
+import no.rosbach.pass.core.errors.FilesChangedOutside
 import no.rosbach.pass.core.errors.HostKeyChanged
 import no.rosbach.pass.core.errors.NoMatchingKey
 import no.rosbach.pass.core.errors.PinEntryCancelled
@@ -55,6 +56,7 @@ class TrayContentTest {
         NoMatchingKey(emptyList(), null),
         AuthenticationRejected("git.example.com"),
         RemoteHistoryRewritten,
+        FilesChangedOutside("/example/store", listOf("personal/example.com.gpg")),
     )
     private val notForUser: List<SyncError> = listOf(
         RemoteUnreachable("git.example.com"),

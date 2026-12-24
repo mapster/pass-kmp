@@ -67,7 +67,7 @@ sealed interface CloneError : SetupError
 /** Future: typealias OpenError = NotAClone | UnsupportedRemote | GitIoFailure */
 sealed interface OpenError
 
-/** Future: typealias IntegrateError = GitIoFailure | UnrepresentableNames */
+/** Future: typealias IntegrateError = GitIoFailure | UnrepresentableNames | FilesChangedOutside */
 sealed interface IntegrateError : SyncError
 
 /** Future: typealias SyncError = RemoteError | IntegrateError | RemoteHistoryRewritten */
@@ -227,6 +227,12 @@ data class NotAClone(val detail: String) : OpenError
  * A branch that was deleted is [RemoteRejected] instead.
  */
 data object RemoteHistoryRewritten : SyncError
+
+/**
+ * Something other than the app has changed, added or deleted the files [paths] in the clone in [directory], and syncs
+ * don't take that for a change to share. Nothing was changed, neither there nor on the remote.
+ */
+data class FilesChangedOutside(val directory: String, val paths: List<String>) : IntegrateError
 
 /** Why the card can't be reached, with user-facing copy. Not an error leaf; carried by [CardUnavailable]. */
 enum class CardUnavailableReason(val userMessage: String) {

@@ -15,6 +15,7 @@ import no.rosbach.pass.core.errors.CopyError
 import no.rosbach.pass.core.errors.DecryptError
 import no.rosbach.pass.core.errors.EntryNotFound
 import no.rosbach.pass.core.errors.FieldMissing
+import no.rosbach.pass.core.errors.FilesChangedOutside
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.HostKeyChanged
 import no.rosbach.pass.core.errors.IntegrityCheckFailed
@@ -144,6 +145,9 @@ fun CloneError.message(): String = when (this) {
 fun SyncError.message(): String = when (this) {
     is RemoteError -> message()
     is UnrepresentableNames -> message()
+    is FilesChangedOutside ->
+        "Files in the app's copy of the store were changed outside the app, so nothing was synced: " +
+            "${paths.shortList(", ")}. Undo the changes in ${directory.forDisplay()} and sync again."
     RemoteHistoryRewritten ->
         "The server's history was replaced, so nothing was synced. Put the old history back, or make a new clone."
 }

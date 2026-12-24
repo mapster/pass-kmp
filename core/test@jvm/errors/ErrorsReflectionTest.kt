@@ -51,6 +51,7 @@ class ErrorsReflectionTest {
         UnrepresentableNames::class.java,
         NotAClone::class.java,
         RemoteHistoryRewritten::class.java,
+        FilesChangedOutside::class.java,
     )
 
     private val errorsPackage = "no.rosbach.pass.core.errors"

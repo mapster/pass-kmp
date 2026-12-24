@@ -73,9 +73,9 @@ internal class TestDevice(directory: Path, name: String, server: GitTestServer, 
     }
 
     /** As when the app is started again. */
-    fun reopen() {
+    fun reopen(uncommitted: UncommittedFiles = UncommittedFiles.COMMIT) {
         store.close()
-        store = GitStoreRepository.open(target, author, access).throwIfError()
+        store = GitStoreRepository.open(target, author, access, uncommitted).throwIfError()
     }
 
     val head: ObjectId get() = inspect { repository.resolve("HEAD") }

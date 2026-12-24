@@ -35,6 +35,9 @@ import org.eclipse.jgit.transport.URIish
 /**
  * Syncs a clone with the branch of [remote] that it is for. [trackingRef] is where the clone keeps what the remote had
  * last. [history] is only locked while files may change, never while waiting for the remote or the user.
+ *
+ * Files that aren't committed yet are committed first. With [refuseChanges], they never are: it is called instead,
+ * inside `exclusive`, and says which error they are.
  */
 internal class GitSync(
     private val repository: Repository,
@@ -44,6 +47,7 @@ internal class GitSync(
     private val access: GitAccess,
     private val history: StoreHistory,
     private val integrator: Integrator,
+    private val refuseChanges: (() -> Outcome<Unit, IntegrateError>)? = null,
 ) {
     private val remoteRef = "${Constants.R_HEADS}$branch"
 
@@ -89,7 +93,7 @@ internal class GitSync(
 
     private suspend fun run(resolution: Resolution?): Outcome<SyncResult, SyncError> = mutex.withLock {
         // Before anything that can fail without a network or a card.
-        history.exclusive { commit(LEFTOVERS_MESSAGE) }.ifError { return it.err() }
+        history.exclusive { settleFiles() }.ifError { return it.err() }
         val [integration, pushed] = withSshConnection(remote, access) { exchange(it, resolution) }
             .ifError { return it.err() }
             .ifError { return it.err() }
@@ -98,6 +102,10 @@ internal class GitSync(
             is Integration.Done -> SyncResult.Synced(integration.pulled, pushed)
         }.ok()
     }
+
+    /** Commits the files that aren't yet, or refuses them. After this, the files are as in the last commit. */
+    private fun StoreHistory.Scope.settleFiles(): Outcome<Unit, IntegrateError> =
+        if (refuseChanges != null) refuseChanges() else commit(LEFTOVERS_MESSAGE)
 
     /** Returns what came of integrating, in all rounds, and how many commits were pushed. */
     private suspend fun exchange(
@@ -146,8 +154,8 @@ internal class GitSync(
         resolution: Resolution?,
     ): Outcome<Pair<Integration, ObjectId>, IntegrateError> =
         history.exclusive {
-            // Again, since a save whose commit failed may have come in between.
-            commit(LEFTOVERS_MESSAGE).ifError { return@exclusive it.err() }
+            // Again, since a save whose commit failed, or another change, may have come in between.
+            settleFiles().ifError { return@exclusive it.err() }
             val integration = integrator.integrate(remoteTip, resolution).ifError { return@exclusive it.err() }
             git("sync") { repository.resolve(Constants.HEAD) }.map { integration to it }
         }

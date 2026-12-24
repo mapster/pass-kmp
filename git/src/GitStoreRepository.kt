@@ -11,7 +11,9 @@ import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.CloneError
 import no.rosbach.pass.core.errors.CloneTargetNotEmpty
+import no.rosbach.pass.core.errors.FilesChangedOutside
 import no.rosbach.pass.core.errors.GitIoFailure
+import no.rosbach.pass.core.errors.IntegrateError
 import no.rosbach.pass.core.errors.NotAClone
 import no.rosbach.pass.core.errors.OpenError
 import no.rosbach.pass.core.errors.RemoteHasNoBranch
@@ -28,6 +30,7 @@ import no.rosbach.pass.git.transport.GitAccess
 import no.rosbach.pass.git.transport.printable
 import no.rosbach.pass.git.transport.withSshConnection
 import org.eclipse.jgit.api.Git
+import org.eclipse.jgit.dircache.DirCache
 import org.eclipse.jgit.dircache.DirCacheCheckout
 import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.lib.NullProgressMonitor
@@ -60,6 +63,18 @@ import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.name
 
+/** What a sync does with files that differ from the last commit, see [GitStoreRepository.open]. */
+enum class UncommittedFiles {
+    /** Commits them, as they are from a save whose commit failed. */
+    COMMIT,
+
+    /**
+     * Ends with [FilesChangedOutside], and changes nothing here or on the remote. It is for an app that saves nothing,
+     * so that something else must have changed them.
+     */
+    REFUSE,
+}
+
 /**
  * The app's own clone of a store, in [directory]. The app is the only one to change it, through at most one instance at
  * a time. Close it when nothing uses it any more.
@@ -73,12 +88,19 @@ class GitStoreRepository private constructor(
     private val identity: CommitIdentity,
     remote: RemoteUrl,
     access: GitAccess,
+    uncommitted: UncommittedFiles = UncommittedFiles.COMMIT,
 ) : StoreHistory, StoreRemote, AutoCloseable {
     private val mutex = Mutex()
     private val caseInsensitive = repository.isWorkTreeCaseInsensitive
     private val interrupted = InterruptedIntegration(repository, caseInsensitive)
     private val integrator = Integrator(repository, identity, caseInsensitive)
-    private val sync = GitSync(repository, remote, branch, trackingRef(branch), access, history = this, integrator)
+    private val sync = GitSync(
+        repository, remote, branch, trackingRef(branch), access, history = this, integrator,
+        refuseChanges = when (uncommitted) {
+            UncommittedFiles.COMMIT -> null
+            UncommittedFiles.REFUSE -> ::refuseChanges
+        },
+    )
 
     /** [recovery] is what came of finishing an interrupted integration before the block. */
     private inner class ExclusiveScope(private val recovery: Outcome<Unit, GitIoFailure>) : StoreHistory.Scope {
@@ -98,6 +120,9 @@ class GitStoreRepository private constructor(
     /**
      * Commits what wasn't yet, also when this fails later. [exclusive] is free while this waits for the remote, the
      * PIN or a touch, so entries can be saved then. They are in this sync or the next.
+     *
+     * With [UncommittedFiles.REFUSE], it commits nothing, and ends with [FilesChangedOutside] when there is something
+     * to commit. It looks for that before anything else, and again before it integrates.
      */
     override suspend fun sync(): Outcome<SyncResult, SyncError> = sync.run()
 
@@ -186,8 +211,7 @@ class GitStoreRepository private constructor(
                 val reason = "because it belongs to another repository"
                 return GitIoFailure("commit", "entries can't be saved in ${printable(path)}, $reason").err()
             }
-            val index = Git(repository).add().setAll(true).setWorkingTreeIterator(StoreTreeIterator(repository)).call()
-            force(repository.indexFile.toPath())
+            val index = stageAll()
             val head = repository.resolve(Constants.HEAD)
             repository.newObjectInserter().use { inserter ->
                 val tree = index.writeTree(inserter)
@@ -200,6 +224,36 @@ class GitStoreRepository private constructor(
         }.ifError { return it.err() }
         return if (result == RefUpdate.Result.FAST_FORWARD) Unit.ok()
         else GitIoFailure("commit", "the branch could not be updated: $result").err()
+    }
+
+    private fun stageAll(): DirCache =
+        Git(repository).add().setAll(true).setWorkingTreeIterator(StoreTreeIterator(repository)).call()
+            .also { force(repository.indexFile.toPath()) }
+
+    /**
+     * Finishes an interrupted integration, as [commitAll] does before it. After that, any file that [commitAll] would
+     * commit is an error, and stays as it is. When there is none, the index is brought up to date, as integrating
+     * needs it to be.
+     */
+    private fun refuseChanges(): Outcome<Unit, IntegrateError> {
+        interrupted.finish().ifError { return it.err() }
+        val changed = git("look for changes") {
+            val changed = submoduleWithEntry(repository)?.let(::listOf) ?: changedFiles(repository)
+            changed.ifEmpty(::refreshIndex)
+        }.ifError { return it.err() }
+        return if (changed.isEmpty()) Unit.ok() else FilesChangedOutside("$directory", changed).err()
+    }
+
+    /** Returns the files that were changed just before this. The index is as in the last commit in any case. */
+    private fun refreshIndex(): List<String> {
+        val head = repository.resolve("${Constants.HEAD}^{tree}")
+        val index = stageAll()
+        val staged = (0 until index.entryCount).map(index::getEntry)
+            .map { TreeFile(it.pathString, it.objectId, it.fileMode) }
+        val changed = changedPaths(repository, head, staged)
+        // Or `git restore` would bring back what was staged.
+        if (changed.isNotEmpty()) replaceIndex(repository, head)
+        return changed
     }
 
     companion object {
@@ -250,11 +304,14 @@ class GitStoreRepository private constructor(
          * Opens the clone in [directory]. Settings that are missing are written again, locks left by a crash are
          * removed, a damaged index is replaced, and an interrupted integration is finished. Other than that, the files
          * of the store are left as they are. What isn't a clone made by [clone] is an error, and left alone.
+         *
+         * [uncommitted] is for syncs only. [exclusive] commits what it is told to either way.
          */
         fun open(
             directory: Path,
             identity: CommitIdentity,
             access: GitAccess,
+            uncommitted: UncommittedFiles = UncommittedFiles.COMMIT,
         ): Outcome<GitStoreRepository, OpenError> {
             GitEnvironment.install()
             if (!isRepository(directory)) return NotAClone("There is no repository.").err()
@@ -278,7 +335,7 @@ class GitStoreRepository private constructor(
                 InterruptedIntegration(repository, repository.isWorkTreeCaseInsensitive).finish()
                     .ifError { return it.err() }
                 opened = true
-                return GitStoreRepository(directory, repository, branch, identity, remote, access).ok()
+                return GitStoreRepository(directory, repository, branch, identity, remote, access, uncommitted).ok()
             } finally {
                 if (!opened) repository.close()
             }

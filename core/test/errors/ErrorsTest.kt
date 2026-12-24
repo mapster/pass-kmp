@@ -278,6 +278,7 @@ class ErrorsTest {
     private fun describe(error: IntegrateError): String = when (error) {
         is GitIoFailure -> "GitIoFailure"
         is UnrepresentableNames -> "UnrepresentableNames"
+        is FilesChangedOutside -> "FilesChangedOutside"
     }
 
     @Test
@@ -285,6 +286,7 @@ class ErrorsTest {
         val leaves: List<IntegrateError> = listOf(
             GitIoFailure("integrate", "detail"),
             UnrepresentableNames(listOf("personal/Example.com.gpg", "personal/example.com.gpg")),
+            FilesChangedOutside("/store", listOf("personal/example.com.gpg")),
         )
         assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
     }
@@ -307,6 +309,7 @@ class ErrorsTest {
         PinEntryCancelled -> "PinEntryCancelled"
         is NoMatchingKey -> "NoMatchingKey"
         is UnrepresentableNames -> "UnrepresentableNames"
+        is FilesChangedOutside -> "FilesChangedOutside"
         RemoteHistoryRewritten -> "RemoteHistoryRewritten"
     }
 
@@ -331,6 +334,7 @@ class ErrorsTest {
             NoMatchingKey(listOf("0123456789ABCDEF"), null),
             UnrepresentableNames(listOf("personal/Example.com.gpg", "personal/example.com.gpg")),
             RemoteHistoryRewritten,
+            FilesChangedOutside("/store", listOf("personal/example.com.gpg")),
         )
         assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
     }
@@ -353,6 +357,7 @@ class ErrorsTest {
         PinEntryCancelled -> "PinEntryCancelled"
         is NoMatchingKey -> "NoMatchingKey"
         is UnrepresentableNames -> "UnrepresentableNames"
+        is FilesChangedOutside -> "FilesChangedOutside"
         RemoteHistoryRewritten -> "RemoteHistoryRewritten"
         NoAuthenticationKey -> "NoAuthenticationKey"
         is UnsupportedCardKey -> "UnsupportedCardKey"
@@ -380,6 +385,7 @@ class ErrorsTest {
             NoMatchingKey(listOf("0123456789ABCDEF"), null),
             UnrepresentableNames(listOf("personal/Example.com.gpg", "personal/example.com.gpg")),
             RemoteHistoryRewritten,
+            FilesChangedOutside("/store", listOf("personal/example.com.gpg")),
             NoAuthenticationKey,
             UnsupportedCardKey("detail"),
             AppFileUnusable("settings.json", "detail"),

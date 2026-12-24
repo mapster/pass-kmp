@@ -9,6 +9,7 @@ import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.AuthenticationRejected
 import no.rosbach.pass.core.errors.AuthenticationTimedOut
 import no.rosbach.pass.core.errors.CardIoError
+import no.rosbach.pass.core.errors.FilesChangedOutside
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.HostKeyChanged
 import no.rosbach.pass.core.errors.NoMatchingKey
@@ -62,6 +63,7 @@ private val SyncState.needsUser: Boolean get() = conflicts.isNotEmpty() || lastE
 private val SyncError.needsUser: Boolean
     get() = when (this) {
         is UnknownHostKey, is HostKeyChanged, is NoMatchingKey, is AuthenticationRejected, RemoteHistoryRewritten,
+        is FilesChangedOutside,
         -> true
         // What passes, or what the user was told when it happened.
         is RemoteUnreachable, is AuthenticationTimedOut, is RemoteRejected, is GitIoFailure, is UnrepresentableNames,

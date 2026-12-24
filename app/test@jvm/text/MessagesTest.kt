@@ -7,9 +7,10 @@ import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.errors.*
-import no.rosbach.pass.core.throwIfError
+import no.rosbach.pass.core.errors.FilesChangedOutside
 import no.rosbach.pass.core.sync.ConflictVersion
 import no.rosbach.pass.core.sync.ConflictedFile
+import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.keys.SubkeyUsage.AUTHENTICATION
 import no.rosbach.pass.crypto.keys.SubkeyUsage.ENCRYPTION
 import org.junit.jupiter.api.io.TempDir
@@ -44,6 +45,7 @@ class MessagesTest {
         CloneTargetNotEmpty, RemoteHasNoBranch, UnrepresentableNames(List(5) { text }), RemoteHistoryRewritten,
         NoAuthenticationKey, UnsupportedCardKey(text), UnsupportedRemote(text), AppFileUnusable(text, text),
         NoGpgId(""), NoGpgId(text), RecipientNotFound(text), NotAClone(text),
+        FilesChangedOutside(text, List(5) { text }),
     ) + CardUnavailableReason.entries.map(::CardUnavailable)
 
     private fun warnings(text: String): List<KeyWarning> = listOf(
@@ -161,6 +163,16 @@ class MessagesTest {
         val warning = KeyWarning.Expired("test@example.invalid", ENCRYPTION, Instant.parse("2026-12-01T23:30:00Z"))
         assertContains(warning.message(ZoneId.of("Europe/Oslo")), "2026-12-02")
         assertContains(warning.message(ZoneId.of("America/New_York")), "2026-12-01")
+    }
+
+    @Test
+    fun `files that were changed outside the app are named, but only the first three`() {
+        assertEquals(
+            "Files in the app's copy of the store were changed outside the app, so nothing was synced: a, b. " +
+                "Undo the changes in /example/store and sync again.",
+            FilesChangedOutside("/example/store", listOf("a", "b")).message(),
+        )
+        assertContains(FilesChangedOutside("/", List(5) { "f$it" }).message(), "synced: f0, f1, f2 and 2 more. Undo")
     }
 
     @Test
