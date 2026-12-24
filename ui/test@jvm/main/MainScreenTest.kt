@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -31,6 +32,7 @@ import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_SERVICE
 import no.rosbach.pass.core.errors.WrongPin
+import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.ui.AppTheme
 import no.rosbach.pass.ui.quick.PopupFixture
 import no.rosbach.pass.ui.semantics
@@ -38,7 +40,10 @@ import no.rosbach.pass.ui.typeText
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
+import kotlin.io.path.writeBytes
+import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -64,8 +69,9 @@ class MainScreenTest {
     private fun ComposeUiTest.show(
         content: String = "hunter2-example\nlogin: me\nurl: https://example.com\notpauth://totp/example\n",
         names: List<String> = listOf("personal/mail", "personal/shop", "work/mail"),
+        isClone: Boolean = false,
     ) {
-        fixture = PopupFixture(directory, content)
+        fixture = PopupFixture(directory, content, isClone)
         fixture.start(names)
         setContent { AppTheme { Box(Modifier.size(720.dp, 480.dp)) { MainScreen(fixture.main) { quits++ } } } }
         await { state.hits.size == names.size }
@@ -390,6 +396,82 @@ class MainScreenTest {
         }
     }
 
+    // When what has the focus goes away.
+
+    /** The focus is where a PIN goes nowhere, and where Tab goes on to [next]. */
+    private fun ComposeUiTest.assertResting(next: String) {
+        onNode(isFocused()).assertExists()
+        typeText("739164\n")
+        assertNotReadable("739164")
+        press(Key.Tab)
+        onNodeWithText(next).assertIsFocused()
+    }
+
+    @Test
+    fun `when the entry is cleared, the focus isn't lost with its buttons`() {
+        runComposeUiTest {
+            show()
+            unlock()
+            onNodeWithText("Show").requestFocus()
+            runOnIdle { browser.hide() }
+            waitForIdle()
+            assertResting("Unlock")
+        }
+    }
+
+    @Test
+    fun `when Cancel goes away, Esc still reaches the screen`() {
+        runComposeUiTest {
+            show()
+            fixture.missing = NO_CARD
+            select("shop")
+            click("Unlock")
+            await { state.phase is QuickPhase.WaitingForCard }
+            onNodeWithText("Cancel").requestFocus()
+            fixture.missing = NO_SERVICE
+            await { state.phase is QuickPhase.Failed }
+
+            press(Key.Escape)
+            assertEquals(QuickPhase.Searching, state.phase)
+            assertResting("Unlock")
+        }
+    }
+
+    @Test
+    fun `when Save goes away, Esc still closes the settings`() {
+        runComposeUiTest {
+            show()
+            click("Settings")
+            onNode(hasContentDescription("Clear the clipboard after", substring = true)).performTextReplacement("33")
+            onNodeWithText("Save").requestFocus()
+            press(Key.Enter)
+            await { fixture.settings.current.value.clipboardSeconds == 33 }
+            onNodeWithText("Save").assertDoesNotExist()
+
+            press(Key.Escape)
+            onNodeWithText("Close settings").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `when a focused button goes away as the PIN is asked for, that goes to its field`() {
+        runComposeUiTest {
+            show()
+            unlock()
+            onNodeWithText("Show").requestFocus()
+            fixture.main.forgetPin()
+            await { !fixture.main.pinCached.value }
+            runOnIdle {
+                browser.hide()
+                browser.unlock()
+            }
+            await { state.phase is QuickPhase.Pin }
+            typeText("739164")
+            pinField().assertIsFocused()
+            assertEquals("••••••", dots())
+        }
+    }
+
     // The list.
 
     @Test
@@ -442,6 +524,43 @@ class MainScreenTest {
                 "Search", "All", "personal", "work", "Entries", "Settings", "Show", "Copy", "Show all lines",
             )
             assertEquals(emptySet(), expected - seen)
+        }
+    }
+
+    @Test
+    fun `all key warnings show, the most urgent first`() {
+        runComposeUiTest {
+            show()
+            onNodeWithText("The store has no key", substring = true).assertDoesNotExist()
+            // The test key is there, but isn't trusted. The others aren't there.
+            fixture.paths.store.resolve(".gpg-id")
+                .writeText("${fixture.recipient}\nb@example.invalid\na@example.invalid\n")
+            fixture.paths.store.resolve(".gpg-identities").createDirectories().resolve("test.asc")
+                .writeBytes(fixture.publicKey)
+            runBlocking { fixture.store.refresh() }.throwIfError()
+            waitForIdle()
+
+            val texts = listOf(
+                "The store has no key to encrypt to a@example.invalid with. Commit the public key to .gpg-identities/.",
+                "The store has no key to encrypt to b@example.invalid with. Commit the public key to .gpg-identities/.",
+                "You haven't trusted the key of ${fixture.recipient}.",
+            )
+            val tops = texts.map { onNodeWithText(it, substring = true).fetchSemanticsNode().positionInRoot.y }
+            assertEquals(tops.sorted(), tops)
+            assertEquals(texts.size, tops.toSet().size)
+            for (text in texts) onNodeWithText(text, substring = true).performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `another YubiKey is offered in the settings only where it can work, and says why it didn't`() {
+        runComposeUiTest {
+            show(isClone = true)
+            fixture.missing = NO_CARD
+            click("Settings")
+            onNodeWithText("Use this YubiKey").performScrollTo().performClick()
+            await { !fixture.main.isSyncing.value }
+            onNodeWithText("Insert or tap your YubiKey.").assertIsDisplayed()
         }
     }
 

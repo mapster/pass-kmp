@@ -7,9 +7,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.unit.dp
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.core.errors.UnknownHostKey
@@ -20,7 +17,7 @@ import no.rosbach.pass.core.errors.UnknownHostKey
  */
 @Composable
 internal fun HostKeyQuestion(key: UnknownHostKey, onTrust: () -> Unit, onReject: (() -> Unit)? = null) = Column(
-    modifier = Modifier.onPreviewKeyEvent { it.key == Key.Enter || it.key == Key.NumPadEnter },
+    modifier = Modifier.onEnter {},
     verticalArrangement = Arrangement.spacedBy(8.dp),
 ) {
     val host = key.host.forDisplay() + if (key.port == SSH_PORT) "" else " (port ${key.port})"

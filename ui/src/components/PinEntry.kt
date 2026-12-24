@@ -27,11 +27,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -163,11 +158,7 @@ private fun PinField(input: PinInput, focus: FocusRequester) {
             .width(260.dp)
             .focusRequester(focus)
             .onFocusChanged { input.isFocused = it.isFocused }
-            .onPreviewKeyEvent { event ->
-                val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
-                if (isEnter && event.type == KeyEventType.KeyDown) input.submit()
-                isEnter
-            }
+            .onEnter { input.submit() }
             // First of what sets semantics, so that it replaces those of the field, which have the PIN in plain text.
             .clearAndSetSemantics {
                 contentDescription = "YubiKey PIN"

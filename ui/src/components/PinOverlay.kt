@@ -102,6 +102,9 @@ internal class PinGuard(private val phase: () -> QuickPhase) {
  * From the first moment that a PIN is asked for, what is typed goes to its field. While something goes on that may ask
  * for one, it goes nowhere. When the field goes away, for whatever reason, the focus is never on a text field or a
  * button, as the user may still be typing.
+ *
+ * Keys only reach the screen while something in it has the focus. So when what has it goes away, or can't be used any
+ * more, the focus goes to a [RestingPlace].
  */
 @Composable
 internal fun PinOverlay(
@@ -121,6 +124,7 @@ internal fun PinOverlay(
     val field = remember { FocusRequester() }
     val cancel = remember { FocusRequester() }
     var isCancelFocused by remember { mutableStateOf(false) }
+    var hasFocus by remember { mutableStateOf(false) }
     if (pin != null) {
         DisposableEffect(guard) {
             onDispose {
@@ -155,7 +159,13 @@ internal fun PinOverlay(
         }
     }
 
-    Box(Modifier.fillMaxSize().onPreviewKeyEvent(::onKey).then(guard.whole.modifier)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent(::onKey)
+            .onFocusChanged { hasFocus = it.hasFocus }
+            .then(guard.whole.modifier),
+    ) {
         Box(Modifier.fillMaxSize().then(if (pin == null) Modifier else Modifier.clearAndSetSemantics {})) {
             content(guard)
         }
@@ -193,6 +203,10 @@ internal fun PinOverlay(
                 }
             }
         }
+    }
+    // After the content, which may take the focus itself.
+    LaunchedEffect(hasFocus) {
+        if (!hasFocus) guard.restAgain()
     }
 }
 

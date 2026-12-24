@@ -104,8 +104,9 @@ class SettingsPanelTest {
     fun `the public key is copied to stay, and trusted keys are listed`() {
         runComposeUiTest {
             show()
-            onNodeWithText("No YubiKey has been chosen for the sync. Connect it first.").performScrollTo()
-                .assertIsDisplayed()
+            onNodeWithText("No YubiKey has been chosen for the sync.").performScrollTo().assertIsDisplayed()
+            // The store can't be synced, so it couldn't be used.
+            onNodeWithText("Use this YubiKey").assertDoesNotExist()
 
             val connector = SimCardConnector(SoftwareOpenPgpCard(testKey))
             val card = CardAccess(connector, fixture.settings.current, fixture.scope)

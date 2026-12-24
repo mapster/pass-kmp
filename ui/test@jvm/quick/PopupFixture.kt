@@ -40,18 +40,23 @@ import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinPurpose
 import no.rosbach.pass.git.ssh.KnownHosts
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.zip.DeflaterOutputStream
 import kotlin.io.path.createDirectories
+import kotlin.io.path.outputStream
 import kotlin.io.path.writeBytes
+import kotlin.io.path.writeText
 
 /**
- * The models of the popup and of the main window, with a store of their own, which isn't a clone, and a simulated card
- * with the PIN 123456. Every entry holds [content].
+ * The models of the popup and of the main window, with a store of their own, and a simulated card with the PIN 123456.
+ * Every entry holds [content]. The store isn't a clone, unless [isClone]. Then it is one of a server that isn't there.
  */
 internal class PopupFixture(
     directory: Path,
     private val content: String = "secret\nlogin: me\nurl: example.com\n",
+    private val isClone: Boolean = false,
 ) : AutoCloseable {
     val scope = CoroutineScope(Dispatchers.Default)
     val paths = AppPaths(directory)
@@ -63,6 +68,10 @@ internal class PopupFixture(
 
     @Volatile
     private var opening = CountDownLatch(0)
+
+    /** The key that the entries are encrypted to. It isn't a trusted one in [settings]. */
+    val recipient = testKey.recipient
+    val publicKey = testKey.publicArmored()
 
     /** Keeps the card from being opened until the latch is let go. */
     fun slowCard(): CountDownLatch = CountDownLatch(1).also { opening = it }
@@ -110,6 +119,7 @@ internal class PopupFixture(
         for (name in names) {
             paths.store.resolve("$name.gpg").apply { parent.createDirectories() }.writeBytes(entry.bytes)
         }
+        if (isClone) makeClone(paths.store.resolve(".git"))
         val knownHosts = KnownHosts(paths.knownHosts)
         store = StoreSession.open(paths, settings, card, knownHosts).throwIfError()
         val system = object : SystemClipboard {
@@ -123,6 +133,23 @@ internal class PopupFixture(
         model = QuickSearch(store, sync, copier, card, usage, settings, scope)
         main = MainModel(store, sync, Browser(store, copier, card, scope), settings, card, secrets, scope)
         val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) { model.copied.collect { copied += it.path } }
+    }
+
+    /** By hand, so that nothing reads the git config of whoever runs this. It has one commit, with no files. */
+    private fun makeClone(git: Path) {
+        fun put(type: String, content: String): String {
+            val bytes = "$type ${content.length}\u0000$content".encodeToByteArray()
+            val id = MessageDigest.getInstance("SHA-1").digest(bytes).toHexString()
+            val file = git.resolve("objects").resolve(id.take(2)).createDirectories().resolve(id.drop(2))
+            DeflaterOutputStream(file.outputStream()).use { it.write(bytes) }
+            return id
+        }
+
+        val author = "pass-kmp test <test@example.invalid> 0 +0000"
+        val commit = put("commit", "tree ${put("tree", "")}\nauthor $author\ncommitter $author\n\nTest\n")
+        git.resolve("refs/heads").createDirectories().resolve("main").writeText("$commit\n")
+        git.resolve("HEAD").writeText("ref: refs/heads/main\n")
+        git.resolve("config").writeText("[remote \"origin\"]\n\turl = ssh://git@127.0.0.1:1/store.git\n")
     }
 
     /** Gives the PIN, which is then cached. */

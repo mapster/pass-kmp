@@ -9,6 +9,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isFocused
@@ -189,11 +190,21 @@ class SetupScreenTest {
     @Test
     fun `after a bad address the user can go on typing it`() {
         runComposeUiTest {
-            show(remote.copy(error = UnsupportedRemote("The URL is empty.")))
-            typeText("host:a")
+            show(remote)
+            onNode(hasSetTextAction()).requestFocus()
+            typeText("x")
+            // The second time, the step is the same as after the first.
+            for (press in listOf({ pressEnter() }, { pressEnter() }, { click("Clone") }, { click("Clone") })) {
+                val _ = press()
+                step = remote.copy(error = UnsupportedRemote("This is not an SSH URL."))
+                waitForIdle()
+                onNode(hasSetTextAction()).assertIsFocused()
+            }
+            typeText("y")
             waitForIdle()
             val field = onNode(hasSetTextAction()).fetchSemanticsNode()
-            assertEquals("host:a", field.config[SemanticsProperties.EditableText].text)
+            assertEquals("xy", field.config[SemanticsProperties.EditableText].text)
+            assertEquals(List(4) { "clone x" }, calls)
         }
     }
 

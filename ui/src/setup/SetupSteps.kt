@@ -14,16 +14,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import no.rosbach.pass.app.copy.SecretClipboard
@@ -31,8 +25,9 @@ import no.rosbach.pass.app.setup.RecipientKey
 import no.rosbach.pass.app.setup.SetupStep
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
+import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.PinEntryCancelled
-import no.rosbach.pass.core.errors.UnsupportedRemote
+import no.rosbach.pass.git.RemoteUrl
 import no.rosbach.pass.ui.components.Buttons
 import no.rosbach.pass.ui.components.ExactlyText
 import no.rosbach.pass.ui.components.HostKeyQuestion
@@ -40,6 +35,7 @@ import no.rosbach.pass.ui.components.NoteText
 import no.rosbach.pass.ui.components.PinGuard
 import no.rosbach.pass.ui.components.PlainText
 import no.rosbach.pass.ui.components.PublicKey
+import no.rosbach.pass.ui.components.onEnter
 
 @Composable
 internal fun CardStep(step: SetupStep.Card, actions: SetupActions, isBusy: Boolean) {
@@ -58,24 +54,22 @@ internal fun RemoteStep(
     clipboard: SecretClipboard,
     guard: PinGuard,
 ) {
-    fun clone() = actions.clone(url.text.toString())
-
     val field = remember { FocusRequester() }
-    LaunchedEffect(step.error) {
-        // Nothing has asked for the PIN then, so the user can go on typing the address.
-        if (step.error is UnsupportedRemote) field.requestFocus()
+
+    fun clone() {
+        val address = url.text.toString()
+        actions.clone(address)
+        // Nothing asks for the PIN then, so the user can go on typing the address.
+        if (RemoteUrl.parse(address) is Outcome.Err) field.requestFocus()
     }
+
     StepTitle("Get your passwords")
     PlainText("Add the SSH key of this YubiKey at your git host, if it isn't there yet:")
     PublicKey(step.publicKey, clipboard)
     PlainText("Then enter the address of the repository.")
     OutlinedTextField(
         state = url,
-        modifier = Modifier.fillMaxWidth().focusRequester(field).onPreviewKeyEvent { event ->
-            val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
-            if (isEnter && event.type == KeyEventType.KeyDown && !isBusy) clone()
-            isEnter
-        },
+        modifier = Modifier.fillMaxWidth().focusRequester(field).onEnter { if (!isBusy) clone() },
         // Not disabled, as a field that is loses the focus without telling where it goes.
         readOnly = isBusy,
         label = { Text("Address") },

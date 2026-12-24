@@ -25,11 +25,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -51,6 +46,7 @@ import no.rosbach.pass.ui.components.PinGuard
 import no.rosbach.pass.ui.components.PlainText
 import no.rosbach.pass.ui.components.PublicKey
 import no.rosbach.pass.ui.components.ScrollArea
+import no.rosbach.pass.ui.components.onEnter
 
 @Composable
 internal fun SettingsPanel(model: MainModel, guard: PinGuard, onQuit: () -> Unit) = ScrollArea(Modifier.fillMaxSize()) {
@@ -76,13 +72,8 @@ internal fun SettingsPanel(model: MainModel, guard: PinGuard, onQuit: () -> Unit
     if (line != null) {
         PublicKey(line, model.clipboard)
     } else {
-        PlainText("No YubiKey has been chosen for the sync. Connect it first.")
-        OutlinedButton(
-            onClick = {
-                guard.rest()
-                model.useConnectedCard()
-            },
-        ) { Text("Use this YubiKey") }
+        PlainText("No YubiKey has been chosen for the sync.")
+        if (model.syncState != null) UseConnectedCard(model, guard)
     }
 
     HorizontalDivider()
@@ -97,6 +88,21 @@ internal fun SettingsPanel(model: MainModel, guard: PinGuard, onQuit: () -> Unit
         OutlinedButton(model::forgetPin, enabled = isPinCached) { Text("Forget PIN") }
         OutlinedButton(onQuit) { Text("Quit") }
     }
+}
+
+/** Only for a store that can be synced: the sync panel then shows how it goes, and why it fails. */
+@Composable
+private fun UseConnectedCard(model: MainModel, guard: PinGuard) {
+    val isSyncing by model.isSyncing.collectAsState()
+    NoteText("Connect it first.")
+    OutlinedButton(
+        onClick = {
+            guard.rest()
+            model.useConnectedCard()
+        },
+        // It would do nothing.
+        enabled = !isSyncing,
+    ) { Text("Use this YubiKey") }
 }
 
 @Composable
@@ -145,11 +151,7 @@ internal fun NumberSetting(
                 modifier = Modifier
                     .width(96.dp)
                     .semantics { contentDescription = "$label, in $unit" }
-                    .onPreviewKeyEvent { event ->
-                        val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
-                        if (isEnter && event.type == KeyEventType.KeyDown) onSave()
-                        isEnter
-                    },
+                    .onEnter(::onSave),
                 isError = error != null,
                 inputTransformation = guard.guard.then(InputTransformation.maxLengthReject(6)),
                 lineLimits = TextFieldLineLimits.SingleLine,

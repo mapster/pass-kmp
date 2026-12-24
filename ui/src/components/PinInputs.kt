@@ -3,9 +3,12 @@ package no.rosbach.pass.ui.components
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
 import no.rosbach.pass.app.card.PinPrompt
@@ -25,6 +28,13 @@ internal class PinInputs(private val prompt: () -> PinPrompt?) {
         }
         return current
     }
+}
+
+/** Enter, on either part of the keyboard, does [action] and nothing else. */
+internal fun Modifier.onEnter(action: () -> Unit): Modifier = onPreviewKeyEvent { event ->
+    val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
+    if (isEnter && event.type == KeyEventType.KeyDown) action()
+    isEnter
 }
 
 /** The character that this types, or null. On the desktop that is an event of its own, neither down nor up. */
