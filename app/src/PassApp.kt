@@ -88,8 +88,8 @@ class PassApp(
     }
 
     /**
-     * Wipes the cached PIN at once, answers a PIN prompt that is showing with no, locks the card and closes the store.
-     * The [state] stays as it is.
+     * Wipes the cached PIN at once, answers a PIN prompt that is showing with no, locks the card if it was unlocked
+     * here, see [CardAccess.clearPinAtEnd], and closes the store. The [state] stays as it is.
      *
      * The card may be in use, or never answer. So this waits at most 2 seconds in all for the card to be locked and for
      * a start that is still going on, and then goes on without them. The card may then stay unlocked until it is
@@ -105,7 +105,7 @@ class PassApp(
             closed = true
         }
         try {
-            val locking = card.clearPin()
+            val locking = card.clearPinAtEnd()
             // It would keep the card busy for as long as the user likes.
             card.prompt.value?.cancel()
             starting.cancel()

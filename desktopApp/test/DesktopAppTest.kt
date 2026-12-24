@@ -145,6 +145,15 @@ class DesktopAppTest {
     }
 
     @Test
+    fun `closing in a hurry leaves a card alone that got no PIN`() {
+        val desktop = startReady()
+
+        assertTrue(desktop.closeInHurry())
+
+        assertEquals(0, app.cardUses)
+    }
+
+    @Test
     fun `closing doesn't wait for a card that never answers`() {
         val desktop = startReady()
         val card = app.slowCard()

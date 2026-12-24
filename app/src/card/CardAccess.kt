@@ -14,7 +14,9 @@ import no.rosbach.pass.core.errors.CardIoError
 import no.rosbach.pass.crypto.CardSession
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.crypto.pin.CachingPinProvider
+import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinCachePolicy
+import no.rosbach.pass.crypto.pin.PinProvider
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -35,7 +37,16 @@ class CardAccess(
     clock: Clock = Clock.System,
 ) {
     private val prompts = PinPrompts()
-    private val cache = CachingPinProvider(prompts, settings.value.pinPolicy(), clock = clock) {
+
+    /** Whether the card has accepted a PIN since it was last locked. Only changes within a [session]. */
+    @Volatile
+    private var isUnlocked = false
+    private val pins = object : PinProvider by prompts {
+        override fun pinAccepted(pin: Pin) {
+            isUnlocked = true
+        }
+    }
+    private val cache = CachingPinProvider(pins, settings.value.pinPolicy(), clock = clock) {
         val _ = lockCard()
     }
     private val observed = ObservedCardConnector(connector, clock, onClosed = ::checkPin)
@@ -89,9 +100,24 @@ class CardAccess(
         return lockCard()
     }
 
+    /**
+     * As [clearPin], for when the app ends. But it leaves the card alone unless that has accepted a PIN here since it
+     * was last locked: it may be unlocked for another program. After a lock that failed, it tries again.
+     */
+    @IgnorableReturnValue
+    fun clearPinAtEnd(): Job {
+        cache.clear()
+        checkPin()
+        return scope.launch {
+            // One that is going on may be about to unlock it.
+            session.awaitFree()
+            if (isUnlocked) lockCard().join()
+        }
+    }
+
     /** Locks the card once the [session] is free. Doesn't wait, so it can be called within a session. */
     private fun lockCard(): Job = scope.launch {
-        val _ = session.withCard { card, _ -> card.lock() }
+        val _ = session.withCard { card, _ -> if (card.lock() is Outcome.Ok) isUnlocked = false }
     }
 
     /** Whether the PIN is cached at this moment, where [pinCached] can miss for a while that it has expired. */

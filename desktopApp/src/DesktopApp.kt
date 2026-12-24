@@ -218,9 +218,9 @@ class DesktopApp(
     }
 
     /**
-     * Stops everything, clears the clipboard, forgets the PIN and locks the card. Close the windows first. It blocks
-     * for at most [CLOSING_TIME], so don't call it on the UI thread. Returns whether it was done in time. Calling it
-     * again waits for the same.
+     * Stops everything, clears the clipboard, forgets the PIN and locks the card if it was unlocked here. Close the
+     * windows first. It blocks for at most [CLOSING_TIME], so don't call it on the UI thread. Returns whether it was
+     * done in time. Calling it again waits for the same.
      */
     fun close(): Boolean {
         closing.value.join(CLOSING_TIME.inWholeMilliseconds)
@@ -234,7 +234,7 @@ class DesktopApp(
     fun closeInHurry(): Boolean {
         // Each on its own, since one that has to wait, such as for the UI thread, must not keep the other.
         val clearing = thread(isDaemon = true) { step("clipboard") { secrets?.close() } }
-        val forgetting = thread(isDaemon = true) { step("PIN") { app.card.clearPin() } }
+        val forgetting = thread(isDaemon = true) { step("PIN") { app.card.clearPinAtEnd() } }
         clearing.join(HURRY_MILLIS)
         forgetting.join(HURRY_MILLIS)
         return close()

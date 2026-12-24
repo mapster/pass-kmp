@@ -171,6 +171,18 @@ class PassAppTest {
     }
 
     @Test
+    fun `closing leaves a card alone that got no PIN`() = runBlocking {
+        setUp()
+        start()
+        app.card.isPresent().throwIfError()
+        val sent = yubiKey.transmitted.size
+
+        app.close()
+
+        assertEquals(sent, yubiKey.transmitted.size)
+    }
+
+    @Test
     fun `closing doesn't wait for the user`() = runBlocking {
         setUp()
         start()

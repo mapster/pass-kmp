@@ -41,7 +41,13 @@ internal class DesktopFixture(directory: Path, private val clipboard: () -> Desk
     /** Keeps the card from being opened until the latch is let go. */
     fun slowCard(): CountDownLatch = CountDownLatch(1).also { opening = it }
 
+    /** How many times the card was opened. */
+    @Volatile
+    var cardUses = 0
+        private set
+
     private val connector = CardConnector {
+        cardUses++
         opening.await()
         sim.open()
     }

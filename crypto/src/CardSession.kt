@@ -86,6 +86,9 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
         withContext(Dispatchers.IO) { openAndRun(block) }
     }
 
+    /** Waits until the sessions that were asked for before this are over. Doesn't use the card. */
+    suspend fun awaitFree() = mutex.withLock {}
+
     private fun <R> openAndRun(block: (OpenPgpCard, CardInfo) -> R): Outcome<R, CardIoError> =
         connector.open().ifError { return it.err() }.use { transport ->
             val card = OpenPgpCard(transport)

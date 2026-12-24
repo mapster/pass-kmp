@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -330,6 +331,90 @@ class CardAccessTest {
 
         assertTrue(scope.isActive)
         unlock()
+    }
+
+    private suspend fun finish(locking: Job) {
+        waitUntil { locking.isCompleted }
+        locking.join()
+    }
+
+    @Test
+    fun `at the end, a card that got no PIN isn't touched`() = runBlocking {
+        finish(access.clearPinAtEnd())
+        assertEquals(0, opened)
+
+        val result = use()
+        answerPrompt("000000")
+        assertEquals(WrongPin(2).err(), result.await())
+        finish(access.clearPinAtEnd())
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun `at the end, a card that accepted a PIN is locked, once`() = runBlocking {
+        unlock()
+
+        val locking = access.clearPinAtEnd()
+
+        assertFalse(access.pinCached.value)
+        finish(locking)
+        assertEquals(listOf(false, true), pinCommands())
+
+        finish(access.clearPinAtEnd())
+        assertEquals(listOf(false, true), pinCommands())
+
+        unlock()
+        finish(access.clearPinAtEnd())
+        assertEquals(listOf(false, true, false, true), pinCommands())
+    }
+
+    @Test
+    fun `at the end, a card that was locked since the PIN isn't locked again`() = runBlocking {
+        unlock()
+        pass(15.minutes)
+        finishLocking()
+        val before = opened
+
+        finish(access.clearPinAtEnd())
+
+        assertEquals(before, opened)
+    }
+
+    @Test
+    fun `at the end, a card that couldn't be locked before is locked`() = runBlocking {
+        unlock()
+        lockStatus = 0x6F00
+        finish(access.clearPin())
+        connector.card = null
+        finish(access.clearPin())
+        assertEquals(listOf(false), pinCommands())
+        connector.card = card
+        lockStatus = null
+
+        finish(access.clearPinAtEnd())
+
+        assertEquals(listOf(false, true), pinCommands())
+    }
+
+    @Test
+    fun `at the end, a card that is just being unlocked is locked after that`() = runBlocking {
+        val result = use()
+        waitUntil { access.prompt.value != null }
+        val locking = access.clearPinAtEnd()
+        scheduler.runCurrent()
+        assertFalse(locking.isCompleted)
+
+        answerPrompt()
+
+        assertEquals("0000ABCD".ok(), result.await())
+        finish(locking)
+        assertEquals(listOf(false, true), pinCommands())
+    }
+
+    @Test
+    fun `clearing the PIN locks also a card that got none`() = runBlocking {
+        finish(access.clearPin())
+        assertEquals(listOf(true), pinCommands())
     }
 
     @Test

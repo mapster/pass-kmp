@@ -30,8 +30,8 @@ Once connected, edit the UI and apply changes with MCP `reload` (or `await_reloa
 in `ui` takes about 20 seconds. Only have one such app running, since the MCP server connects to any it finds.
 
 `desktopApp` uses the real store and card. Always run it with `PASSKMP_HOME` set to a temp directory, and with
-`--jvm-args=-Dsun.security.smartcardio.library=/nonexistent`, which keeps it from finding a card. It locks the card when
-it ends, also when nobody has used that.
+`--jvm-args=-Dsun.security.smartcardio.library=/nonexistent`, which keeps it from finding a card. When it ends, it
+locks the card if that has accepted a PIN from it.
 
 ## Modules & tests
 
