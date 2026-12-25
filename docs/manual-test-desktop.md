@@ -180,12 +180,12 @@ were unplugged for a moment. That works on firmware 4.3.7 (tested on 2026-12-25)
 - [x] Copy an entry once more, and run the same command. gpg doesn't ask.
   - *If it does,* gpg asks each time that another program has used the card. Then the next steps can't show anything with
     gpg. Go by the check at the end.
-- [ ] Choose **Forget PIN** in the tray's menu, wait a few seconds, and run it again. **Now gpg asks for the PIN**, or fails
+- [x] Choose **Forget PIN** in the tray's menu, wait a few seconds, and run it again. **Now gpg asks for the PIN**, or fails
   once and then asks. The popup asks for it too.
   - *If gpg shows the password without asking:* the YubiKey wasn't locked. That is a fault worth reporting.
-- [ ] The same when the PIN's time runs out: in **Settings**, forget the PIN after 1 minute. Copy an entry, run the command
+- [x] The same when the PIN's time runs out: in **Settings**, forget the PIN after 1 minute. Copy an entry, run the command
   until gpg doesn't ask, and use neither for 2 minutes. The popup and gpg both ask. Set it back to 15.
-- [ ] To be sure, ask the YubiKey itself. This sends no PIN, and costs no attempt:
+- [x] To be sure, ask the YubiKey itself. This sends no PIN, and costs no attempt:
 
   ```sh
   scripts/check-card-lock.py
@@ -228,7 +228,7 @@ were unplugged for a moment. That works on firmware 4.3.7 (tested on 2026-12-25)
 
 ### A8. Sync
 
-- [ ] In the terminal for commands, as the other device:
+- [x] In the terminal for commands, as the other device:
 
   ```sh
   source ~/passkmp-test/env && cd ~/passkmp-test/other && add personal/new.example test-password-3 &&
@@ -236,8 +236,8 @@ were unplugged for a moment. That works on firmware 4.3.7 (tested on 2026-12-25)
   ```
 
   Choose **Sync now** in the tray. A notification says "Synced" and "Pulled 1 commit". The popup finds `new`.
-- [ ] Without a network, choose **Sync now**. A notification says "Not synced", and why. Copying still works.
-- [ ] With the network back, delete a file in the app's own copy of the store, as something else on the computer might:
+- [x] Without a network, choose **Sync now**. A notification says "Not synced", and why. Copying still works.
+- [x] With the network back, delete a file in the app's own copy of the store, as something else on the computer might:
 
   ```sh
   rm ~/passkmp-test/app/store/work/mail.gpg
@@ -246,7 +246,7 @@ were unplugged for a moment. That works on firmware 4.3.7 (tested on 2026-12-25)
   Choose **Sync now**. A notification says "Sync needs you", and that files in the app's copy of the store were changed
   outside the app, with the name of the file and the directory. The main window says the same. Nothing was synced: the
   repository at the host still has `work/mail.gpg`.
-- [ ] Undo it, and choose **Sync now** again. It says "Synced", and `work/mail` can be copied.
+- [x] Undo it, and choose **Sync now** again. It says "Synced", and `work/mail` can be copied.
 
   ```sh
   git -C ~/passkmp-test/app/store restore .
@@ -254,15 +254,15 @@ were unplugged for a moment. That works on firmware 4.3.7 (tested on 2026-12-25)
 
 ### A9. The tray, with the mouse
 
-- [ ] Point at the icon. The tooltip says whether the PIN is remembered, and nothing from the store.
-- [ ] A left click opens the popup, which takes typing.
-- [ ] A right click opens the menu: Open popup, Open passkmp, Sync now, Forget PIN, Quit. Try each. Forget PIN is only there
+- [x] Point at the icon. The tooltip says whether the PIN is remembered, and nothing from the store.
+- [x] A left click opens the popup, which takes typing.
+- [x] A right click opens the menu: Open popup, Open passkmp, Sync now, Forget PIN, Quit. Try each. Forget PIN is only there
   while the PIN is remembered, and the icon then has a green dot.
-- [ ] With **Open passkmp**, unlock an entry, and close the window. Open it again: the entry is locked.
+- [x] With **Open passkmp**, unlock an entry, and close the window. Open it again: the entry is locked.
 
 ### A10. Sleep and lock
 
-- [ ] First, check that logind knows your session:
+- [x] First, check that logind knows your session:
 
   ```sh
   loginctl show-session "$XDG_SESSION_ID" -p Type -p State
@@ -270,12 +270,12 @@ were unplugged for a moment. That works on firmware 4.3.7 (tested on 2026-12-25)
 
   It says `Type=wayland` and `State=active`.
   - *If not,* or if the app printed "logind has no session for this process", locking isn't noticed. Sleep still is.
-- [ ] Unlock an entry in the main window, and copy one in the popup. Then `systemctl suspend`. Wait a minute before waking
+- [x] Unlock an entry in the main window, and copy one in the popup. Then `systemctl suspend`. Wait a minute before waking
   the computer. After that:
   - the popup asks for the PIN. **This is what shows that the app noticed**, as the others happen with time, too,
   - the entry in the main window is locked,
   - `wl-paste` has nothing, a second or two after waking up at the latest.
-- [ ] Copy an entry again, with the PIN, and unlock one. Then run this at once:
+- [x] Copy an entry again, with the PIN, and unlock one. Then run this at once:
 
   ```sh
   loginctl lock-session; sleep 2; wl-paste
@@ -283,10 +283,10 @@ were unplugged for a moment. That works on firmware 4.3.7 (tested on 2026-12-25)
 
   If something locks your screen then, unlock it within half a minute. The clipboard is empty already, long before its 45
   seconds are over, the entry is locked, and the popup asks for the PIN.
-- [ ] Open the popup, press Enter on an entry, and type half of the PIN. Lock the session from another terminal, with
+- [x] Open the popup, press Enter on an entry, and type half of the PIN. Lock the session from another terminal, with
   `sleep 5; loginctl lock-session` started just before. The popup is gone, and what you typed too: opened again, it starts
   with an empty search, and with an empty PIN field after Enter.
-- [ ] Copy an entry, and run `swaylock` alone. After unlocking, **the popup doesn't ask for the PIN**, as swaylock tells
+- [x] Copy an entry, and run `swaylock` alone. After unlocking, **the popup doesn't ask for the PIN**, as swaylock tells
   nobody. Go by the PIN: an unlocked entry is hidden after a minute, and the clipboard is emptied after 45 seconds, in any
   case. To have your lock key forget the PIN too, let it run `loginctl lock-session`, and have swayidle start swaylock. For
   example, in Sway's config:
@@ -298,15 +298,15 @@ were unplugged for a moment. That works on firmware 4.3.7 (tested on 2026-12-25)
 
 ### A11. The end
 
-- [ ] Copy an entry, and press Ctrl+Q in the main window at once. The app ends within a few seconds, `wl-paste` has nothing,
+- [x] Copy an entry, and press Ctrl+Q in the main window at once. The app ends within a few seconds, `wl-paste` has nothing,
   and the icon is gone. The terminal is free again.
-- [ ] The passwords and the login aren't in the app's files. This prints nothing:
+- [x] The passwords and the login aren't in the app's files. This prints nothing:
 
   ```sh
   grep -rlaE 'test-password|alice' ~/passkmp-test/app
   ```
 
-- [ ] Clean up, in the terminal for commands. The first line loads Sway's own keys again. The rest stops the gpg of the
+- [x] Clean up, in the terminal for commands. The first line loads Sway's own keys again. The rest stops the gpg of the
   test, never your own, and removes only what this test made.
 
   ```sh
@@ -326,16 +326,16 @@ This version never writes an entry, and never commits or pushes a change to a fi
 
 ### B1. Installing
 
-- [ ] Unplug the test YubiKey, and plug in your real one. Open a **new** terminal, and check that nothing is left from
+- [x] Unplug the test YubiKey, and plug in your real one. Open a **new** terminal, and check that nothing is left from
   part A: `echo "$PASSKMP_HOME$GNUPGHOME"` prints an empty line.
-- [ ] Go to this repository, and install:
+- [x] Go to this repository, and install:
 
   ```sh
   scripts/install-local.sh
   ```
 
   - *If it says that something is there that it didn't make:* nothing was changed. Look at what that is.
-- [ ] Put this in Sway's config. If `$mod+p` is taken by your old launcher, move that to another key, so that you can still
+- [x] Put this in Sway's config. If `$mod+p` is taken by your old launcher, move that to another key, so that you can still
   use it.
 
   ```
@@ -346,7 +346,7 @@ This version never writes an entry, and never commits or pushes a change to a fi
   Then run `swaymsg reload`. The app itself starts at the next login, or when you press the key.
   - *If nothing happens:* Sway may not have `~/.local/bin` in its `PATH`. Write `~/.local/bin/passkmp` in both lines.
 
-- [ ] Check whether a clipboard manager runs:
+- [x] Check whether a clipboard manager runs:
 
   ```sh
   pgrep -af 'wl-paste|cliphist|clipman'
@@ -358,12 +358,12 @@ This version never writes an entry, and never commits or pushes a change to a fi
 
 ### B2. The first run
 
-- [ ] Press `$mod+p`. As there is no store yet, the main window opens. Go through the setup as in A3, with the address of
+- [x] Press `$mod+p`. As there is no store yet, the main window opens. Go through the setup as in A3, with the address of
   your real store. No wrong PIN this time.
-- [ ] Compare the fingerprint of the key with `gpg --list-keys`, before you trust it.
-- [ ] The entries are the ones that `pass ls` shows.
-- [ ] If the store warns about a key that has expired or will soon, check that against `gpg --list-keys`.
-- [ ] Copy a password, and compare it with the one from `pass show`.
+- [x] Compare the fingerprint of the key with `gpg --list-keys`, before you trust it.
+- [x] The entries are the ones that `pass ls` shows.
+- [x] If the store warns about a key that has expired or will soon, check that against `gpg --list-keys`.
+- [x] Copy a password, and compare it with the one from `pass show`.
   - *If the popup says that gpg is holding your YubiKey:* gpg keeps the card after it has used it, also for SSH. Run
     `gpgconf --kill scdaemon` each time, or have gpg share it for good: put the lines `disable-ccid` and `pcsc-shared` in
     `~/.gnupg/scdaemon.conf`, and run that command once.
