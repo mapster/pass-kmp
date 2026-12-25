@@ -432,8 +432,10 @@ says about an unchanged store only holds until you change something in the app, 
 and sleep on macOS is replaced by D12.
 
 **If a password seems to be lost: stop, and don't delete anything.** Every version that was ever saved is in the git
-history, as the app never rewrites that. `versions`, from D1, prints all of them for the test store, and D10 has the
-same for the real one. Then write down which step it was, and what the window said.
+history, as the app never rewrites that. The script that you make in D1, `~/passkmp-versions.sh`, prints all of them,
+for the test store and for the real one: also a version that you didn't choose in a conflict, those from before a
+rename, and those of an entry that was deleted. To get one back, make or edit the entry in the app, and give it that
+password. Then write down which step it was, and what the window said.
 
 ### D1. Preparations
 
@@ -449,31 +451,70 @@ same for the real one. Then write down which step it was, and what the window sa
 
 - [ ] Make a file with some commands for this part. They work on the clone of the "other device" from A2.
 
-  ```sh
-  cat > ~/passkmp-test/env-d <<'END'
-  source ~/passkmp-test/env
-  other() { git -C "$HOME/passkmp-test/other" "$@"; }
-  put() {
-      mkdir -p "$(dirname "$HOME/passkmp-test/other/$1")" &&
-      gpg --batch --yes --trust-model always -r "$KEY" -o "$HOME/passkmp-test/other/$1.gpg" -e
-  }
-  send() { other add -A && other commit -qm "$1" && other push -q origin HEAD; }
-  show() { other pull -q --ff-only origin HEAD && gpg -qd "$HOME/passkmp-test/other/$1.gpg"; }
-  versions() {
-      for commit in $(other log --full-history --format=%h -- "$1.gpg"); do
-          echo "== $(other log -1 --format='%h, %ar: %s' "$commit")"
-          if other cat-file -e "$commit:$1.gpg" 2> /dev/null; then other show "$commit:$1.gpg" | gpg -qd
-          else echo '(deleted)'; fi
-      done
-  }
-  END
-  source ~/passkmp-test/env-d && show personal/example.com
-  ```
+```sh
+cat > ~/passkmp-test/env-d <<'END'
+source ~/passkmp-test/env
+other() { git -C "$HOME/passkmp-test/other" "$@"; }
+put() {
+    mkdir -p "$(dirname "$HOME/passkmp-test/other/$1")" &&
+    gpg --batch --yes --trust-model always -r "$KEY" -o "$HOME/passkmp-test/other/$1.gpg" -e
+}
+send() { other add -A && other commit -qm "$1" && other push -q origin HEAD; }
+show() { other pull -q --ff-only origin HEAD && gpg -qd "$HOME/passkmp-test/other/$1.gpg"; }
+END
+source ~/passkmp-test/env-d && show personal/example.com
+```
 
   It ends with `test-password-1` and its login and URL.
   - `put` writes an entry on the other device, and `send` commits and pushes. `show` fetches what the app has pushed,
-    and prints an entry as another computer reads it. `versions` prints every version of one.
+    and prints an entry as another computer reads it.
   - gpg asks for the PIN now and then, and the app does too. That is because both use the same YubiKey.
+- [ ] Make the script that finds old versions. It isn't in `~/passkmp-test`, as you need it for your real store too. It
+  only reads.
+
+```sh
+cat > ~/passkmp-versions.sh <<'END'
+# Prints every version of an entry that is in the git history, with the oldest first. It changes nothing.
+# Usage: bash ~/passkmp-versions.sh <entry> [clone]
+# Without a clone it is the app's own, which also has what isn't pushed yet.
+clone="${2:-${PASSKMP_HOME:-$HOME/.local/share/passkmp}/store}"
+in_clone() { git -C "$clone" --literal-pathspecs -c core.quotePath=false "$@"; }
+in_clone rev-parse --git-dir > /dev/null || exit 1
+
+# Also by the names that it had before.
+names=("$1.gpg")
+declare -A known=(["$1.gpg"]=1) printed=()
+renames="$(in_clone log --all --full-history -M100% --diff-filter=R --name-status --format=)"
+for ((i = 0; i < ${#names[@]}; i++)); do
+    while IFS=$'\t' read -r _ old new; do
+        if [[ "$new" == "${names[i]}" && -z "${known[$old]-}" ]]; then names+=("$old"); known[$old]=1; fi
+    done <<< "$renames"
+done
+
+# On every branch, and on both sides of a conflict.
+current="$(in_clone rev-parse -q --verify "HEAD:$1.gpg")"
+for commit in $(in_clone log --all --full-history --date-order --reverse --format=%H -- "${names[@]}"); do
+    for name in "${names[@]}"; do
+        blob="$(in_clone rev-parse -q --verify "$commit:$name")" || continue
+        [[ -z "${printed[$blob]-}" ]] || continue
+        printed[$blob]=1
+        echo "== ${name%.gpg}, $(in_clone log -1 --date=iso --format='%ad: %s' "$commit")"
+        [[ "$blob" != "$current" ]] || echo '== This is the one in the store now:'
+        in_clone cat-file blob "$blob" | gpg -qd
+        echo
+    done
+done
+[[ ${#printed[@]} -gt 0 ]] || echo "== There has never been an entry $1 here."
+[[ -n "$current" ]] || echo "== $1 isn't in the store now."
+END
+source ~/passkmp-test/env-d && bash ~/passkmp-versions.sh personal/example.com
+```
+
+  It prints one version, with `test-password-1`. After `source ~/passkmp-test/env-d` it reads the test store, and in a
+  new terminal the real one.
+  - Give the last name that the entry had. With an earlier one, you only get the versions from before it was renamed.
+    If the first version that it prints says "Rename … to …", look by the older name too: `pass mv` has then encrypted
+    the entry anew.
 
 When the PIN is remembered, the app syncs by itself right after a change. Otherwise the main window says "1 commit not
 pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
@@ -513,12 +554,13 @@ pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
 - [ ] Select it, and choose **Unlock** and then **Edit**. Change only the login, to `bob`, and press Ctrl+S. After the
   sync, `source ~/passkmp-test/env-d && show personal/more.example` prints the same six lines, **with only the login
   changed**.
-  - *If any other line is missing or different:* stop, and report it. `versions personal/more.example` has the old one.
-- [ ] Edit it again: give it the password `test-password-5`, and save. The last password is still in the history. This
-  prints three versions, with the newest first:
+  - *If any other line is missing or different:* stop, and report it. The script from D1 has the old one, as in the next
+    step.
+- [ ] Edit it again: give it the password `test-password-5`, and save. The one before it is still in the history. This
+  prints three versions, and `test-password-5` is the one in the store now:
 
   ```sh
-  source ~/passkmp-test/env-d && versions personal/more.example
+  source ~/passkmp-test/env-d && bash ~/passkmp-versions.sh personal/more.example
   ```
 
 - [ ] An entry that changes under you. Choose **Unlock** and **Edit**, and type another password, but don't save. Then,
@@ -554,8 +596,16 @@ pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
   Choose **Cancel**.
 - [ ] Choose **Delete**. Enter does nothing, so press the **Delete** in the question. The entry is gone from the list,
   and after the sync from the other device too.
-- [ ] Get it back, as you would after a mistake. The first line finds the commit that deleted it, and the second takes
-  the file from the one before that:
+- [ ] The password is still in the history, although the entry was renamed and then deleted. This prints it under the
+  name `personal/made.example`, which it had when it was saved, and says that `work/made.example` isn't in the store
+  now:
+
+  ```sh
+  source ~/passkmp-test/env-d && bash ~/passkmp-versions.sh work/made.example
+  ```
+
+- [ ] Get the entry back as it was, from another computer. This finds the commit that deleted it, and takes the file
+  from the one before that:
 
   ```sh
   source ~/passkmp-test/env-d && other pull -q --ff-only origin HEAD &&
@@ -576,18 +626,18 @@ pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
   printf 'test-theirs-9\nlogin: alice\n' | put work/mail && send 'Change it here too'
   ```
 
-- [ ] Choose **Sync now**. It says "Sync stopped: 1 conflict". Until you have chosen, each device has its own version,
-  and nothing is lost.
+- [ ] Choose **Sync now**, and give the PIN. It says "Sync stopped: 1 conflict". Until you have chosen, each device has
+  its own version, and nothing is lost.
 - [ ] Choose **Choose which to keep**. Nothing is chosen from the start. Choose **Show** under each side, and **Show**
   next to the password: **This device** has `test-mine-8`, and **Other device** has `test-theirs-9`.
   - *If they are the other way around:* stop, and report it. You would throw away the wrong one.
 - [ ] Choose **Other device**, and **Keep the chosen versions**. After the sync, `show work/mail` prints
   `test-theirs-9`.
-- [ ] **The version that you didn't keep is still in the history.** One of the versions that this prints is
-  `test-mine-8`:
+- [ ] **The version that you didn't keep is still in the history.** This prints both `test-mine-8` and `test-theirs-9`,
+  and says that the second is the one in the store now:
 
   ```sh
-  source ~/passkmp-test/env-d && show work/mail && versions work/mail
+  source ~/passkmp-test/env-d && bash ~/passkmp-versions.sh work/mail
   ```
 
 - [ ] Do it all once more, with other passwords, and keep **This device**. `show` prints the one that you typed in the
@@ -693,7 +743,7 @@ Next, a key of somebody else. Whoever has a key that you trust can read what you
 ### D9. The package, and the end of the test
 
 The package is for Debian and Ubuntu. It installs to `/usr`, and leaves `~/.local` alone. If you don't want it, skip to
-the last two boxes.
+the last three boxes.
 
 - [ ] Quit the app. Build the package, and look at what is in it. Every path but the first, `./`, starts with `./usr/`.
 
@@ -713,14 +763,19 @@ the last two boxes.
   your real setup there. But look at its icon in the menu.
 - [ ] Quit it. Keep it if you want to use it in D10 rather than `~/.local`. Otherwise run `sudo apt remove passkmp`, and
   `which passkmp` no longer prints `/usr/bin/passkmp`.
-- [ ] No password is in the app's files, also none that was only typed. This prints nothing:
+- [ ] Look for passwords in the app's files: those that you typed, also in the draft that was never saved, and the one
+  that was generated in D2. The first command prints that one, and the others print nothing.
 
   ```sh
+  source ~/passkmp-test/env-d && made="$(show work/made.example | head -n 1)" && echo "$made"
+  grep -rlaF -e "${made:?}" ~/passkmp-test/app
   grep -rlaE 'test-(password|draft|mine|theirs|old|shared)' ~/passkmp-test/app
   ```
 
-- [ ] Look back: is every box in D1 to D8 ticked? If so, clean up as in A11. Then close both terminals.
-  - *If not:* keep `~/passkmp-test`, and don't go on to your real store.
+  This doesn't see into the files where git keeps the history, as those are compressed. An automated test does.
+- [ ] Look back: is every box in D1 to D8 ticked? If not, keep `~/passkmp-test`, and don't go on to your real store.
+- [ ] If you are going to do D12 or D13, **keep `~/passkmp-test`**, as those need it on this computer. Otherwise clean
+  up as in A11. That leaves `~/passkmp-versions.sh`, which D10 needs. Close both terminals in any case.
 
 ### D10. Your real store: a backup, and one entry
 
@@ -753,8 +808,17 @@ the last two boxes.
   scripts/install-local.sh
   ```
 
-- [ ] Start it, choose **Sync now**, and make **one entry for this test**, `passkmp-test/one.example`, with a generated
-  password. Copy it to a text editor before you save. After the sync, `pass` has exactly the same:
+- [ ] Start it, and choose **Sync now**. **Before you change anything, see that you can find old versions.** Take an
+  entry whose password you have changed at some time. This prints its versions, and says which one is in the store now.
+  That one is what `pass show` prints:
+
+  ```sh
+  bash ~/passkmp-versions.sh NAME
+  ```
+
+  It reads the app's own clone. The backup can be searched too: `bash ~/passkmp-versions.sh NAME ~/pass-backup.git`.
+- [ ] Make **one entry for this test**, `passkmp-test/one.example`, with a generated password. Copy it to a text editor
+  before you save. After the sync, `pass` has exactly the same:
 
   ```sh
   pass git pull && pass show passkmp-test/one.example
@@ -774,6 +838,8 @@ the last two boxes.
 
   - *If it has an entry that you didn't touch:* quit the app, and don't delete anything. Report the names of the files.
     Your backup and the history have the entry as it was.
+- [ ] `bash ~/passkmp-versions.sh passkmp-test/two.example` prints each password that the entry has had, also those from
+  before the rename, and says that it isn't in the store now.
 
 ### D11. Your real store: day to day
 
@@ -786,18 +852,15 @@ the last two boxes.
   is missing from `pass ls`.
 - [ ] Only outside Sway: in **Settings**, turn on **Start at login**, and log out and in. The icon is there, and no
   window. Turn it off, and log out and in: it isn't there. With the package, start the app from the desktop's menu once.
-- [ ] Keep `~/pass-backup.git` until you trust the app. An old version of an entry is in the history too. This prints
-  one from before its last change, or its deletion:
-
-  ```sh
-  name=NAME
-  last="$(pass git rev-list -1 HEAD -- "$name.gpg")" && pass git show "$last^:$name.gpg" | gpg -d
-  ```
+- [ ] Keep `~/pass-backup.git` and `~/passkmp-versions.sh` until you trust the app. **If you ever choose the wrong
+  version in a conflict, or a password is missing,** `bash ~/passkmp-versions.sh NAME` prints all that the entry has
+  had.
 
 ### D12. macOS
 
-**None of this has ever run on a Mac.** Do it with the test YubiKey and the test repository. It replaces the points in
-part C about the shortcut and sleep. The rest of part C still holds, so do that first.
+**None of this has ever run on a Mac.** Do it with the test YubiKey and the test repository, and with `~/passkmp-test`
+on the Linux computer, from A1, A2 and D1. It replaces the points in part C about the shortcut and sleep. The rest of
+part C still holds, so do that first.
 
 - [ ] With another program in front, ⌥⌘P opens the popup, and it takes typing at once. Change the hotkey in the
   settings: only the new one works. Leave it empty: none does.
@@ -806,7 +869,9 @@ part C about the shortcut and sleep. The rest of part C still holds, so do that 
 - [ ] Have the PIN remembered and an entry unlocked, lock the screen, and wait until the display is off. The PIN is
   forgotten, and the entry is locked. The same goes for the computer's sleep, and for switching to another user. If the
   display stays on, the PIN is expected to stay.
-- [ ] Do D2 and D3, with ⌘ in place of Ctrl. Compare each password with what gpg shows on the Linux computer.
+- [ ] Do D2 and D3, with ⌘ in place of Ctrl, and with other names for the entries. Run their commands on the Linux
+  computer, which is the other device here: `show` prints what the Mac has pushed. For the script, name the clone there,
+  after a `show`: `bash ~/passkmp-versions.sh NAME ~/passkmp-test/other`.
 - [ ] Quit the app, and run `scripts/package-macos.sh ~/passkmp-test/package`. Open the disk image that it made, and
   drag the app to Applications. As it isn't signed, macOS may refuse to open it. Allow it in System Settings, under
   Privacy & Security. Start it with the test's settings:
@@ -820,8 +885,8 @@ part C about the shortcut and sleep. The rest of part C still holds, so do that 
 
 ### D13. Windows
 
-**None of this has ever run on Windows**, so expect to find faults. Use the test YubiKey and the test repository. You
-need a JDK 25, with `JAVA_HOME` set to it, and the WiX Toolset.
+**None of this has ever run on Windows**, so expect to find faults. Use the test YubiKey and the test repository, and
+`~/passkmp-test` on the Linux computer, as in D12. You need a JDK 25, with `JAVA_HOME` set to it, and the WiX Toolset.
 
 - [ ] In PowerShell, from the root of this repository, build the installer and run it. It needs no administrator.
 
@@ -847,11 +912,12 @@ need a JDK 25, with `JAVA_HOME` set to it, and the WiX Toolset.
   it.
 - [ ] Have the PIN remembered and an entry unlocked, and press Win+L. After you log in again, the PIN is forgotten and
   the entry is locked. The same goes for the computer's sleep.
-- [ ] Do D2 and D3. Compare each password with what gpg shows on the Linux computer.
+- [ ] Do D2 and D3, with the Linux computer as the other device, as D12 says.
 - [ ] Turn on **Start at login**, and log out and in: the app runs without a window. It isn't set up then, as it uses
   its ordinary directory. Turn it off, and log out and in: it doesn't start. If you can, do this too as a user whose
   name has a letter such as ø: the switch still shows that it is on when the settings are opened again.
 - [ ] Remove the app in Windows' settings. `$HOME\passkmp-test` is still there.
   - **Don't set it up for your real store before you have looked at this:** the app's ordinary directory is also
     `%LOCALAPPDATA%\passkmp`, where it is probably installed. Put a file there, remove the app, and see whether the file
-    is still there. Everything of the store is at the git host in any case.
+    is still there. Only what was pushed is at the git host too. So before you ever remove the app, sync, and see that
+    it doesn't say that commits aren't pushed yet.

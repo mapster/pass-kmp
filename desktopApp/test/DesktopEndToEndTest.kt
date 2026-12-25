@@ -110,6 +110,8 @@ class DesktopEndToEndTest {
     private fun awaitSearch() {
         val browser = main.browser
         until("the main window has the focus") { hasFocus("pass") }
+        // What was searched for in the last window may have found nothing. A new one begins with an empty search.
+        until("the last search is gone") { browser.state.value.hits.isNotEmpty() }
         until("the search takes typing") {
             type("z")
             browser.state.value.hits.isEmpty()
@@ -394,8 +396,11 @@ class DesktopEndToEndTest {
         assertContains(text, "DEBUG .* org\\.(apache\\.sshd|eclipse\\.jgit)".toRegex())
         val forms = secrets.flatMap { secret -> formsOf(secret).map { [form, bytes] -> "$secret as $form" to bytes } }
         val control = app.paths.store.resolve(".git/control")
-        control.writeBytes(forms.map { it.second }.reduce { all, next -> all + " and ".encodeToByteArray() + next })
+        val planted = forms.map { it.second }.reduce { all, next -> all + " and ".encodeToByteArray() + next }
+        control.writeBytes(planted)
         assertEquals(forms.map { "store/.git/control: ${it.first}" }.toSet(), findSecrets(secrets, home).toSet())
+        app.insertObject(planted)
+        assertEquals(forms.map { it.first }.toSet(), findSecrets(secrets, app.historyBytes()).toSet())
         val logger = LoggerFactory.getLogger("org.eclipse.jgit.Control")
         for ([form, bytes] in forms) {
             // A log is UTF-8, so UTF-16 can only be printed there.

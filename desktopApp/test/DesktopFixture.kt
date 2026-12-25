@@ -44,10 +44,12 @@ import no.rosbach.pass.ipc.sendCommand
 import no.rosbach.pass.tray.AppTray
 import no.rosbach.pass.tray.TrayAction
 import org.eclipse.jgit.api.Git
+import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.lib.ObjectId
 import org.eclipse.jgit.revwalk.ObjectWalk
 import org.eclipse.jgit.revwalk.RevWalk
 import java.io.ByteArrayOutputStream
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -191,7 +193,10 @@ internal class DesktopFixture(
         }
     }
 
-    /** Everything in the history of the app's clone, one after another. Git compresses it in the files. */
+    /**
+     * Every object in the app's clone, one after another, as git compresses them in the files: all that are in a file of
+     * their own, as those are that the app makes, also when nothing leads to them, and the whole history.
+     */
     fun historyBytes(): ByteArray = Git.open(paths.store.toFile()).use { git ->
         val objects = ByteArrayOutputStream()
         ObjectWalk(git.repository).use { walk ->
@@ -199,7 +204,19 @@ internal class DesktopFixture(
             generateSequence { walk.next() }.forEach { objects.writeBytes(walk.objectReader.open(it).bytes) }
             generateSequence { walk.nextObject() }.forEach { objects.writeBytes(walk.objectReader.open(it).bytes) }
         }
+        val loose = Files.walk(git.repository.directory.toPath().resolve("objects")).use { paths ->
+            paths.map { "${it.parent.fileName}${it.fileName}" }.filter(ObjectId::isId).toList()
+        }
+        for (id in loose) objects.writeBytes(git.repository.open(ObjectId.fromString(id)).bytes)
         objects.toByteArray()
+    }
+
+    /** Puts [content] in the app's clone as an object that nothing leads to. */
+    fun insertObject(content: ByteArray) = Git.open(paths.store.toFile()).use { git ->
+        git.repository.newObjectInserter().use {
+            val _ = it.insert(Constants.OBJ_BLOB, content)
+            it.flush()
+        }
     }
 
     /** Makes a store that is a clone from a new server, which the app only knows if it [isHostKnown]. */
