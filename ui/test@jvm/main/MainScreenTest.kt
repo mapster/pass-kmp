@@ -2,6 +2,7 @@ package no.rosbach.pass.ui.main
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -48,6 +49,8 @@ import no.rosbach.pass.ui.semantics
 import no.rosbach.pass.ui.typeText
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
@@ -81,10 +84,15 @@ class MainScreenTest {
         names: List<String> = listOf("personal/mail", "personal/shop", "work/mail"),
         isClone: Boolean = false,
         needsHandOver: Boolean = false,
+        window: @Composable (@Composable () -> Unit) -> Unit = { it() },
     ) {
         fixture = PopupFixture(directory, content, isClone, needsHandOver)
         fixture.start(names)
-        setContent { AppTheme { Box(Modifier.size(720.dp, 480.dp)) { MainScreen(fixture.main, waitingCopy) { quits++ } } } }
+        setContent {
+            window {
+                AppTheme { Box(Modifier.size(720.dp, 480.dp)) { MainScreen(fixture.main, waitingCopy) { quits++ } } }
+            }
+        }
         await { state.hits.size == names.size }
     }
 
@@ -514,6 +522,43 @@ class MainScreenTest {
             pinField().assertIsFocused()
             assertEquals("••••••", dots())
         }
+    }
+
+    @Test
+    fun `the focus never goes to something that isn't there`() {
+        val out = System.out
+        val printed = ByteArrayOutputStream()
+        System.setOut(PrintStream(printed, true))
+        try {
+            runComposeUiTest {
+                var isOpen by mutableStateOf(true)
+                show { if (isOpen) it() }
+                unlock()
+                // The place of the entry goes away with it, while it is where the focus rests.
+                browser.hide()
+                click("Settings")
+                fixture.main.forgetPin()
+                await { !fixture.main.pinCached.value }
+                runOnIdle {
+                    browser.select(state.hits.first().name)
+                    browser.unlock()
+                }
+                await { state.phase is QuickPhase.Pin }
+                pinField().assertIsFocused()
+                press(Key.Escape)
+                waitForIdle()
+
+                // And everything goes away with the window.
+                runOnIdle { browser.unlock() }
+                await { state.phase is QuickPhase.Pin }
+                isOpen = false
+                waitForIdle()
+            }
+        } finally {
+            System.setOut(out)
+        }
+        // Compose only warns about it.
+        assertTrue("FocusRequester" !in printed.toString(), printed.toString())
     }
 
     // The list.
