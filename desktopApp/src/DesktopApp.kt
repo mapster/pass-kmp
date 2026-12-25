@@ -175,6 +175,9 @@ class DesktopApp(
     /** Whether the main window failed when it was to ask that, and hasn't worked since. */
     private var hasFailedToAsk = false
 
+    /** Waits for a change to the store that the user has said yes to, and then quits. */
+    private var quittingLater: Job? = null
+
     /** Whether the popup was asked for before it was known whether there is a store. */
     private var isPopupWanted = false
 
@@ -425,8 +428,9 @@ class DesktopApp(
     }
 
     /**
-     * As the user chooses it: ends the app, but when that would lose a draft, the main window asks first. Returns
-     * whether it is up to that window now. If it can't be shown, the second time ends the app.
+     * As the user chooses it: ends the app, but when that would lose a draft, the main window asks first. If it can't
+     * be shown, the second time ends the app. Returns whether the app goes on for now, also when that is only until a
+     * change has been made, see [quit].
      */
     @IgnorableReturnValue
     internal fun askToQuit(): Boolean {
@@ -435,7 +439,7 @@ class DesktopApp(
         val mayLoseDraft = draft != null && (draft.isDirty || isMainOpen)
         if (!mayLoseDraft || hasFailedToAsk && !isMainOpen) {
             quit()
-            return false
+            return !isQuitting
         }
         isQuitWanted = true
         openMain()
@@ -447,9 +451,27 @@ class DesktopApp(
         isQuitWanted = false
     }
 
-    /** Ends the app. */
+    /**
+     * Ends the app. A rename, a deletion or a repair that the user has said yes to is waited for first, as a save is.
+     * When that fails, the app goes on, and the main window says why.
+     */
     internal fun quit() {
-        if (isQuitting) return
+        if (isQuitting || quittingLater?.isActive == true) return
+        val main = main
+        if (main != null && main.isChanging) {
+            quittingLater = ui.launch {
+                val areMade = main.awaitChanges()
+                quittingLater = null
+                // There may be another one by now, or a draft.
+                if (areMade) {
+                    askToQuit()
+                } else {
+                    stay()
+                    openMain()
+                }
+            }
+            return
+        }
         isQuitting = true
         onQuit()
     }
@@ -554,8 +576,9 @@ internal fun FailingTo(onFailure: (Throwable) -> Unit, content: @Composable () -
 )
 
 /**
- * The main window. It is made anew each time that it opens, so nothing that it showed before can come back. When it is
- * minimised, the password in it is cleared at once, and what is secret in a draft is hidden.
+ * The main window. It is made anew when it is opened after it was closed, so nothing that it showed before that can
+ * come back. While it is open, asking for it again brings the same one to the front, as it is. When it is minimised,
+ * the password in it is cleared at once, and what is secret in a draft is hidden.
  */
 @Composable
 private fun MainWindow(desktop: DesktopApp) {

@@ -94,7 +94,7 @@ private abstract class AutostartFile(private val file: Path, private val marker:
             else -> problem?.let(::unusable) ?: PrivateFile(file).write(content.encodeToByteArray()).ok()
         }
     } catch (e: IOException) {
-        unusable(e.toString())
+        unusable("the file $file can't be used ($e)")
     }
 
     private fun read(): String? = PrivateFile(file).read()?.decodeToString()

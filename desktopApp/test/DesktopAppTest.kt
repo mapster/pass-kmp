@@ -345,4 +345,62 @@ class DesktopAppTest {
 
         openPopup()
     }
+
+    /** Has the app rename its entry while that has to wait, and quit. The latch lets the rename go on. */
+    private fun quitDuringRename(): Triple<DesktopApp, CountDownLatch, () -> Unit> {
+        lateinit var choose: (TrayAction) -> Unit
+        app.setUpClone(isHostKnown = true)
+        val desktop = app.start(createTray = { onAction -> null.also { choose = onAction } })
+        until("the app is ready") { desktop.state is AppState.Ready }
+        val main = checkNotNull(desktop.main)
+        val held = app.holdChanges()
+        main.browser.select(main.listing.value.names.single())
+        main.browser.askRename()
+        main.browser.confirmRename("work/new")
+        val quit = { choose(TrayAction.QUIT) }
+        repeat(2) { quit() }
+        awaitUi()
+        Thread.sleep(200)
+        assertFalse(desktop.isQuitting, "the change isn't made yet")
+        return Triple(desktop, held, quit)
+    }
+
+    @Test
+    fun `quitting waits for a rename that the user has said yes to`() {
+        val [desktop, held] = quitDuringRename()
+
+        held.countDown()
+
+        until("it quits") { desktop.isQuitting }
+        assertEquals(listOf("work/new"), checkNotNull(desktop.main).listing.value.names.map { it.path })
+        assertFalse(desktop.isMainOpen)
+    }
+
+    @Test
+    fun `when that fails, the app goes on and the main window says so`() {
+        val [desktop, held, quit] = quitDuringRename()
+        app.paths.store.resolve("personal/example.com.gpg").writeText("changed")
+
+        held.countDown()
+
+        until("the main window is open") { desktop.isMainOpen }
+        assertFalse(desktop.isQuitting)
+        val browser = checkNotNull(desktop.main).browser
+        assertTrue(browser.changing.value != null || browser.failedChange.value != null)
+        quit()
+        until("it quits") { desktop.isQuitting }
+    }
+
+    @Test
+    fun `quitting that waits asks about a draft that was begun meanwhile`() {
+        val [desktop, held] = quitDuringRename()
+        val editor = checkNotNull(desktop.main).editor
+        assertTrue(editor.create("personal"))
+        editor.change { it.copy(login = "me") }
+
+        held.countDown()
+
+        until("it asks") { desktop.isQuitWanted }
+        assertFalse(desktop.isQuitting)
+    }
 }

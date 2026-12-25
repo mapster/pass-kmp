@@ -237,7 +237,7 @@ class AutostartTest {
         desktopFile.createDirectories()
         val linux = autostart(Os.LINUX, "/opt/passkmp")
         assertNull(linux.isOn())
-        for (on in listOf(true, false)) assertIs<Outcome.Err<*>>(linux.set(on))
+        for (on in listOf(true, false)) assertRefused(linux.set(on), "$desktopFile", "the file")
         assertTrue(Files.isDirectory(desktopFile))
 
         val windows = autostart(Os.WINDOWS, "C:\\passkmp.exe")

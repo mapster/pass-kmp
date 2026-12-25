@@ -69,8 +69,9 @@ import kotlin.time.TimeSource
  * still on its way off the screen, is hidden for good and shown again, and once more if that didn't help. One that has
  * the focus and still gets no keys then is replaced by a new one, which takes longer to show.
  *
- * It closes when something was copied, and when the focus has been gone for 300 ms while nothing goes on. A shorter
- * loss is common when it has just been shown.
+ * It closes when something was copied, unless that [may be old][QuickCopy.mayBeOld], which it shows then. It also
+ * closes when the focus has been gone for 300 ms while nothing goes on. A shorter loss is common when it has just been
+ * shown.
  *
  * With [handOver], other programs only get what is copied while the popup has the focus, and for a moment after. So it
  * then closes only after that moment. When the user went to another window while the copy waited for the card, it stays
@@ -128,7 +129,7 @@ class Popup internal constructor(
             val done = checkNotNull(copied)
             forgetCopy()
             onDelivered(done.copy.copied)
-            if (done.closes) hide()
+            if (done.closes) closeAfter(done.copy)
         }
 
         override fun onFailed() {
@@ -271,13 +272,16 @@ class Popup internal constructor(
         if (!isVisible && presenting == null) return
         // Otherwise it was asked for between the copy and this.
         val closes = copy.opening == search.openings.value
-        if (handOver == null) return if (closes) hide() else Unit
+        if (handOver == null) return if (closes) closeAfter(copy) else Unit
         copied = Pending(copy, closes)
         // Also with the focus, as the clipboard may be taken before the popup hears that the focus is gone.
         handOver.begin(copy.copied, outcome)
         if (copied == null) return
         if (focus.value == Focus.HERE) handOver.finishSoon(outcome) else waitForFocus(copy)
     }
+
+    /** Closes it now, or once the user has gone elsewhere when it has something to say about [copy]. */
+    private fun closeAfter(copy: QuickCopy) = if (copy.mayBeOld) closeWithoutFocus() else hide()
 
     private fun waitForFocus(copy: QuickCopy) {
         stopClosing()

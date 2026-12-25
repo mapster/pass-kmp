@@ -1,6 +1,9 @@
 package no.rosbach.pass
 
 import androidx.compose.ui.window.application
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.AppState
@@ -219,15 +222,19 @@ internal class DesktopFixture(
         }
     }
 
-    /** Makes a store that is a clone from a new server, which the app only knows if it [isHostKnown]. */
-    fun setUpClone(isHostKnown: Boolean) {
+    /**
+     * Makes a store that is a clone from a new server, which the app only knows if it [isHostKnown]. Its entry
+     * `personal/example.com` has [entry], or can't be decrypted when that is null.
+     */
+    fun setUpClone(isHostKnown: Boolean, entry: String? = null) {
         val identity = runBlocking { CardSshIdentity.read(CardSession(sim, noPin)) }.throwIfError()
         val server = GitTestServer(paths.root.resolve("remote.git"), identity.publicKey).also { this.server = it }
         val _ = server.repository.commitFiles(
             "main",
             file(".gpg-id", testKey.recipient + "\n"),
             file(".gpg-identities/test.asc", testKey.publicArmored().decodeToString()),
-            file("personal/example.com.gpg", "content"),
+            if (entry == null) file("personal/example.com.gpg", "content")
+            else RemoteFile("personal/example.com.gpg", encrypt(entry).bytes),
         )
         val key = server.hostKey("ssh-ed25519")
         val setupHosts = KnownHosts(paths.root.resolve("setup-hosts")).apply { trust(key).throwIfError() }
@@ -244,6 +251,23 @@ internal class DesktopFixture(
         SettingsFile.open(paths).throwIfError().update {
             it.copy(cardIdentity = identity.toLine(), trustedKeys = setOf(testKey.primaryFingerprint.hex))
         }.throwIfError()
+    }
+
+    /** Keeps every change to the store waiting until the latch is let go. */
+    fun holdChanges(): CountDownLatch = runBlocking {
+        val store = (desktop.state as AppState.Ready).store
+        // It is internal in `app`.
+        val repository = store.javaClass.getMethod("getRepository\$app").invoke(store) as GitStoreRepository
+        val held = CountDownLatch(1)
+        val reached = CompletableDeferred<Unit>()
+        val _ = desktop.scope.launch(Dispatchers.IO) {
+            repository.exclusive {
+                reached.complete(Unit)
+                held.await()
+            }
+        }
+        reached.await()
+        held
     }
 
     fun start(

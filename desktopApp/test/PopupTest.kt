@@ -13,6 +13,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.awt.EventQueue
 import java.awt.datatransfer.DataFlavor
 import java.nio.file.Path
+import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
@@ -407,6 +408,50 @@ class PopupTest {
         onUi { popup.hide() }
 
         assertFails { own.getTransferData(DataFlavor.stringFlavor) }
+    }
+
+    /** Copies from an entry whose rename is recorded but isn't in the files yet. */
+    private fun copyOld(copiesNeedFocus: Boolean) {
+        app.setUpClone(isHostKnown = true, entry = "password\n")
+        val desktop = app.start(copiesNeedFocus = copiesNeedFocus)
+        until("the app is ready") { desktop.state is AppState.Ready }
+        app.paths.store.resolve(".git/index.lock").writeText("")
+        val main = checkNotNull(desktop.main)
+        main.browser.select(main.listing.value.names.single())
+        main.browser.askRename()
+        main.browser.confirmRename("personal/new")
+        until("it is recorded") { main.changeNote.value != null }
+        show()
+        choose()
+        until("the PIN is asked for") { app.phase is QuickPhase.Pin }
+        (app.phase as QuickPhase.Pin).prompt.submit(Pin("123456".toCharArray()))
+        until("it is copied") { popup.search.state.value.outdated != null }
+        assertEquals("password", system.text())
+    }
+
+    @Test
+    fun `a copy that may be old stays open to say so, until the user goes elsewhere`() {
+        copyOld(copiesNeedFocus = false)
+        Thread.sleep(600)
+        assertTrue(popup.isVisible)
+
+        onUi { popup.onFocusLost() }
+        until("it is closed") { !popup.isVisible }
+    }
+
+    @Test
+    fun `under Sway, such a copy is handed over, and it stays open too`() {
+        copyOld(copiesNeedFocus = true)
+        Thread.sleep(600)
+        assertTrue(popup.isVisible)
+        assertNull(popup.waiting)
+        // Nothing is left to offer.
+        val offers = clipboard.offers
+        onUi { popup.onFocusLost(); popup.onFocusGained() }
+        assertEquals(offers, clipboard.offers)
+
+        onUi { popup.onFocusLost() }
+        until("it is closed") { !popup.isVisible }
     }
 
     @Test
