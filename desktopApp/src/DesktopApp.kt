@@ -319,7 +319,7 @@ class DesktopApp(
     private suspend fun makeModels(ready: AppState.Ready, secrets: SecretClipboard) {
         val usage = withContext(Dispatchers.IO) { UsageFile(app.paths) }
         val copier = EntryCopier(ready.store, app.card, secrets, usage, scope).also { copier = it }
-        val browser = Browser(ready.store, copier, app.card, scope)
+        val browser = Browser(ready.store, ready.sync, copier, app.card, scope)
         main = MainModel(ready.store, ready.sync, browser, app.settings, app.card, secrets, scope)
         val search = QuickSearch(ready.store, ready.sync, copier, app.card, usage, app.settings, scope)
         val handOver = if (copiesNeedFocus) HandOver(secrets, clipboard, ui) else null

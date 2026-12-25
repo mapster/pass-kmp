@@ -13,6 +13,7 @@ import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.core.ExpiredRecipient
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.PassService
 import no.rosbach.pass.core.PasswordStore
@@ -42,6 +43,7 @@ import no.rosbach.pass.git.ssh.KnownHosts
 import no.rosbach.pass.git.ssh.SshSignatureAlgorithm
 import no.rosbach.pass.git.ssh.SshSigner
 import no.rosbach.pass.git.transport.GitAccess
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -104,6 +106,20 @@ class StoreSession private constructor(
 
     /** What the PIN is asked for in the context of: [CardAccess.begin], from when the sync began that runs now. */
     internal var syncBegun: CoroutineContext by credentials::begun
+
+    /** The IDs of the expired keys that the user said yes to. */
+    private val confirmed = ConcurrentHashMap.newKeySet<String>()
+
+    /** What [PassService.create] and [PassService.edit] may encrypt to although it has expired. */
+    internal val confirmedKeys: Set<String> get() = confirmed.toSet()
+
+    /** The user has seen that the keys with these IDs have expired, and wants to encrypt to them until the app ends. */
+    fun confirmExpired(keyIds: Set<String>) {
+        confirmed += keyIds
+    }
+
+    /** Those of [keys] that the user must be asked about first. */
+    fun unconfirmed(keys: List<ExpiredRecipient>): List<ExpiredRecipient> = keys.filter { it.keyId !in confirmed }
 
     private val mutableRefreshes = MutableStateFlow(0)
 

@@ -77,6 +77,7 @@ class MessagesTest {
         (error as? MoveEntryError)?.message(),
         (error as? WriteEntryError)?.message(),
         (error as? EncryptError)?.message(),
+        (error as? EditorError)?.message(),
     )
 
     private fun allMessages(text: String) = errors(text).flatMap(::messages) + warnings(text).map { it.message() }
@@ -104,6 +105,7 @@ class MessagesTest {
             CopyError::class, SyncError::class, UseCardError::class, SetupError::class, StartError::class,
             OpenError::class, CardIoError::class, AppFileUnusable::class, CreateEntryError::class,
             EditEntryError::class, DeleteEntryError::class, MoveEntryError::class,
+            EditorError::class,
         )
         assertTrue(shown.size > 30, "$shown")
         assertEquals(shown, errors("text").map { it.javaClass }.toSet())
@@ -116,8 +118,24 @@ class MessagesTest {
     }
 
     @Test
-    fun `an error says the same in every set`() {
-        for (error in errors("text")) assertEquals(1, messages(error).toSet().size, "$error: ${messages(error)}")
+    fun `an error says the same in every set, but for a change that git recorded`() {
+        for (error in errors("text")) {
+            val expected = if (error is GitIoFailure) 2 else 1
+            assertEquals(expected, messages(error).toSet().size, "$error: ${messages(error)}")
+        }
+    }
+
+    @Test
+    fun `a change that git recorded isn't to be made again`() {
+        val error = GitIoFailure("save", "the disk is full")
+        val expected = "The change is saved, so don't make it again. But the store's files don't have it yet, since " +
+            "git failed (save). The disk is full. They get it with the next change or sync, or when the app starts."
+        assertEquals(expected, error.recordedMessage())
+        assertEquals(expected, (error as CreateEntryError).message())
+        assertEquals(expected, (error as EditEntryError).message())
+        assertEquals(expected, (error as DeleteEntryError).message())
+        assertEquals(expected, (error as MoveEntryError).message())
+        assertEquals(expected, (error as EditorError).message())
     }
 
     @Test

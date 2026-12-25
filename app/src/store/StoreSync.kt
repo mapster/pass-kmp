@@ -3,6 +3,9 @@ package no.rosbach.pass.app.store
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -11,6 +14,7 @@ import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.BegunAt
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.PassService
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.core.errors.GitIoFailure
@@ -24,10 +28,13 @@ import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.core.sync.SyncService
+import no.rosbach.pass.core.sync.SyncState
 import no.rosbach.pass.git.ssh.CardSshIdentity
 import no.rosbach.pass.git.ssh.KnownHosts
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Syncs [store] when the user wants it, and in the background when that disturbs nobody. How it went is in the state of
@@ -49,12 +56,21 @@ class StoreSync(
     private val settings: SettingsFile,
     private val knownHosts: KnownHosts,
 ) {
+    private val mutableChangeNote = MutableStateFlow<GitIoFailure?>(null)
+
+    /**
+     * Why the store's files don't have the last change yet, although it is recorded. Null once another change or a sync
+     * has worked, since they have it then.
+     */
+    val changeNote: StateFlow<GitIoFailure?> = mutableChangeNote.asStateFlow()
+
     /** Held during a sync, so that [StoreSession.syncMayPrompt] is for that one only. */
     private val syncing = Mutex()
 
     /**
      * Syncs if it is due, a card is connected and the PIN is cached. Never asks for the PIN. It is due when the last
-     * attempt, of any kind, is older than [Settings.syncAfterMinutes].
+     * attempt, of any kind, is older than [Settings.syncAfterMinutes]. It is also due when there are changes to push,
+     * but not after an attempt that failed or ended in a conflict, or it would do so again each time.
      *
      * Does nothing while another sync runs. When the PIN expires before the server wants it, this ends without a trace,
      * and the next call tries again. Any other error is in the state, as for a sync that the user asked for.
@@ -64,21 +80,67 @@ class StoreSync(
     suspend fun inBackground() {
         val sync = store.sync ?: return
         // The cheapest first. Looking for a card opens it, and waits while the user is asked for the PIN.
-        if (syncing.isLocked || !sync.isStale(interval()) || !card.pinCached.value) return
+        if (syncing.isLocked || !isDue(sync) || !card.pinCached.value) return
         card.isPresent().ifError { return }
         // Using the card has also wiped a PIN that had expired.
         if (!card.pinCached.value || !syncing.tryLock()) return
         val outcome = try {
-            store.syncMayPrompt = false
-            refreshingAfter { sync.syncIfStale(interval(), unattended = true) }
+            unattended(sync, if (hasChangesToPush(sync)) ANY_AGE else interval())
         } finally {
-            store.syncMayPrompt = true
             syncing.unlock()
         }
         if (outcome != null) {
             // When it fails, the clone works as before, and the next sync tries again.
             val _ = store.repository?.tidy()
         }
+    }
+
+    private fun isDue(sync: SyncService): Boolean = sync.isStale(interval()) || hasChangesToPush(sync)
+
+    private fun hasChangesToPush(sync: SyncService): Boolean {
+        val state = sync.state.value
+        return isUnfinished(state) && state.lastError == null && state.conflicts.isEmpty()
+    }
+
+    /** Whether there are changes here that the remote may not have. One with a [changeNote] isn't counted yet. */
+    private fun isUnfinished(state: SyncState): Boolean = state.unpushed > 0 || changeNote.value != null
+
+    /** Syncs without ever asking for the PIN. Only while holding [syncing]. */
+    private suspend fun unattended(sync: SyncService, maxAge: Duration): Outcome<SyncResult, SyncError>? = try {
+        store.syncMayPrompt = false
+        refreshingAfter { sync.syncIfStale(maxAge, unattended = true) }
+    } finally {
+        store.syncMayPrompt = true
+    }
+
+    /**
+     * After a change here: syncs if a card is connected and the PIN is cached, however recent the last sync was. Waits
+     * for one that runs, and does nothing if that one took the change along. Never asks for the PIN. Otherwise as
+     * [inBackground], which tries again when this can't.
+     */
+    suspend fun afterChange() {
+        val sync = store.sync ?: return
+        if (!card.pinCached.value) return
+        card.isPresent().ifError { return }
+        syncing.withLock {
+            if (!card.pinCached.value || !isUnfinished(sync.state.value)) return
+            val _ = unattended(sync, ANY_AGE)
+        }
+    }
+
+    /**
+     * Makes a change to the store with [make], which runs on `Dispatchers.IO`. When it was recorded, also if that is
+     * with a [GitIoFailure], see [PassService], [changeNote] tells about it, and the entries and the unpushed commits
+     * are up to date when this returns. Call [afterChange] after that, when nobody waits any more.
+     */
+    internal suspend fun <E : Any> change(make: suspend (PassService) -> Outcome<Unit, E>): Outcome<Unit, E> {
+        val outcome = withContext(Dispatchers.IO) { make(store.passwords) }
+        if (!outcome.isRecorded()) return outcome
+        mutableChangeNote.value = (outcome as? Outcome.Err)?.error as? GitIoFailure
+        // What can't be read now is as it was, and the change is made in any case.
+        val _ = store.refresh()
+        withContext(Dispatchers.IO) { store.sync?.refresh() }
+        return outcome
     }
 
     /**
@@ -142,8 +204,16 @@ class StoreSync(
      */
     private suspend fun <T : Outcome<SyncResult, SyncError>?> refreshingAfter(block: suspend () -> T): T {
         var mayHavePulled = true
+        // The files get that change at the start of a sync, whatever is pulled.
+        val note = changeNote.value
         try {
-            return block().also { mayHavePulled = it.mayHavePulled() }
+            return block().also {
+                mayHavePulled = note != null || it.mayHavePulled()
+                // Not one about a change that was made since.
+                if (it is Outcome.Ok<*>) {
+                    val _ = mutableChangeNote.compareAndSet(note, null)
+                }
+            }
         } finally {
             if (mayHavePulled) {
                 // What can't be read now is as it was, and the sync itself went as it did.
@@ -161,6 +231,12 @@ class StoreSync(
             is SyncResult.Conflicted -> true
         }
     }
+}
+
+/** Whether a change was made. A [GitIoFailure] means that only the files don't have it yet, see [PassService]. */
+internal fun Outcome<Unit, *>.isRecorded(): Boolean = when (this) {
+    is Outcome.Ok -> true
+    is Outcome.Err -> error is GitIoFailure
 }
 
 /**
@@ -189,3 +265,6 @@ internal fun OpenError.asGitIoFailure(): GitIoFailure = when (this) {
 }
 
 private const val OPEN = "open the store"
+
+/** With this as the oldest that a sync may be, none is recent enough, not even one from this moment. */
+private val ANY_AGE = (-1).seconds

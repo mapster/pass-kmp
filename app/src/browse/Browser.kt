@@ -1,8 +1,11 @@
 package no.rosbach.pass.app.browse
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -24,12 +27,23 @@ import no.rosbach.pass.app.quick.SearchAnswer
 import no.rosbach.pass.app.quick.SearchRequest
 import no.rosbach.pass.app.quick.answerLatest
 import no.rosbach.pass.app.store.StoreSession
+import no.rosbach.pass.app.store.StoreSync
+import no.rosbach.pass.app.store.isRecorded
 import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.EntryVersion
 import no.rosbach.pass.core.OpenedEntry
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.PassService
+import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.ClipboardBusy
+import no.rosbach.pass.core.errors.DeleteEntryError
+import no.rosbach.pass.core.errors.MoveEntryError
+import no.rosbach.pass.core.errors.StoreAccessError
+import no.rosbach.pass.core.fromInput
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.map
+import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.search.SearchHit
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
@@ -43,6 +57,8 @@ import kotlin.time.Duration.Companion.seconds
  * seconds, which also pass while the computer sleeps. What was going on for it is stopped then, and shows nothing
  * afterwards.
  *
+ * The selected entry can also be renamed and deleted, once the user has answered the question in [changing].
+ *
  * Everything runs in [scope]. Cancel and join it before closing [store], which also clears the entry.
  *
  * ## String exposure
@@ -51,6 +67,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 class Browser(
     private val store: StoreSession,
+    private val sync: StoreSync,
     private val copier: EntryCopier,
     private val card: CardAccess,
     private val scope: CoroutineScope,
@@ -66,6 +83,16 @@ class Browser(
     private var opened: OpenedEntry? = null
     private val entry: Entry? get() = opened?.entry
     private var clearing: Job? = null
+
+    /** When the question in [changing] is whether to delete: the version that it is about. */
+    private var deleting: Deferred<Outcome<EntryVersion, StoreAccessError>>? = null
+
+    /** The change that goes on, also when [changing] doesn't show it any more. */
+    private var goingOn: ChangeState? = null
+    private val mutableChanging = MutableStateFlow<ChangeState?>(null)
+
+    /** What the user is asked about the selected entry, or null. It stays while that is done, and when it failed. */
+    val changing: StateFlow<ChangeState?> = mutableChanging.asStateFlow()
     private val tasks: EntryTasks = EntryTasks(copier, card, scope, lock, onChange = ::update)
 
     private val mutableState = MutableStateFlow(currentState())
@@ -90,7 +117,7 @@ class Browser(
                 }
             }
         }
-        scope.launch { store.listing.collect { follow(it.names) } }
+        scope.launch { store.listing.collect { follow() } }
         scope.launch { store.refreshes.collect { hideIfChanged() } }
     }
 
@@ -104,12 +131,14 @@ class Browser(
         mutableState.value = currentState()
     }
 
-    /** What a sync has deleted is no longer selected. */
-    private fun follow(names: List<EntryName>): Unit = synchronized(lock) {
+    /** What a sync has deleted is no longer selected. What is being renamed gets its new name selected later. */
+    private fun follow(): Unit = synchronized(lock) {
+        // What is there now, as the selected entry may be newer than what this was called for.
+        val names = store.listing.value.names
         val now = request.value
         if (names != now.names) request.value = SearchRequest(now.query, names, now.profile)
         val name = selected ?: return
-        if (name !in names) change(selected = null)
+        if (name !in names && name != goingOn?.name) change(selected = null)
     }
 
     /** Clears the decrypted entry if its file is another one by now, such as after a sync. */
@@ -223,6 +252,130 @@ class Browser(
         cleared.clear()
     }
 
+    /**
+     * Gives the unlocked entry, with its name, to the caller, who clears it. It is locked here afterwards. Null when
+     * none is unlocked, or while it is being renamed or deleted.
+     */
+    fun takeForEditing(): Pair<EntryName, OpenedEntry>? = synchronized(lock) {
+        val name = selected ?: return null
+        val taken = opened ?: return null
+        if (goingOn != null) return null
+        opened = null
+        clearing?.cancel()
+        clearing = null
+        cancelChange()
+        update()
+        name to taken
+    }
+
+    /** Asks for another name for the selected entry. Does nothing while another change goes on. */
+    fun askRename(): Unit = synchronized(lock) {
+        val name = selected ?: return
+        if (goingOn != null) return
+        cancelChange()
+        mutableChanging.value = ChangeState.Renaming(name, isBusy = false, error = null)
+    }
+
+    /**
+     * Renames the entry to what the user typed, and selects it by its new name. The name that it has is no change, and
+     * ends the question.
+     */
+    fun confirmRename(to: String): Unit = synchronized(lock) {
+        val asked = mutableChanging.value as? ChangeState.Renaming ?: return
+        if (goingOn != null) return
+        // Before it is read as a name: that would give another one when this is stored in another form.
+        if (to == asked.name.path) return cancelChange()
+        val target = EntryName.fromInput(to, store.listing.value.names).ifError {
+            mutableChanging.value = asked.copy(error = it)
+            return
+        }
+        if (target == asked.name) return cancelChange()
+        val busy = asked.copy(isBusy = true, error = null)
+        carryOut(busy, { it.move(asked.name, target) }, { busy.copy(isBusy = false, error = it) }) { target }
+    }
+
+    /**
+     * Asks whether to delete the selected entry, as it is now, or as it is shown when it is unlocked. Does nothing
+     * while another change goes on.
+     */
+    fun askDelete(): Unit = synchronized(lock) {
+        val name = selected ?: return
+        if (goingOn != null) return
+        cancelChange()
+        val shown = opened?.version
+        deleting = if (shown != null) CompletableDeferred(shown.ok())
+        else scope.async(Dispatchers.IO) { store.passwords.versionOf(name) }
+        mutableChanging.value = ChangeState.Deleting(name, isBusy = false, error = null)
+    }
+
+    /** Deletes the entry, if it still is the version that [askDelete] was about. */
+    fun confirmDelete(): Unit = synchronized(lock) {
+        val asked = mutableChanging.value as? ChangeState.Deleting ?: return
+        val version = deleting ?: return
+        if (goingOn != null) return
+        val busy = asked.copy(isBusy = true, error = null)
+        carryOut<DeleteEntryError>(
+            busy,
+            { passwords -> passwords.delete(asked.name, version.await().ifError { return@carryOut it.err() }) },
+            { busy.copy(isBusy = false, error = it) },
+        ) { null }
+    }
+
+    /** Waits until it is known what the question whether to delete is about, for tests. */
+    internal suspend fun awaitVersion() {
+        val _ = synchronized(lock) { deleting }?.await()
+    }
+
+    /**
+     * Makes the change that [busy] is about with [make], and syncs it. [failed] is what to show after an error, and
+     * [selectedAfter] is the entry to select afterwards. Only while holding [lock].
+     */
+    private fun <E : Any> carryOut(
+        busy: ChangeState,
+        make: suspend (PassService) -> Outcome<Unit, E>,
+        failed: (E) -> ChangeState,
+        selectedAfter: () -> EntryName?,
+    ) {
+        goingOn = busy
+        mutableChanging.value = busy
+        val job = scope.launch {
+            val outcome = sync.change(make)
+            synchronized(lock) {
+                goingOn = null
+                // When it isn't, the user has left the question.
+                val isShown = mutableChanging.value === busy
+                if (outcome.isRecorded()) {
+                    if (isShown) cancelChange()
+                    if (selected == busy.name) {
+                        // The files may not have the change yet.
+                        val names = store.listing.value.names
+                        change(listOf(selectedAfter(), busy.name).firstOrNull { it != null && it in names })
+                    }
+                } else if (isShown) {
+                    mutableChanging.value = (outcome as? Outcome.Err)?.let { failed(it.error) }
+                }
+                // What a sync deleted meanwhile.
+                follow()
+            }
+            if (outcome.isRecorded()) sync.afterChange()
+        }
+        // Also when it was cancelled, or failed in a way that nobody expected.
+        val _ = job.invokeOnCompletion {
+            synchronized(lock) {
+                if (goingOn !== busy) return@synchronized
+                goingOn = null
+                if (mutableChanging.value === busy) cancelChange()
+                follow()
+            }
+        }
+    }
+
+    /** Ends the question in [changing]. What the user has said yes to already is done all the same. */
+    fun cancelChange(): Unit = synchronized(lock) {
+        deleting = null
+        mutableChanging.value = null
+    }
+
     /** Only while holding [lock]. */
     private fun change(selected: EntryName?) {
         hide()
@@ -232,9 +385,11 @@ class Browser(
 
     /**
      * Clears the decrypted entry, and stops what goes on. For when the window is closed or minimised: what the user
-     * can't see should neither ask for a PIN nor copy anything. The entry stays selected.
+     * can't see should neither ask for a PIN nor copy anything. The entry stays selected. A question in [changing]
+     * ends.
      */
     fun hide(): Unit = synchronized(lock) {
+        cancelChange()
         clear()
         tasks.stop()
         tasks.forgetFailure()
@@ -249,6 +404,26 @@ class Browser(
     private companion object {
         val SHOWN_FOR = 60.seconds
     }
+}
+
+/** A change to the entry [name]: a question to the user, or while [isBusy], what they said yes to. */
+sealed interface ChangeState {
+    val name: EntryName
+    val isBusy: Boolean
+
+    /** [error] is why the last answer couldn't be used. Another one can be given. */
+    data class Renaming(
+        override val name: EntryName,
+        override val isBusy: Boolean,
+        val error: MoveEntryError?,
+    ) : ChangeState
+
+    /** [error] is why it wasn't deleted. */
+    data class Deleting(
+        override val name: EntryName,
+        override val isBusy: Boolean,
+        val error: DeleteEntryError?,
+    ) : ChangeState
 }
 
 /**

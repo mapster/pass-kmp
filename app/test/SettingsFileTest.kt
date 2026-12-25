@@ -2,6 +2,8 @@ package no.rosbach.pass.app
 
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.AppFileUnusable
+import no.rosbach.pass.core.generator.CharacterClass
+import no.rosbach.pass.core.generator.GeneratorOptions
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.throwIfError
 import org.junit.jupiter.api.io.TempDir
@@ -56,6 +58,7 @@ class SettingsFileTest {
                 clipboardSeconds = 45,
                 expiryWarningDays = 60,
                 syncAfterMinutes = 10,
+                generator = GeneratorSettings(24, 1, 1, 1, 1, "!#$%&*+-=?@^_"),
             ),
             open().current.value,
         )
@@ -64,7 +67,8 @@ class SettingsFileTest {
 
     @Test
     fun `settings survive a restart`() {
-        val settings = Settings("ssh-rsa AAAA example", setOf(fingerprint), "work", 1, 600, 365, 1440)
+        val generator = GeneratorSettings(12, null, 0, 3, null, "#")
+        val settings = Settings("ssh-rsa AAAA example", setOf(fingerprint), "work", 1, 600, 365, 1440, generator)
         val file = open()
 
         assertEquals(Unit.ok(), file.update { settings })
@@ -148,6 +152,24 @@ class SettingsFileTest {
                 writeFile("""{"$name":$number}""")
                 assertUnusable(SettingsFile.open(paths), "$name $number") { assertTrue(name in it, it) }
             }
+        }
+    }
+
+    @Test
+    fun `the generator starts with its own defaults, and gives back what it got`() {
+        assertEquals(GeneratorOptions(), GeneratorSettings().toOptions())
+        val options = GeneratorOptions(30, mapOf(CharacterClass.UPPERCASE to 0, CharacterClass.SYMBOLS to 2), "%")
+        assertEquals(options, GeneratorSettings.of(options).toOptions())
+    }
+
+    @Test
+    fun `options that the generator can't use are an error`() {
+        for (generator in listOf(
+            """{"length":3}""", """{"length":999}""", """{"digits":-1}""", """{"symbolCharacters":"abc"}""",
+            """{"length":4,"digits":5}""", """{"lowercase":null,"uppercase":null,"digits":null,"symbols":null}""",
+        )) {
+            writeFile("""{"generator":$generator}""")
+            assertUnusable(SettingsFile.open(paths), generator) { assertTrue("generator" in it, it) }
         }
     }
 

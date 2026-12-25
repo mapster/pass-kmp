@@ -139,7 +139,7 @@ internal class PopupFixture(
         val copier = EntryCopier(store, card, secrets, usage, scope)
         val sync = StoreSync(store, card, settings, knownHosts)
         model = QuickSearch(store, sync, copier, card, usage, settings, scope)
-        main = MainModel(store, sync, Browser(store, copier, card, scope), settings, card, secrets, scope)
+        main = MainModel(store, sync, Browser(store, sync, copier, card, scope), settings, card, secrets, scope)
         val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) { model.copied.collect { copied += it.entry.path } }
     }
 

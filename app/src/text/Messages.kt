@@ -16,6 +16,7 @@ import no.rosbach.pass.core.errors.CreateEntryError
 import no.rosbach.pass.core.errors.DecryptError
 import no.rosbach.pass.core.errors.DeleteEntryError
 import no.rosbach.pass.core.errors.EditEntryError
+import no.rosbach.pass.core.errors.EditorError
 import no.rosbach.pass.core.errors.EncryptError
 import no.rosbach.pass.core.errors.EntryAlreadyExists
 import no.rosbach.pass.core.errors.EntryChanged
@@ -72,7 +73,8 @@ import kotlin.time.toJavaInstant
 // What to tell the user about each error: what is wrong, and what to do about it if there is something to do.
 //
 // Each `message()` is for one set, and leaves what it shares with other sets to theirs, so that every leaf has its
-// words in one place. The function for the narrowest type is the one that is called, also after a smart cast.
+// words in one place. Only GitIoFailure has two, as it means something else for a change: that this was made. The
+// function for the narrowest type is the one that is called, also after a smart cast.
 // Everything from outside the app goes through forDisplay().
 
 /** For a failed copy of an entry. */
@@ -99,12 +101,18 @@ fun EditEntryError.message(): String = when (this) {
     is EntryChanged -> message()
 }
 
+/** For a draft that couldn't be saved. */
+fun EditorError.message(): String = when (this) {
+    is CreateEntryError -> message()
+    is EditEntryError -> message()
+}
+
 /** For an entry that couldn't be deleted. */
 fun DeleteEntryError.message(): String = when (this) {
     is EntryNotFound -> message()
     is EntryChanged -> message()
     is StoreIoFailure -> message()
-    is GitIoFailure -> message()
+    is GitIoFailure -> recordedMessage()
 }
 
 /** For an entry that couldn't be renamed. */
@@ -119,7 +127,7 @@ fun MoveEntryError.message(): String = when (this) {
             "there instead."
     }
     is StoreIoFailure -> message()
-    is GitIoFailure -> message()
+    is GitIoFailure -> recordedMessage()
 }
 
 /** For what both a new entry and a changed one can fail with. */
@@ -127,7 +135,7 @@ fun WriteEntryError.message(): String = when (this) {
     is EncryptError -> message()
     is NoGpgId -> message()
     is StoreIoFailure -> message()
-    is GitIoFailure -> message()
+    is GitIoFailure -> recordedMessage()
 }
 
 /** A key that is there says the same as the warning about it. */
@@ -282,6 +290,12 @@ fun StoreIoFailure.message(): String =
 
 fun GitIoFailure.message(): String = "Git failed (${operation.forDisplay()}). ${detail.sentence()}"
 
+/** For a change to the store, which **was recorded**. The user would make it again after [message]. */
+fun GitIoFailure.recordedMessage(): String =
+    "The change is saved, so don't make it again. But the store's files don't have it yet, since git failed " +
+        "(${operation.forDisplay()}). ${detail.sentence()} They get it with the next change or sync, or when the app " +
+        "starts."
+
 fun UnsupportedRemote.message(): String = "The address of the repository can't be used. ${reason.sentence()}"
 
 fun UnrepresentableNames.message(): String =
@@ -294,6 +308,10 @@ fun conflictMessage(conflicts: List<ConflictedFile>): String {
     return "The same entries were changed on two devices: $names. Sync has stopped, and nothing is lost. Resolve it " +
         "with git for now; a later version of the app will help."
 }
+
+/** For a new name that has a `portabilityProblem`, which is [problem]. It can be used all the same. */
+internal fun portabilityWarning(problem: String): String =
+    "Some of your devices may not be able to have this entry: ${problem.forDisplay().withFullStop()}"
 
 /** Dates are those in [zone]. */
 fun KeyWarning.message(zone: ZoneId = ZoneId.systemDefault()): String = when (this) {

@@ -24,6 +24,7 @@ import no.rosbach.pass.app.copy.FakeClipboard
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.store.StoreSession
+import no.rosbach.pass.app.store.StoreSync
 import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKeys
@@ -127,10 +128,11 @@ class BrowserTest {
         }
         card = CardAccess(connector, settings.current, scope, clock)
         for (name in listOf(MAIL, SHOP, WORK)) write(name)
-        store = StoreSession.open(paths, settings, card, KnownHosts(paths.knownHosts), clock).throwIfError()
+        val knownHosts = KnownHosts(paths.knownHosts)
+        store = StoreSession.open(paths, settings, card, knownHosts, clock).throwIfError()
         val clipboard = SecretClipboard(system, settings.current, scope, clock)
         val copier = EntryCopier(store, card, clipboard, UsageFile(paths, clock), scope)
-        browser = Browser(store, copier, card, scope, clock)
+        browser = Browser(store, StoreSync(store, card, settings, knownHosts), copier, card, scope, clock)
         settle { state.hits.size == 3 }
     }
 
@@ -353,6 +355,26 @@ class BrowserTest {
         pass(1.seconds)
         assertCleared(entry)
         assertEquals(MAIL, state.selected?.path)
+    }
+
+    @Test
+    fun `taking an entry for editing locks it here`() = runBlocking {
+        assertNull(browser.takeForEditing())
+        browser.select(name(MAIL))
+        assertNull(browser.takeForEditing(), "it isn't unlocked")
+        val entry = unlock()
+
+        val [taken, opened] = assertNotNull(browser.takeForEditing())
+
+        assertEquals(MAIL, taken.path)
+        assertSame(entry, opened.entry)
+        assertNull(state.entry)
+        assertEquals(MAIL, state.selected?.path)
+        assertNull(browser.takeForEditing())
+        // It belongs to someone else now.
+        pass(61.seconds)
+        browser.hide()
+        assertEquals("secret", entry.password.concatToString())
     }
 
     @Test

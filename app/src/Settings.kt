@@ -11,6 +11,8 @@ import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.core.files.PrivateFile
+import no.rosbach.pass.core.generator.CharacterClass
+import no.rosbach.pass.core.generator.GeneratorOptions
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
 import java.io.IOException
@@ -27,6 +29,7 @@ data class Settings(
     val clipboardSeconds: Int = 45,
     val expiryWarningDays: Int = 60,
     val syncAfterMinutes: Int = 10,
+    val generator: GeneratorSettings = GeneratorSettings(),
 ) {
     /** What is wrong with these settings, without quoting them, or null when they can be used. */
     internal fun problem(): String? = when {
@@ -35,6 +38,7 @@ data class Settings(
             ?: outOfRange("clipboardSeconds", clipboardSeconds, CLIPBOARD_SECONDS)
             ?: outOfRange("expiryWarningDays", expiryWarningDays, EXPIRY_WARNING_DAYS)
             ?: outOfRange("syncAfterMinutes", syncAfterMinutes, SYNC_AFTER_MINUTES)
+            ?: generator.toOptions().problem()?.let { "the setting generator can't be used. $it" }
     }
 
     companion object {
@@ -51,6 +55,45 @@ data class Settings(
         } catch (_: IllegalArgumentException) {
             false
         }
+    }
+}
+
+/**
+ * What the last generated password was like, as [GeneratorOptions]. For each class of characters it is how many there
+ * must be at least, or null when the class isn't used.
+ */
+@Serializable
+data class GeneratorSettings(
+    val length: Int = GeneratorOptions().length,
+    val lowercase: Int? = 1,
+    val uppercase: Int? = 1,
+    val digits: Int? = 1,
+    val symbols: Int? = 1,
+    val symbolCharacters: String = GeneratorOptions().symbols,
+) {
+    fun toOptions(): GeneratorOptions {
+        val minimums = CharacterClass.entries.mapNotNull { characterClass ->
+            minimumOf(characterClass)?.let { characterClass to it }
+        }
+        return GeneratorOptions(length, minimums.toMap(), symbolCharacters)
+    }
+
+    private fun minimumOf(characterClass: CharacterClass): Int? = when (characterClass) {
+        CharacterClass.LOWERCASE -> lowercase
+        CharacterClass.UPPERCASE -> uppercase
+        CharacterClass.DIGITS -> digits
+        CharacterClass.SYMBOLS -> symbols
+    }
+
+    companion object {
+        fun of(options: GeneratorOptions): GeneratorSettings = GeneratorSettings(
+            options.length,
+            options.minimums[CharacterClass.LOWERCASE],
+            options.minimums[CharacterClass.UPPERCASE],
+            options.minimums[CharacterClass.DIGITS],
+            options.minimums[CharacterClass.SYMBOLS],
+            options.symbols,
+        )
     }
 }
 

@@ -30,6 +30,7 @@ import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
 import no.rosbach.pass.core.errors.NoMatchingKey
+import no.rosbach.pass.core.errors.NotAClone
 import no.rosbach.pass.core.errors.UnknownHostKey
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.SyncResult
@@ -50,6 +51,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import kotlin.io.path.deleteExisting
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -81,7 +83,7 @@ class MainModelTest {
     }
 
     /** With a clone that hasn't been synced, no PIN cached, and a host that is known only if [trusted]. */
-    private suspend fun start(trusted: Boolean = true) {
+    private suspend fun start(trusted: Boolean = true, prepare: (AppPaths) -> Unit = {}) {
         val paths = AppPaths(directory)
         settings = SettingsFile.open(paths).throwIfError()
         card = CardAccess(reader, settings.current, scope)
@@ -103,13 +105,14 @@ class MainModelTest {
         }
         card.clearPin().join()
 
+        prepare(paths)
         val knownHosts = KnownHosts(paths.knownHosts)
         if (trusted) knownHosts.trust(server.hostKey("ssh-ed25519")).throwIfError()
         val store = StoreSession.open(paths, settings, card, knownHosts).throwIfError().also { open += it }
         val clipboard = SecretClipboard(FakeClipboard(), settings.current, scope)
         val copier = EntryCopier(store, card, clipboard, UsageFile(paths), scope)
-        val browser = Browser(store, copier, card, scope)
         val sync = StoreSync(store, card, settings, knownHosts)
+        val browser = Browser(store, sync, copier, card, scope)
         model = MainModel(store, sync, browser, settings, card, clipboard, scope)
     }
 
@@ -245,6 +248,22 @@ class MainModelTest {
         assertFalse(model.keyWarnings.value.isEmpty(), "only the days count here")
         model.save { it.copy(expiryWarningDays = 30) }.throwIfError()
         assertEquals(emptyList(), model.keyWarnings.value)
+    }
+
+    @Test
+    fun `the store can be changed, unless the clone can't be opened`() = runBlocking {
+        start()
+        assertTrue(model.canChange)
+        assertNull(model.changeNote.value)
+        assertTrue(model.editor.create("personal"))
+    }
+
+    @Test
+    fun `a clone that can't be opened can't be changed, and says why`() = runBlocking {
+        start { it.store.resolve(".git/HEAD").deleteExisting() }
+        assertFalse(model.canChange)
+        assertIs<NotAClone>(model.syncProblem)
+        Unit
     }
 
     private companion object {

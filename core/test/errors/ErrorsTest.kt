@@ -133,6 +133,21 @@ class ErrorsTest {
         assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
     }
 
+    private fun describe(error: EditorError): String = when (error) {
+        is CreateEntryError -> describe(error)
+        is EditEntryError -> describe(error)
+    }
+
+    @Test
+    fun `exhaustive when over EditorError covers every leaf`() {
+        val leaves: List<EditorError> = listOf(
+            NoGpgId("personal/example.com"),
+            EntryAlreadyExists("personal/example.com"),
+            EntryChanged("personal/example.com"),
+        )
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
+
     private fun describe(error: ChangeError): String = when (error) {
         is NotChanged -> "NotChanged"
         is GitIoFailure -> "GitIoFailure"

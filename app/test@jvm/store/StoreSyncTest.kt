@@ -49,6 +49,7 @@ import no.rosbach.pass.gitsim.file
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.transport.PreReceiveHook
 import org.eclipse.jgit.transport.ReceiveCommand
+import org.eclipse.jgit.treewalk.TreeWalk
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
@@ -151,8 +152,8 @@ class StoreSyncTest {
 
     /** Makes a commit on the server, after which the store has [entries]. */
     @IgnorableReturnValue
-    private fun commit(vararg entries: String) =
-        server.repository.commitFiles("main", *entries.map { file("$it.gpg", it) }.toTypedArray())
+    private fun commit(vararg entries: String, content: String? = null) =
+        server.repository.commitFiles("main", *entries.map { file("$it.gpg", content ?: it) }.toTypedArray())
 
     /** Commits an entry in the clone, as a save would. */
     private suspend fun save(entry: String) = checkNotNull(store.repository).exclusive {
@@ -437,6 +438,125 @@ class StoreSyncTest {
         assertNull(lastError())
         assertEquals(clock.time, store.sync?.state?.value?.lastSynced)
     }
+
+    // After a change here.
+
+    /** As [save], and counts it, as every change does. */
+    private suspend fun change(entry: String) {
+        save(entry)
+        store.sync?.refresh()
+    }
+
+    private fun isPushed(entry: String): Boolean = store.sync?.state?.value?.unpushed == 0 &&
+        TreeWalk.forPath(server.repository, "$entry.gpg", server.repository.resolve("refs/heads/main^{tree}")) != null
+
+    @Test
+    fun `a change is synced though the last sync was a minute ago`() = runBlocking {
+        start()
+        val _ = sync.now().throwIfError()
+        clock.time += 1.minutes
+        change("mine")
+
+        sync.afterChange()
+
+        assertTrue(isPushed("mine"))
+        assertEquals(0, prompts.get())
+        // There is nothing left to do.
+        quietly { sync.afterChange() }
+    }
+
+    @Test
+    fun `a change is synced, but not without a PIN or a card`() = runBlocking {
+        start()
+        change("mine")
+        val inserted = reader.card
+        reader.card = null
+        quietly { sync.afterChange() }
+        assertNull(lastError())
+
+        reader.card = inserted
+        forgetPin()
+        quietly { sync.afterChange() }
+        assertEquals(0, cardUses.get())
+        assertNull(lastError())
+        assertEquals(1, store.sync?.state?.value?.unpushed)
+    }
+
+    @Test
+    fun `a change whose sync finds the PIN gone doesn't ask for it`() = runBlocking {
+        start()
+        change("mine")
+        server.beforeAuthentication = { card.clearPin() }
+
+        sync.afterChange()
+
+        assertEquals(0, prompts.get())
+        assertNull(lastError())
+        assertFalse(isPushed("mine"))
+    }
+
+    @Test
+    fun `a change waits for a sync that runs`() = runBlocking {
+        start()
+        val reached = CompletableDeferred<Unit>()
+        server.beforeCommand = {
+            if (it.startsWith("git-receive-pack") && reached.complete(Unit)) release.await()
+        }
+        change("first")
+        val running = async(Dispatchers.Default) { sync.now() }
+        reached.await()
+        change("second")
+        val waiting = async(start = CoroutineStart.UNDISPATCHED) { sync.afterChange() }
+        assertTrue(waiting.isActive)
+        release.countDown()
+
+        val _ = running.await().throwIfError()
+        waiting.await()
+        assertTrue(isPushed("second"))
+    }
+
+    @Test
+    fun `unpushed changes are pushed at the next chance`() = runBlocking {
+        start()
+        val _ = sync.now().throwIfError()
+        forgetPin()
+        change("mine")
+        quietly { sync.afterChange() }
+
+        cachePin()
+        sync.inBackground()
+
+        assertTrue(isPushed("mine"))
+        quietly { sync.inBackground() }
+    }
+
+    @Test
+    fun `unpushed changes are pushed at the next chance, but not again and again after a failure or a conflict`() =
+        runBlocking {
+            start()
+            change("mine")
+            server.acceptedKey.let { key ->
+                server.acceptedKey = null
+                sync.afterChange()
+                assertIs<AuthenticationRejected>(lastError())
+                quietly { sync.inBackground() }
+                server.acceptedKey = key
+                quietly { sync.inBackground() }
+            }
+
+            // The other side has another one by that name.
+            commit("personal/example.com", "mine", content = "theirs")
+            clock.time += 11.minutes
+            sync.inBackground()
+            assertNull(lastError())
+            assertEquals(1, store.sync?.state?.value?.conflicts?.size)
+            quietly { sync.inBackground() }
+            clock.time += 11.minutes
+            cachePin()
+            val connections = server.connections
+            sync.inBackground()
+            assertEquals(connections + 1, server.connections, "it is due again")
+        }
 
     // The host.
 

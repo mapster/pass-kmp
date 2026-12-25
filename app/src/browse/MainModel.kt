@@ -17,6 +17,7 @@ import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.edit.EntryEditor
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
@@ -24,10 +25,12 @@ import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.StoreListing
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.AppFileUnusable
+import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.OpenError
 import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.errors.UnknownHostKey
 import no.rosbach.pass.core.errors.UseCardError
+import no.rosbach.pass.core.generator.PasswordGenerator
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.SyncResult
@@ -73,6 +76,15 @@ class MainModel(
 
     /** What kept the last thing that the user started here from getting as far as a sync, or null. */
     val syncError: StateFlow<UseCardError?> = mutableSyncError.asStateFlow()
+
+    /** A new entry, or a change to one. The draft in it outlives the window too. */
+    val editor: EntryEditor = EntryEditor(store, sync, settingsFile, scope, PasswordGenerator())
+
+    /** Whether entries can be made, edited, renamed and deleted. When not, [syncProblem] says why. */
+    val canChange: Boolean get() = store.sync != null
+
+    /** See [StoreSync.changeNote]. */
+    val changeNote: StateFlow<GitIoFailure?> get() = sync.changeNote
 
     init {
         scope.launch {

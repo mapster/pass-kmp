@@ -43,10 +43,13 @@ sealed interface CopyError
 sealed interface WriteEntryError : CreateEntryError, EditEntryError
 
 /** Future: typealias CreateEntryError = WriteEntryError | EntryAlreadyExists | NameTooSimilar | InvalidEntryName */
-sealed interface CreateEntryError
+sealed interface CreateEntryError : EditorError
 
 /** Future: typealias EditEntryError = WriteEntryError | StoreAccessError | EntryChanged */
-sealed interface EditEntryError
+sealed interface EditEntryError : EditorError
+
+/** Future: typealias EditorError = CreateEntryError | EditEntryError */
+sealed interface EditorError
 
 /** Future: typealias DeleteEntryError = StoreAccessError | SaveError | EntryChanged */
 sealed interface DeleteEntryError
