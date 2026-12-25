@@ -12,38 +12,29 @@ import java.lang.foreign.SymbolLookup
 import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
-import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.concurrent.thread
 
 /**
- * The hotkey on Windows. A hotkey belongs to the thread that registers it, and only that one is told when it is pressed.
- * So there is a thread that does all of it, and waits for messages from Windows. Others give it an [Errand], and wake
- * it with a message of the app's own.
+ * The hotkey on Windows. A hotkey belongs to the thread that registers it, and only that one is told when it is
+ * pressed. So there is a thread that does all of it, and waits for messages from Windows. Others wake it with a message
+ * of the app's own.
  *
  * Windows keeps F12 for debuggers, and combinations with the Windows key for itself, so those may be refused.
  *
  * **It has never run on Windows.** Its tests have a fake [User32Calls].
  */
-internal class WindowsHotkey(private val native: User32Calls, private val onPressed: () -> Unit) : GlobalHotkey {
-    private val errands = ConcurrentLinkedQueue<Errand>()
-
-    @Volatile
-    private var isClosed = false
-
+internal class WindowsHotkey(private val native: User32Calls, onPressed: () -> Unit) : LastHotkey(onPressed) {
     /** Null until the thread has a message queue, without which it can't be woken. */
     @Volatile
     private var threadId: Int? = null
 
-    /** Only used on [thread]. */
-    private var isRegistered = false
-
     private val thread = thread(name = "hotkey", isDaemon = true) {
-        neverThrowing(Unit) {
-            try {
-                handleMessages()
-            } finally {
-                unregister()
-            }
+        try {
+            neverThrowing(Unit, ::handleMessages)
+        } finally {
+            // Without this thread, there can't be one any more.
+            val _ = end()
+            apply()
         }
     }
 
@@ -52,35 +43,24 @@ internal class WindowsHotkey(private val native: User32Calls, private val onPres
         threadId = native.currentThreadId()
         while (true) {
             // Before it waits, too, as nobody could wake it until now.
-            while (true) (errands.poll() ?: break).run()
+            apply()
             if (isClosed) return
             val message = native.nextMessage() ?: return LOG.error("Windows has no more messages for the hotkey")
-            if (message.type == WM_HOTKEY && message.parameter == ID.toLong()) neverThrowing(Unit, onPressed)
+            if (message.type == WM_HOTKEY) pressed(message.parameter.toInt())
         }
     }
 
-    private fun unregister() {
-        if (!isRegistered) return
-        isRegistered = false
-        if (!native.unregisterHotkey(ID)) LOG.warn("Windows didn't take back the hotkey")
+    override fun put(id: Int, hotkey: Hotkey): Boolean {
+        val isTaken = native.registerHotkey(id, windowsModifiers(hotkey), windowsKeyCode(hotkey))
+        if (!isTaken) LOG.info("Windows refuses the hotkey")
+        return isTaken
     }
 
-    @Synchronized
-    override fun register(hotkey: Hotkey?): Boolean {
-        if (isClosed || !thread.isAlive) return hotkey == null
-        val errand = Errand {
-            // Windows would keep both.
-            unregister()
-            if (hotkey == null) return@Errand true
-            isRegistered = native.registerHotkey(ID, windowsModifiers(hotkey), windowsKeyCode(hotkey))
-            isRegistered
-        }
-        errands.add(errand)
-        wake()
-        return errand.await()
+    override fun takeBack(id: Int) {
+        if (!native.unregisterHotkey(id)) LOG.warn("Windows didn't take back the hotkey")
     }
 
-    private fun wake() {
+    override fun wake() {
         // Without an ID, the thread looks before it waits.
         val id = threadId ?: return
         if (!native.post(id, WAKE)) LOG.warn("The thread for the hotkey can't be reached")
@@ -88,16 +68,12 @@ internal class WindowsHotkey(private val native: User32Calls, private val onPres
 
     /** Waits for up to a second. */
     override fun close() {
-        if (isClosed || !thread.isAlive) return
-        isClosed = true
+        if (!end()) return
         neverThrowing(Unit, ::wake)
         thread.join(1_000)
     }
 
     private companion object {
-        /** An application has 0x0000 to 0xBFFF to choose from. What the system registers has negative ones. */
-        const val ID = 1
-
         /** https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-hotkey */
         const val WM_HOTKEY = 0x0312
 

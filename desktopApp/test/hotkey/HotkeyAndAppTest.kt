@@ -1,5 +1,7 @@
 package no.rosbach.pass.hotkey
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import no.rosbach.pass.AwtClipboard
 import no.rosbach.pass.DesktopApp
 import no.rosbach.pass.DesktopFixture
@@ -8,6 +10,7 @@ import no.rosbach.pass.DesktopFixture.Companion.until
 import no.rosbach.pass.FakeAwtClipboard
 import no.rosbach.pass.app.AppState
 import no.rosbach.pass.app.Hotkey
+import no.rosbach.pass.app.HotkeyAnswer
 import no.rosbach.pass.app.HotkeyStatus
 import no.rosbach.pass.core.throwIfError
 import org.junit.jupiter.api.AfterEach
@@ -40,10 +43,17 @@ class HotkeyAndAppTest {
         @Volatile
         var isClosed = false
 
-        override fun register(hotkey: Hotkey?): Boolean {
+        /** Keeps the answers until they are given by hand. */
+        @Volatile
+        var isBusy = false
+        val answers = CopyOnWriteArrayList<CompletableDeferred<Boolean>>()
+
+        override fun register(hotkey: Hotkey?): Deferred<Boolean> {
             isOnUi = isOnUi || EventQueue.isDispatchThread()
+            val answer = CompletableDeferred<Boolean>().also { answers += it }
             registered += hotkey
-            return hotkey == null || hotkey != taken
+            if (!isBusy) answer.complete(hotkey == null || hotkey != taken)
+            return answer
         }
 
         override fun close() {
@@ -99,11 +109,28 @@ class HotkeyAndAppTest {
     @Test
     fun `one that is refused is told about until another works`() {
         val desktop = start(taken = HOTKEY)
-        until("it is refused") { desktop.hotkey == HotkeyStatus(HOTKEY, refused = HOTKEY) }
+        until("it is refused") { desktop.hotkey == HotkeyStatus(HOTKEY, HOTKEY, HotkeyAnswer.REFUSED) }
 
         save("meta+space")
 
-        until("it works") { desktop.hotkey == HotkeyStatus(HOTKEY, refused = null) }
+        until("it works") { desktop.hotkey == HotkeyStatus(HOTKEY, Hotkey.parse("meta+space"), HotkeyAnswer.DONE) }
+    }
+
+    @Test
+    fun `a system that is busy is told about, and corrected by its answer`() {
+        val desktop = start()
+        until("it is registered") { desktop.hotkey == HotkeyStatus(HOTKEY, HOTKEY, HotkeyAnswer.DONE) }
+        hotkey.isBusy = true
+
+        save("")
+        until("it waits") { desktop.hotkey == HotkeyStatus(HOTKEY, null, HotkeyAnswer.WAITING) }
+        // The next choice doesn't wait for the answer to this one.
+        save("meta+space")
+        val other = Hotkey.parse("meta+space")
+        until("it waits for the other") { desktop.hotkey == HotkeyStatus(HOTKEY, other, HotkeyAnswer.WAITING) }
+        hotkey.answers.last().complete(true)
+
+        until("it works") { desktop.hotkey == HotkeyStatus(HOTKEY, other, HotkeyAnswer.DONE) }
     }
 
     @Test

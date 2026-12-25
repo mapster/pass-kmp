@@ -19,61 +19,43 @@ import java.util.concurrent.ConcurrentLinkedQueue
  * The hotkey on macOS, with Carbon. That isn't thread safe, so everything is done on the main thread, which is the one
  * where AppKit, and with it AWT, gets its events. The handler for the hotkey stays for as long as the process runs.
  *
- * It takes a hotkey for itself, as macOS otherwise lets several programs have the same one, and tells nobody.
+ * It asks to have a hotkey for itself, as macOS otherwise lets several programs have the same one, and tells nobody.
+ * **It isn't certain that this finds a hotkey that another program has.** `CarbonEvents.h` says at
+ * `kEventHotKeyExclusive` that it is refused then, but at `RegisterEventHotKey` that it is only if the other program
+ * asked for the same. Otherwise this takes the hotkey, and the other program gets nothing until this gives it back.
  *
  * **It has never run on macOS.** Its tests have a fake [CarbonCalls].
  */
-internal class MacHotkey(private val native: CarbonCalls, private val onPressed: () -> Unit) : GlobalHotkey {
-    @Volatile
-    private var isClosed = false
-
-    /** This and [registered] are only used on the main thread. */
+internal class MacHotkey(private val native: CarbonCalls, onPressed: () -> Unit) : LastHotkey(onPressed) {
+    /** This and [ref] are only used on the main thread. */
     private var hasHandler = false
-    private var registered: MemorySegment? = null
+    private var ref = MemorySegment.NULL
 
-    @Synchronized
-    override fun register(hotkey: Hotkey?): Boolean {
-        if (isClosed) return hotkey == null
-        val errand = Errand { replace(hotkey) }
-        neverThrowing(Unit) { native.onMainThread(errand::run) }
-        return errand.await()
-    }
+    override fun wake() = native.onMainThread(::apply)
 
-    private fun replace(hotkey: Hotkey?): Boolean {
-        unregister()
-        if (hotkey == null) return true
-        // It may have been closed while this waited, and nobody would take it back.
-        if (isClosed) return false
+    override fun put(id: Int, hotkey: Hotkey): Boolean {
         if (!hasHandler) {
-            val status = native.installHandler { if (it == ID) onPressed() }
+            val status = native.installHandler(::pressed)
             if (status != NO_ERROR) return false.also { LOG.warn("macOS takes no handler for a hotkey: {}", status) }
             hasHandler = true
         }
-        val result = native.registerHotkey(macKeyCode(hotkey), macModifiers(hotkey), ID)
+        val result = native.registerHotkey(macKeyCode(hotkey), macModifiers(hotkey), id)
         if (result.status != NO_ERROR) {
             LOG.info("macOS refuses the hotkey: {}", result.status)
             return false
         }
-        registered = result.ref
+        ref = result.ref
         return true
     }
 
-    private fun unregister() {
-        val ref = registered ?: return
-        registered = null
+    override fun takeBack(id: Int) {
         val status = native.unregisterHotkey(ref)
         if (status != NO_ERROR) LOG.warn("macOS didn't take back the hotkey: {}", status)
     }
 
     /** Doesn't wait for it: the main thread may be waiting for the app to end, and macOS then does it by itself. */
     override fun close() {
-        if (isClosed) return
-        isClosed = true
-        neverThrowing(Unit) { native.onMainThread { neverThrowing(Unit, ::unregister) } }
-    }
-
-    private companion object {
-        const val ID = 1
+        if (end()) neverThrowing(Unit, ::wake)
     }
 }
 
@@ -191,7 +173,7 @@ internal class Carbon : CarbonCalls {
     override fun unregisterHotkey(ref: MemorySegment) = unregisterEventHotKey.invokeWithArguments(ref) as Int
 
     companion object {
-        /** `kEventHotKeyExclusive`. It is refused when another program has the hotkey, with `eventHotKeyExistsErr`. */
+        /** `kEventHotKeyExclusive`, for which see [MacHotkey]. A refusal is `eventHotKeyExistsErr`. */
         private const val EXCLUSIVE = 1
 
         /** Two `UInt32`s, so the header's `pragma pack(2)` changes nothing about where they are. */

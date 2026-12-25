@@ -18,6 +18,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import kotlinx.coroutines.runBlocking
 import no.rosbach.pass.app.Hotkey
+import no.rosbach.pass.app.HotkeyAnswer
 import no.rosbach.pass.app.HotkeyStatus
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
@@ -145,7 +146,7 @@ class SettingsPanelTest {
     @Test
     fun `a hotkey is saved with its button, also when there is none or the default`() {
         runComposeUiTest {
-            show { HotkeyStatus(DEFAULT, refused = null) }
+            show { HotkeyStatus(DEFAULT, DEFAULT, HotkeyAnswer.DONE) }
             onNodeWithText("ctrl+alt+p").performScrollTo().assertIsDisplayed()
             onNodeWithText(BINDING).assertDoesNotExist()
             for ([typed, saved] in listOf("Meta + Space" to "meta+space", "" to "", "alt+ctrl+p" to null)) {
@@ -160,7 +161,7 @@ class SettingsPanelTest {
     @Test
     fun `what isn't a hotkey isn't saved, and stays in the field`() {
         runComposeUiTest {
-            show { HotkeyStatus(DEFAULT, refused = null) }
+            show { HotkeyStatus(DEFAULT, DEFAULT, HotkeyAnswer.DONE) }
             field(HOTKEY).performScrollTo().performTextReplacement("shift+p")
             field(HOTKEY).performKeyInput { pressKey(Key.Enter) }
             onNodeWithText("That isn't a hotkey.", substring = true).performScrollTo().assertIsDisplayed()
@@ -172,7 +173,7 @@ class SettingsPanelTest {
     @Test
     fun `a hotkey that is taken is shown as an error in the settings`() {
         runComposeUiTest {
-            var status by mutableStateOf(HotkeyStatus(DEFAULT, refused = DEFAULT))
+            var status by mutableStateOf(HotkeyStatus(DEFAULT, DEFAULT, HotkeyAnswer.REFUSED))
             show { status }
             onNodeWithText("ctrl+alt+p doesn't work", substring = true).performScrollTo().assertIsDisplayed()
 
@@ -180,9 +181,32 @@ class SettingsPanelTest {
             onNodeWithText("Save").performScrollTo().performClick()
             await { settings.popupHotkey == "ctrl+f1" }
             onNodeWithText("doesn't work", substring = true).assertDoesNotExist()
-            status = HotkeyStatus(DEFAULT, refused = Hotkey.parse("ctrl+f1"))
+            status = HotkeyStatus(DEFAULT, Hotkey.parse("ctrl+f1"), HotkeyAnswer.REFUSED)
             waitForIdle()
             onNodeWithText("ctrl+f1 doesn't work", substring = true).performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `a system that hasn't answered yet isn't told about as a hotkey that is taken`() {
+        runComposeUiTest {
+            var status by mutableStateOf(HotkeyStatus(DEFAULT, DEFAULT, HotkeyAnswer.WAITING))
+            show { status }
+            onNodeWithText("ctrl+alt+p doesn't work yet, as the system hasn't answered.").performScrollTo()
+                .assertIsDisplayed()
+            onNodeWithText("Another program", substring = true).assertDoesNotExist()
+
+            field(HOTKEY).performTextReplacement("")
+            onNodeWithText("Save").performScrollTo().performClick()
+            await { settings.popupHotkey == "" }
+            onNodeWithText("answered", substring = true).assertDoesNotExist()
+            status = HotkeyStatus(DEFAULT, null, HotkeyAnswer.WAITING)
+            waitForIdle()
+            onNodeWithText("The system hasn't answered yet.", substring = true).performScrollTo().assertIsDisplayed()
+
+            status = HotkeyStatus(DEFAULT, null, HotkeyAnswer.DONE)
+            waitForIdle()
+            onNodeWithText("answered", substring = true).assertDoesNotExist()
         }
     }
 

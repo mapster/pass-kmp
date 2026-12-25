@@ -73,10 +73,12 @@ On macOS the script installs the app without the `passkmp` command.
 None of this has ever run there.
 
 - A hotkey opens the popup from any program: Ctrl+Alt+P on Windows, and ⌥⌘P on macOS. The settings of the app can change it,
-  or turn it off, and say so when the system refuses it, such as when another program has it. On macOS, a hotkey is a place
-  on the keyboard, named after a US one. So where a keyboard has that letter elsewhere, it is on another key.
+  or turn it off, and say so when the system refuses it. That should be when another program has it, but on macOS the app
+  may take it from that program instead: Apple's documentation is unclear. There, a hotkey is also a place on the keyboard,
+  named after a US one. So where a keyboard has that letter elsewhere, it is on another key.
 - When the computer sleeps, the app forgets the PIN and hides what is unlocked. On Windows, it also does when the session
-  is locked. **On macOS, locking the screen doesn't do that**, only sleep and switching to another user. Use Forget PIN.
+  is locked. **On macOS, locking the screen does that only when the display sleeps**, or the computer does, or you switch to
+  another user. Otherwise, use Forget PIN.
 
 ## Development
 

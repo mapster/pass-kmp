@@ -1,5 +1,6 @@
 package no.rosbach.pass.hotkey
 
+import kotlinx.coroutines.Deferred
 import no.rosbach.pass.app.Hotkey
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
@@ -31,6 +32,8 @@ class MacHotkeyTest {
 
         @Volatile
         var press: (Int) -> Unit = {}
+        @Volatile
+        var onRegister: () -> Unit = {}
         private var refs = 0L
 
         private fun call(text: String) {
@@ -46,6 +49,7 @@ class MacHotkeyTest {
         }
 
         override fun registerHotkey(key: Int, modifiers: Int, id: Int): CarbonHotkey {
+            onRegister()
             call("register ${key.toString(16)} ${modifiers.toString(16)} $id")
             return if (key == taken) CarbonHotkey(-9878, MemorySegment.NULL)
             else CarbonHotkey(0, MemorySegment.ofAddress(++refs))
@@ -71,16 +75,17 @@ class MacHotkeyTest {
         native.main.shutdownNow()
     }
 
-    private fun register(text: String) = hotkey.register(checkNotNull(Hotkey.parse(text)))
+    private fun register(text: String) = ask(text).answer()
+    private fun ask(text: String?) = hotkey.register(text?.let { checkNotNull(Hotkey.parse(it)) })
 
     @Test
     fun `everything is on the main thread, with one handler, and replaces the one before`() {
         assertTrue(register("alt+meta+p"))
         assertTrue(register("ctrl+space"))
-        assertTrue(hotkey.register(null))
-        assertTrue(hotkey.register(null))
+        assertTrue(hotkey.register(null).answer())
+        assertTrue(hotkey.register(null).answer())
 
-        val expected = listOf("install", "register 23 900 1", "unregister 1", "register 31 1000 1", "unregister 2")
+        val expected = listOf("install", "register 23 900 1", "unregister 1", "register 31 1000 2", "unregister 2")
         assertEquals(expected, native.calls)
     }
 
@@ -90,9 +95,9 @@ class MacHotkeyTest {
         native.taken = 0x31
 
         assertFalse(register("ctrl+space"))
-        assertTrue(hotkey.register(null))
+        assertTrue(hotkey.register(null).answer())
 
-        assertEquals(listOf("install", "register 23 900 1", "unregister 1", "register 31 1000 1"), native.calls)
+        assertEquals(listOf("install", "register 23 900 1", "unregister 1", "register 31 1000 2"), native.calls)
     }
 
     @Test
@@ -102,7 +107,7 @@ class MacHotkeyTest {
         native.handlerStatus = 0
         assertTrue(register("alt+meta+p"))
 
-        assertEquals(listOf("install", "install", "register 23 900 1"), native.calls)
+        assertEquals(listOf("install", "install", "register 23 900 2"), native.calls)
     }
 
     @Test
@@ -114,16 +119,71 @@ class MacHotkeyTest {
         assertEquals(1, presses.get())
     }
 
-    @Test
-    fun `a main thread that is busy is a refusal, and it isn't registered afterwards`() {
+    /** Keeps the main thread busy for longer than anyone waited for it once, and then does [last] there. */
+    private fun whileBusy(last: () -> Unit = {}, block: () -> Unit) {
         val goOn = CountDownLatch(1)
-        native.main.execute { goOn.await() }
-
-        assertFalse(register("alt+meta+p"))
+        native.main.execute {
+            goOn.await()
+            last()
+        }
+        block()
+        Thread.sleep(1_100)
         goOn.countDown()
         native.await()
+    }
 
-        assertEquals(emptyList<String>(), native.calls)
+    @Test
+    fun `it is registered once a busy main thread gets to it`() {
+        lateinit var answer: Deferred<Boolean>
+        whileBusy { answer = ask("alt+meta+p").also { assertFalse(it.isCompleted) } }
+
+        assertTrue(answer.answer())
+        assertEquals(listOf("install", "register 23 900 1"), native.calls)
+    }
+
+    @Test
+    fun `turned off while the main thread is busy, it does nothing, and is gone afterwards`() {
+        assertTrue(register("alt+meta+p"))
+        lateinit var answer: Deferred<Boolean>
+        // A press that macOS had for the thread already comes before what was asked for.
+        whileBusy(last = { native.press(1) }) { answer = ask(null).also { assertFalse(it.isCompleted) } }
+
+        assertTrue(answer.answer())
+        assertEquals(listOf("install", "register 23 900 1", "unregister 1"), native.calls)
+        assertEquals(0, presses.get())
+    }
+
+    @Test
+    fun `replaced while the main thread is busy, only the last one is registered`() {
+        assertTrue(register("alt+meta+p"))
+        lateinit var skipped: Deferred<Boolean>
+        lateinit var last: Deferred<Boolean>
+        whileBusy(last = { native.press(1) }) {
+            skipped = ask("ctrl+f1")
+            last = ask("ctrl+space")
+        }
+
+        assertFalse(skipped.answer())
+        assertTrue(last.answer())
+        val expected = listOf("install", "register 23 900 1", "unregister 1", "register 31 1000 2")
+        assertEquals(expected, native.calls)
+        assertEquals(0, presses.get())
+        native.press(1)
+        assertEquals(0, presses.get())
+        native.press(2)
+        assertEquals(1, presses.get())
+    }
+
+    @Test
+    fun `one that isn't wanted any more once it is registered is taken back`() {
+        lateinit var last: Deferred<Boolean>
+        native.onRegister = { last = ask(null) }
+
+        val _ = register("alt+meta+p")
+        native.await()
+
+        assertTrue(last.answer())
+        assertEquals(listOf("install", "register 23 900 1", "unregister 1"), native.calls)
     }
 
     @Test
@@ -138,7 +198,7 @@ class MacHotkeyTest {
 
         assertEquals("unregister 1", native.calls.last())
         assertFalse(register("alt+meta+p"))
-        assertTrue(hotkey.register(null))
+        assertTrue(hotkey.register(null).answer())
     }
 
     /** These go through native code, as on macOS, but call back from this thread. */

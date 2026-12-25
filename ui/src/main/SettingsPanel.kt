@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import no.rosbach.pass.app.Hotkey
+import no.rosbach.pass.app.HotkeyAnswer
 import no.rosbach.pass.app.HotkeyStatus
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.browse.MainModel
@@ -190,10 +191,24 @@ private fun HotkeySetting(
                 "Windows key. Leave it empty for none.",
         )
         error?.let { ErrorText(it) }
-        if (saved != null && saved == status.refused) ErrorText(
-            "$saved doesn't work. Another program may have it. Choose another, or restart the app once it is free.",
-        )
+        // Otherwise it is about the one before.
+        if (saved == status.wanted) Answer(saved, status.answer)
     }
+}
+
+/** What the system says to [wanted], unless it is as it should be. */
+@Composable
+private fun Answer(wanted: Hotkey?, answer: HotkeyAnswer) = when (answer) {
+    HotkeyAnswer.DONE -> Unit
+    HotkeyAnswer.WAITING -> PlainText(
+        if (wanted != null) "$wanted doesn't work yet, as the system hasn't answered."
+        else "The system hasn't answered yet. The hotkey from before does nothing here, but other programs may not " +
+            "get it.",
+    )
+    HotkeyAnswer.REFUSED -> ErrorText(
+        "${wanted ?: "The hotkey"} doesn't work. Another program may have it. Choose another, or restart the app " +
+            "once it is free.",
+    )
 }
 
 /**

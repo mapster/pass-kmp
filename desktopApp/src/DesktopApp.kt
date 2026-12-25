@@ -46,6 +46,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.AppState
 import no.rosbach.pass.app.Hotkey
+import no.rosbach.pass.app.HotkeyAnswer
 import no.rosbach.pass.app.HotkeyStatus
 import no.rosbach.pass.app.PassApp
 import no.rosbach.pass.app.UsageFile
@@ -189,7 +190,7 @@ class DesktopApp(
 
     /** Null where there is no hotkey. */
     internal var hotkey: HotkeyStatus? by mutableStateOf(
-        defaultHotkey?.takeIf { globalHotkey != null }?.let { HotkeyStatus(it, refused = null) },
+        defaultHotkey?.takeIf { globalHotkey != null }?.let { HotkeyStatus(it, wanted = null, HotkeyAnswer.DONE) },
     )
         private set
 
@@ -214,11 +215,16 @@ class DesktopApp(
         }.collect()
     }
 
-    /** Has the hotkey that the settings ask for, from now on. */
+    /** Has the hotkey that the settings ask for, from now on. A newer one doesn't wait for the answer to one before. */
     private suspend fun followHotkey(global: GlobalHotkey, default: Hotkey) =
-        app.settings.current.map { it.hotkey(default) }.distinctUntilChanged().collect { wanted ->
-            val isThere = withContext(Dispatchers.IO) { global.register(wanted) }
-            hotkey = HotkeyStatus(default, refused = wanted.takeIf { !isThere })
+        app.settings.current.map { it.hotkey(default) }.distinctUntilChanged().collectLatest { wanted ->
+            val answer = withContext(Dispatchers.IO) { global.register(wanted) }
+            val isThere = withTimeoutOrNull(ANSWER_TIME) { answer.await() } ?: run {
+                LOG.info("The system hasn't answered about the hotkey yet")
+                hotkey = HotkeyStatus(default, wanted, HotkeyAnswer.WAITING)
+                answer.await()
+            }
+            hotkey = HotkeyStatus(default, wanted, if (isThere) HotkeyAnswer.DONE else HotkeyAnswer.REFUSED)
         }
 
     /** Tells the user that other programs can get [copy], unless something else was copied since. */
@@ -497,6 +503,8 @@ class DesktopApp(
         private val JOIN_TIME = 3.seconds
         /** A card that takes longer probably waits for a touch. It doesn't say so. */
         private val TOUCH_AFTER = 1.5.seconds
+        /** After this, the settings say that there is no answer about the hotkey yet. */
+        private val ANSWER_TIME = 1.seconds
         private const val HURRY_MILLIS = 500L
         private const val CLEARING_TRIES = 5
         private const val CLEARING_PAUSE_MILLIS = 100L

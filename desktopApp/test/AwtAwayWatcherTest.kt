@@ -2,6 +2,7 @@ package no.rosbach.pass
 
 import org.junit.jupiter.api.Timeout
 import java.awt.Desktop
+import java.awt.desktop.ScreenSleepListener
 import java.awt.desktop.SystemEventListener
 import java.awt.desktop.SystemSleepListener
 import java.awt.desktop.UserSessionListener
@@ -27,6 +28,7 @@ class AwtAwayWatcherTest {
         }
 
         val sleep get() = listeners.filterIsInstance<SystemSleepListener>()
+        val screen get() = listeners.filterIsInstance<ScreenSleepListener>()
         val session get() = listeners.filterIsInstance<UserSessionListener>()
     }
 
@@ -59,6 +61,17 @@ class AwtAwayWatcherTest {
         assertCalledOnce()
         desktop.session.single().userSessionActivated(null)
         assertNoCall()
+    }
+
+    @Test
+    fun `it is called when the display goes to sleep, and not when it wakes up`() {
+        val desktop = watch(Desktop.Action.APP_EVENT_SCREEN_SLEEP)
+
+        desktop.screen.single().screenAboutToSleep(null)
+        assertCalledOnce()
+        desktop.screen.single().screenAwoke(null)
+        assertNoCall()
+        assertEquals(1, desktop.listeners.size)
     }
 
     @Test

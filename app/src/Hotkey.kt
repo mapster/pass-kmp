@@ -46,5 +46,19 @@ data class Hotkey(
 /** The one that opens the popup, where [default] is the one of the system. Null when the user wants none. */
 fun Settings.hotkey(default: Hotkey): Hotkey? = popupHotkey.let { if (it == null) default else Hotkey.parse(it) }
 
-/** For the settings, on a system where the app can have a hotkey. [refused] is one that was asked for in vain. */
-data class HotkeyStatus(val default: Hotkey, val refused: Hotkey?)
+/**
+ * For the settings, on a system where the app can have a hotkey. [wanted] is the one that the system was asked for
+ * last, or null for none, and [answer] is what came of that.
+ */
+data class HotkeyStatus(val default: Hotkey, val wanted: Hotkey?, val answer: HotkeyAnswer)
+
+enum class HotkeyAnswer {
+    /** It is as it was asked for. */
+    DONE,
+
+    /** The system hasn't got to it yet. A hotkey from before does nothing in the app, but others may not get it. */
+    WAITING,
+
+    /** There is no hotkey, maybe because another program has it. */
+    REFUSED,
+}

@@ -1,5 +1,8 @@
 package no.rosbach.pass.hotkey
 
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import no.rosbach.pass.Os
 import no.rosbach.pass.app.Hotkey
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -10,6 +13,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+
+/** What the system answered. It must do so soon. */
+internal fun Deferred<Boolean>.answer(): Boolean = runBlocking { withTimeout(5.seconds) { await() } }
 
 @Timeout(30)
 class GlobalHotkeyTest {
@@ -31,8 +38,8 @@ class GlobalHotkeyTest {
         assumeTrue(Os.current == Os.LINUX)
         for (os in listOf(Os.WINDOWS, Os.MAC)) {
             assertNotNull(createGlobalHotkey(os) {}).use {
-                assertFalse(it.register(Hotkey.parse("ctrl+alt+p")), "$os")
-                assertTrue(it.register(null), "$os")
+                assertFalse(it.register(Hotkey.parse("ctrl+alt+p")).answer(), "$os")
+                assertTrue(it.register(null).answer(), "$os")
             }
         }
     }

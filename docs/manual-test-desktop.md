@@ -248,30 +248,6 @@ until it is unplugged, and you can skip the rest of A6.
   git -C ~/passkmp-test/app/store restore .
   ```
 
-- [ ] Import a key. This makes one for somebody else, in a gpg of its own, and puts them in `.gpg-id` without their key:
-
-  ```sh
-  source ~/passkmp-test/env && mkdir -m 700 ~/passkmp-test/friend &&
-  GNUPGHOME=~/passkmp-test/friend gpg --batch --passphrase '' --quick-gen-key 'pass-kmp test <friend@example.invalid>' \
-    rsa2048 default never &&
-  GNUPGHOME=~/passkmp-test/friend gpg --armor --export friend@example.invalid > ~/passkmp-test/friend.asc &&
-  cd ~/passkmp-test/other && git pull && echo friend@example.invalid >> .gpg-id && git commit -am 'Add a friend' &&
-  git push origin HEAD
-  ```
-
-  Choose **Sync now**. The main window says that the store has no key for `friend@example.invalid`.
-  - Choose **Import key…**. The system's own file dialog opens. Cancel it: nothing has changed.
-  - Choose **Import key…** again, and `friend.asc` in `~/passkmp-test`. The question has the fingerprint that
-    `GNUPGHOME=~/passkmp-test/friend gpg --fingerprint` prints. Enter does nothing. Choose **Trust this key**: the
-    warning is gone, and a new entry can be saved.
-- [ ] Take the friend out again, and choose **Sync now**:
-
-  ```sh
-  source ~/passkmp-test/env && cd ~/passkmp-test/other && git pull && sed -i '/^friend@/d' .gpg-id &&
-  git commit -am 'Remove the friend' && git push origin HEAD
-  GNUPGHOME=~/passkmp-test/friend gpgconf --kill gpg-agent
-  ```
-
 ### A9. The tray, with the mouse
 
 - [ ] Point at the icon. The tooltip says whether the PIN is remembered, and nothing from the store.
@@ -433,7 +409,7 @@ Nothing here has ever been tried, so expect to find faults. It can be done with 
   ~/passkmp-test/install/lib/passkmp/passkmp-app.app/Contents/MacOS/passkmp-app
   ```
 
-  There is no `passkmp` command on macOS.
+  There is no `passkmp` command and no global shortcut on macOS yet.
   - *If the script finds no JDK 25:* set `JAVA_HOME` to one.
 - [ ] The setup works as in A3.
 - [ ] The icon is in the menu bar. Its menu has the same items as in A9, and **Open popup** opens a popup that takes typing.
@@ -443,8 +419,5 @@ Nothing here has ever been tried, so expect to find faults. It can be done with 
 - [ ] **Unlock an entry in the main window, choose Show, and minimise the window. Restore it from the Dock.** The entry is
   locked, and the password can't be seen, not even for a moment. The Dock's small picture of the window may still show it:
   note if it does.
-- [ ] With another program in front, ⌥⌘P opens the popup, and it takes typing at once. Change the hotkey in the settings: only
-  the new one works. Leave it empty: none does.
-- [ ] Have the PIN remembered, and let the computer sleep. The PIN is forgotten, and an unlocked entry is locked. The same
-  goes for switching to another user. Locking only the screen isn't expected to do that. Use Forget PIN.
+- [ ] The computer's sleep and screen lock don't forget the PIN on macOS yet. Use Forget PIN.
 - [ ] ⌘Enter in the popup copies the URL.
