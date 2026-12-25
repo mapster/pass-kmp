@@ -421,3 +421,437 @@ Nothing here has ever been tried, so expect to find faults. It can be done with 
   note if it does.
 - [ ] The computer's sleep and screen lock don't forget the PIN on macOS yet. Use Forget PIN.
 - [ ] ⌘Enter in the popup copies the URL.
+
+## Part D: changing the store
+
+**D1 to D9 use the test YubiKey and the test repository, and D12 and D13 do too. Nothing here touches your real store
+before D10. Don't begin on D10 until every box in D1 to D8 is ticked.**
+
+Parts A to C were written for a version that only read the store. This one can change it. So from here on, what part B
+says about an unchanged store only holds until you change something in the app, and what part C says about the shortcut
+and sleep on macOS is replaced by D12.
+
+**If a password seems to be lost: stop, and don't delete anything.** Every version that was ever saved is in the git
+history, as the app never rewrites that. `versions`, from D1, prints all of them for the test store, and D10 has the
+same for the real one. Then write down which step it was, and what the window said.
+
+### D1. Preparations
+
+- [ ] You need what A1 to A3 made: `~/passkmp-test`, with two entries in the app. If A11 has removed it, do A1 to A3
+  again. Only the test YubiKey is plugged in.
+- [ ] Quit the app from the tray. Install this version to the test directory, from the root of this repository, and
+  start it in the terminal for the app:
+
+  ```sh
+  scripts/install-local.sh ~/passkmp-test/install
+  source ~/passkmp-test/env && ~/passkmp-test/install/bin/passkmp
+  ```
+
+- [ ] Make a file with some commands for this part. They work on the clone of the "other device" from A2.
+
+  ```sh
+  cat > ~/passkmp-test/env-d <<'END'
+  source ~/passkmp-test/env
+  other() { git -C "$HOME/passkmp-test/other" "$@"; }
+  put() {
+      mkdir -p "$(dirname "$HOME/passkmp-test/other/$1")" &&
+      gpg --batch --yes --trust-model always -r "$KEY" -o "$HOME/passkmp-test/other/$1.gpg" -e
+  }
+  send() { other add -A && other commit -qm "$1" && other push -q origin HEAD; }
+  show() { other pull -q --ff-only origin HEAD && gpg -qd "$HOME/passkmp-test/other/$1.gpg"; }
+  versions() {
+      for commit in $(other log --full-history --format=%h -- "$1.gpg"); do
+          echo "== $(other log -1 --format='%h, %ar: %s' "$commit")"
+          if other cat-file -e "$commit:$1.gpg" 2> /dev/null; then other show "$commit:$1.gpg" | gpg -qd
+          else echo '(deleted)'; fi
+      done
+  }
+  END
+  source ~/passkmp-test/env-d && show personal/example.com
+  ```
+
+  It ends with `test-password-1` and its login and URL.
+  - `put` writes an entry on the other device, and `send` commits and pushes. `show` fetches what the app has pushed,
+    and prints an entry as another computer reads it. `versions` prints every version of one.
+  - gpg asks for the PIN now and then, and the app does too. That is because both use the same YubiKey.
+
+When the PIN is remembered, the app syncs by itself right after a change. Otherwise the main window says "1 commit not
+pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
+
+### D2. A new entry
+
+- [ ] Choose **New entry** in the main window, and name it `personal/made.example`. Choose **Generate**, a length of 30,
+  and **New password**. The password changes each time that you press it. Give it the login `alice`.
+- [ ] Before saving, choose **Show**, and then **Copy** under the password, and paste it in a text editor. Keep it
+  there: it is what you compare with. If the window says "Click this window to finish", do that first.
+- [ ] Choose **Save**. The entry is selected in the list. Once it is synced, this prints **exactly the password in the
+  editor**, and then `login: alice`:
+
+  ```sh
+  source ~/passkmp-test/env-d && show personal/made.example && other log -1
+  ```
+
+  The commit says "Add given password for personal/made.example to store."
+  - *If the password differs, even in one character:* that is the worst fault this app can have. Stop here, and report
+    it.
+  - *If `show` says that there is no such file:* it isn't pushed. The main window says why at the bottom.
+- [ ] Copy it with the popup, and paste it below the one in the editor. They are the same.
+- [ ] Choose **New entry** and **Generate** again: the length is still 30. Choose **Cancel**.
+- [ ] Try to make another entry called `personal/made.example`, and one called `personal/Made.example`. Both are
+  refused, with a reason. Nothing is replaced.
+
+### D3. Editing
+
+- [ ] As the other device, add an entry with more in it, and choose **Sync now**:
+
+  ```sh
+  source ~/passkmp-test/env-d && other pull -q --ff-only origin HEAD &&
+  printf 'test-password-4\nlogin: alice\nurl: https://example.com\nrecovery: 1111-2222\n\nblåbær\n' |
+      put personal/more.example && send 'Add an entry with more lines'
+  ```
+
+- [ ] Select it, and choose **Unlock** and then **Edit**. Change only the login, to `bob`, and press Ctrl+S. After the
+  sync, `source ~/passkmp-test/env-d && show personal/more.example` prints the same six lines, **with only the login
+  changed**.
+  - *If any other line is missing or different:* stop, and report it. `versions personal/more.example` has the old one.
+- [ ] Edit it again: give it the password `test-password-5`, and save. The last password is still in the history. This
+  prints three versions, with the newest first:
+
+  ```sh
+  source ~/passkmp-test/env-d && versions personal/more.example
+  ```
+
+- [ ] An entry that changes under you. Choose **Unlock** and **Edit**, and type another password, but don't save. Then,
+  as the other device:
+
+  ```sh
+  source ~/passkmp-test/env-d && other pull -q --ff-only origin HEAD &&
+  printf 'test-password-6\nlogin: carol\n' | put personal/more.example && send 'Change it elsewhere'
+  ```
+
+  Choose **Sync now** in the app, with the form still open, and then **Save**. It says that the entry was changed on
+  another device, and that nothing was changed. Choose **Discard mine**. `show` prints `test-password-6`.
+
+### D4. A draft isn't lost, and isn't left open
+
+- [ ] Choose **New entry**, name it `personal/draft.example`, type the password `test-draft-7`, and show it. Close the
+  window, and open it from the tray. The draft is there, and **its password is hidden**.
+- [ ] Show it again, and run `loginctl lock-session`. The password is hidden, and the draft is there.
+- [ ] Press Ctrl+Q. It asks whether to discard your changes. Choose **Keep editing**: the app goes on, with the draft.
+- [ ] Choose **Cancel**, and then **Discard**. The draft is gone, and there is no `personal/draft.example`.
+
+### D5. Renaming and deleting
+
+- [ ] Select `personal/made.example`, choose **Rename**, and call it `work/made.example`. After the sync, this prints
+  the password that is in your editor. The second command says that there is no such file.
+
+  ```sh
+  source ~/passkmp-test/env-d && show work/made.example
+  ls ~/passkmp-test/other/personal/made.example.gpg
+  ```
+
+- [ ] Rename it to `personal/example.com`, which is there already. It is refused, and both entries are as they were.
+  Choose **Cancel**.
+- [ ] Choose **Delete**. Enter does nothing, so press the **Delete** in the question. The entry is gone from the list,
+  and after the sync from the other device too.
+- [ ] Get it back, as you would after a mistake. The first line finds the commit that deleted it, and the second takes
+  the file from the one before that:
+
+  ```sh
+  source ~/passkmp-test/env-d && other pull -q --ff-only origin HEAD &&
+  gone="$(other rev-list -1 HEAD -- work/made.example.gpg)" &&
+  other checkout "$gone^" -- work/made.example.gpg && send 'Bring it back' && show work/made.example
+  ```
+
+  It prints the password in your editor again, and the app has the entry after a sync.
+
+### D6. A conflict
+
+- [ ] Have both devices change the same entry. In the app, unlock `work/mail`, choose **Edit**, and type the password
+  `test-mine-8`. Choose **Forget PIN** in the tray's menu, so that the app doesn't sync by itself, and then **Save**.
+  The window says "1 commit not pushed yet". Then, as the other device:
+
+  ```sh
+  source ~/passkmp-test/env-d && other pull -q --ff-only origin HEAD &&
+  printf 'test-theirs-9\nlogin: alice\n' | put work/mail && send 'Change it here too'
+  ```
+
+- [ ] Choose **Sync now**. It says "Sync stopped: 1 conflict". Until you have chosen, each device has its own version,
+  and nothing is lost.
+- [ ] Choose **Choose which to keep**. Nothing is chosen from the start. Choose **Show** under each side, and **Show**
+  next to the password: **This device** has `test-mine-8`, and **Other device** has `test-theirs-9`.
+  - *If they are the other way around:* stop, and report it. You would throw away the wrong one.
+- [ ] Choose **Other device**, and **Keep the chosen versions**. After the sync, `show work/mail` prints
+  `test-theirs-9`.
+- [ ] **The version that you didn't keep is still in the history.** One of the versions that this prints is
+  `test-mine-8`:
+
+  ```sh
+  source ~/passkmp-test/env-d && show work/mail && versions work/mail
+  ```
+
+- [ ] Do it all once more, with other passwords, and keep **This device**. `show` prints the one that you typed in the
+  app.
+
+### D7. Files that something else has changed
+
+- [ ] Delete one file in the app's own clone, and add another:
+
+  ```sh
+  rm ~/passkmp-test/app/store/work/mail.gpg && echo test > ~/passkmp-test/app/store/personal/notes.txt
+  ```
+
+- [ ] Choose **Sync now**. The main window names both, and nothing is synced. Choose **Put the files back**, and then
+  the same in the question. It syncs, and says that 1 file was moved, where to, and that 1 was put back.
+- [ ] `work/mail` can be copied again, and the added file wasn't deleted, only moved. This prints where it is:
+
+  ```sh
+  find ~/passkmp-test/app/set-aside -type f
+  ```
+
+### D8. Repairing an entry, and other people's keys
+
+Old versions of gpg could write entries without protection against tampering. Your real store may have some. The app
+doesn't open those before you have looked at them.
+
+- [ ] Make one, and choose **Sync now**. gpg warns that this is dangerous, which is the point here.
+
+  ```sh
+  source ~/passkmp-test/env-d && other pull -q --ff-only origin HEAD &&
+  printf 'test-old-10\nlogin: alice\n' | gpg --batch --yes --rfc2440 --trust-model always -r "$KEY" \
+      -o ~/passkmp-test/other/personal/old.example.gpg -e && send 'Add an old entry'
+  ```
+
+- [ ] Copy it with the popup. Nothing is copied: it says that the entry isn't protected, and where to repair it.
+- [ ] In **Settings**, choose **Store health**. `personal/old.example` is under **Not protected**. Choose **Check**
+  beside it, and **Show**. The password is `test-old-10` and the login `alice`. Choose **It looks right**.
+  - With a real entry, **Skip** it if anything looks wrong. Someone may have changed it.
+- [ ] After the sync, `source ~/passkmp-test/env-d && show personal/old.example` prints the same, without a warning. The
+  popup copies it.
+
+Next, a key of somebody else. Whoever has a key that you trust can read what you save afterwards.
+
+- [ ] Make a friend with a gpg of their own, and add them to `.gpg-id` without their key:
+
+  ```sh
+  source ~/passkmp-test/env-d && mkdir -m 700 ~/passkmp-test/friend &&
+  GNUPGHOME=~/passkmp-test/friend gpg --batch --passphrase '' --quick-gen-key 'pass-kmp test <friend@example.invalid>' \
+      default default never &&
+  GNUPGHOME=~/passkmp-test/friend gpg --armor --export friend@example.invalid > ~/passkmp-test/friend.asc &&
+  other pull -q --ff-only origin HEAD && echo friend@example.invalid >> ~/passkmp-test/other/.gpg-id && send 'Add a friend'
+  ```
+
+- [ ] Choose **Sync now**. The main window says that the store has no key for `friend@example.invalid`. Making a new
+  entry fails, and says why, rather than leaving the friend out.
+- [ ] Choose **Import key…**. The system's own file dialog opens. Cancel it: nothing has changed. Choose **Import key…**
+  again, and `friend.asc` in `~/passkmp-test`. The question has the fingerprint that this prints:
+
+  ```sh
+  GNUPGHOME=~/passkmp-test/friend gpg --fingerprint friend@example.invalid
+  ```
+
+  Enter does nothing. Choose **Trust this key**. The warning is gone.
+- [ ] Make the entry `personal/shared.example` with the password `test-shared-11`. After the sync, both of you can read
+  it. The second line is the friend, who needs no YubiKey:
+
+  ```sh
+  source ~/passkmp-test/env-d && show personal/shared.example
+  GNUPGHOME=~/passkmp-test/friend gpg -qd ~/passkmp-test/other/personal/shared.example.gpg
+  ```
+
+- [ ] Take the friend out again, and choose **Sync now**:
+
+  ```sh
+  source ~/passkmp-test/env-d && other pull -q --ff-only origin HEAD &&
+  sed -i '/^friend@/d' ~/passkmp-test/other/.gpg-id && send 'Remove the friend'
+  ```
+
+  **Store health** now has `personal/shared.example` under **For other recipients**, as the friend can still read it.
+  Edit it, give it another password, and save: then it is no longer there, and the friend can't read the new one. The
+  old password is in the history, and the friend can always read that. So with a real one, change the password at the
+  site too.
+- [ ] **Take back the trust in the friend's key.** The app has no button for that, but two files. Quit the app first, as
+  it would write its own version over yours. This prints the friend's fingerprint, and where it is:
+
+  ```sh
+  source ~/passkmp-test/env-d &&
+  friend="$(gpg --with-colons --show-keys ~/passkmp-test/friend.asc | awk -F: '/^fpr:/ {print $10; exit}')" &&
+  grep -n "$friend" "$PASSKMP_HOME/settings.json"; ls "$PASSKMP_HOME/keys/$friend.asc"
+  ```
+
+  1. In `settings.json`, delete that line from the list `trustedKeys`. If it was the last one in the list, also delete
+     the comma at the end of the line before it. **This is what takes back the trust.**
+  2. Delete the file in `keys`, so that the app doesn't have the key either.
+
+  `python3 -m json.tool ~/passkmp-test/app/settings.json` prints the file if it is still in order. Start the app: the
+  friend's fingerprint isn't under **Trusted keys** in the settings, and yours is.
+  - *If the app says that it can't use its file:* probably a comma is wrong. The app changes nothing until it is right.
+  - For your real store, the files are in `~/.local/share/passkmp`. A key in `.gpg-identities/` in the store isn't
+    trusted because it is there, so only `settings.json` counts for that.
+- [ ] Stop the friend's gpg: `GNUPGHOME=~/passkmp-test/friend gpgconf --kill gpg-agent`.
+
+### D9. The package, and the end of the test
+
+The package is for Debian and Ubuntu. It installs to `/usr`, and leaves `~/.local` alone. If you don't want it, skip to
+the last two boxes.
+
+- [ ] Quit the app. Build the package, and look at what is in it. Every path but the first, `./`, starts with `./usr/`.
+
+  ```sh
+  scripts/package-deb.sh ~/passkmp-test/package
+  dpkg-deb -c ~/passkmp-test/package/passkmp_*.deb | less
+  ```
+
+- [ ] Install it, and start it **from the terminal, with the test's settings**:
+
+  ```sh
+  sudo apt install ~/passkmp-test/package/passkmp_*.deb
+  source ~/passkmp-test/env && /usr/bin/passkmp
+  ```
+
+  It opens with the entries of the test, and copies one. **Don't start it from the desktop's menu yet**, as it would use
+  your real setup there. But look at its icon in the menu.
+- [ ] Quit it. Keep it if you want to use it in D10 rather than `~/.local`. Otherwise run `sudo apt remove passkmp`, and
+  `which passkmp` no longer prints `/usr/bin/passkmp`.
+- [ ] No password is in the app's files, also none that was only typed. This prints nothing:
+
+  ```sh
+  grep -rlaE 'test-(password|draft|mine|theirs|old|shared)' ~/passkmp-test/app
+  ```
+
+- [ ] Look back: is every box in D1 to D8 ticked? If so, clean up as in A11. Then close both terminals.
+  - *If not:* keep `~/passkmp-test`, and don't go on to your real store.
+
+### D10. Your real store: a backup, and one entry
+
+- [ ] Unplug the test YubiKey, and plug in your real one. Open a **new** terminal. `echo "$PASSKMP_HOME$GNUPGHOME"`
+  prints an empty line.
+- [ ] Have `pass` push and fetch what there is, so that everything is at the git host. The last command prints nothing:
+
+  ```sh
+  pass git pull && pass git push && pass git status --short
+  ```
+
+- [ ] **Make a backup of the whole store, with its history.** Nothing in this test changes it, nor does the app.
+
+  ```sh
+  git clone --mirror "$(pass git remote get-url origin)" ~/pass-backup.git &&
+  git -C ~/pass-backup.git fsck && git -C ~/pass-backup.git log -1 --format=%H && pass git log -1 --format=%H
+  ```
+
+  The last two lines are the same. If they aren't, or if there is an error, stop: you don't have a backup.
+- [ ] See that you can get a password out of it. Use the name of any entry:
+
+  ```sh
+  git -C ~/pass-backup.git show HEAD:NAME.gpg | gpg -d
+  ```
+
+- [ ] Quit the app if it runs, and install this version. With the package from D9 you can skip this, but then follow the
+  README for removing the one in `~/.local`. If you haven't set up the app for your real store yet, do B1 and B2 first.
+
+  ```sh
+  scripts/install-local.sh
+  ```
+
+- [ ] Start it, choose **Sync now**, and make **one entry for this test**, `passkmp-test/one.example`, with a generated
+  password. Copy it to a text editor before you save. After the sync, `pass` has exactly the same:
+
+  ```sh
+  pass git pull && pass show passkmp-test/one.example
+  ```
+
+  - *If it differs, or `pass` can't read it:* stop using the app for changes, and report it. Nothing else was changed.
+- [ ] Edit it, and look again with the same command. Then rename it to `passkmp-test/two.example`, and look at that.
+  Then change it with `pass edit passkmp-test/two.example`, run `pass git push`, and sync the app: it has the change.
+- [ ] Delete it in the app. **Now the store is what it was before.** The first line lists the changes since the backup:
+  those of this test, and any that you have made yourself meanwhile. The second lists the files that differ from the
+  backup. That is nothing, or only those that you have changed yourself:
+
+  ```sh
+  git -C ~/.local/share/passkmp/store log --oneline "$(git -C ~/pass-backup.git rev-parse HEAD)..HEAD"
+  git -C ~/.local/share/passkmp/store diff --stat "$(git -C ~/pass-backup.git rev-parse HEAD)" HEAD
+  ```
+
+  - *If it has an entry that you didn't touch:* quit the app, and don't delete anything. Report the names of the files.
+    Your backup and the history have the entry as it was.
+
+### D11. Your real store: day to day
+
+- [ ] Open **Store health**. It only reads, until you accept an entry. If it lists some that aren't protected, begin
+  with **one that you could do without**: compare what it shows with what you know, accept it, and run `pass git pull`
+  and `pass show` for it. Do the others when that went well.
+- [ ] When you change a password at a site, **save it in the app before you leave the site's page**, and log in with the
+  saved one before you close it. Do that at least for the first week.
+- [ ] After some days, with changes from both `pass` and the app, `pass git log -20` has each change once, and no entry
+  is missing from `pass ls`.
+- [ ] Only outside Sway: in **Settings**, turn on **Start at login**, and log out and in. The icon is there, and no
+  window. Turn it off, and log out and in: it isn't there. With the package, start the app from the desktop's menu once.
+- [ ] Keep `~/pass-backup.git` until you trust the app. An old version of an entry is in the history too. This prints
+  one from before its last change, or its deletion:
+
+  ```sh
+  name=NAME
+  last="$(pass git rev-list -1 HEAD -- "$name.gpg")" && pass git show "$last^:$name.gpg" | gpg -d
+  ```
+
+### D12. macOS
+
+**None of this has ever run on a Mac.** Do it with the test YubiKey and the test repository. It replaces the points in
+part C about the shortcut and sleep. The rest of part C still holds, so do that first.
+
+- [ ] With another program in front, ⌥⌘P opens the popup, and it takes typing at once. Change the hotkey in the
+  settings: only the new one works. Leave it empty: none does.
+- [ ] Choose a hotkey that another program has. Note which happens: the settings say that it doesn't work, or it opens
+  the popup and the other program no longer gets it. In the second case, quit the app: the other program gets it again.
+- [ ] Have the PIN remembered and an entry unlocked, lock the screen, and wait until the display is off. The PIN is
+  forgotten, and the entry is locked. The same goes for the computer's sleep, and for switching to another user. If the
+  display stays on, the PIN is expected to stay.
+- [ ] Do D2 and D3, with ⌘ in place of Ctrl. Compare each password with what gpg shows on the Linux computer.
+- [ ] Quit the app, and run `scripts/package-macos.sh ~/passkmp-test/package`. Open the disk image that it made, and
+  drag the app to Applications. As it isn't signed, macOS may refuse to open it. Allow it in System Settings, under
+  Privacy & Security. Start it with the test's settings:
+
+  ```sh
+  PASSKMP_HOME=~/passkmp-test/app /Applications/passkmp-app.app/Contents/MacOS/passkmp-app
+  ```
+
+- [ ] In that app, turn on **Start at login**, and log out and in: the icon is in the menu bar, and there is no window.
+  The app uses its ordinary directory then, so it isn't set up. Turn it off there, and log out and in: it doesn't start.
+
+### D13. Windows
+
+**None of this has ever run on Windows**, so expect to find faults. Use the test YubiKey and the test repository. You
+need a JDK 25, with `JAVA_HOME` set to it, and the WiX Toolset.
+
+- [ ] In PowerShell, from the root of this repository, build the installer and run it. It needs no administrator.
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 "$HOME\passkmp-test\package"
+  Start-Process (Get-Item "$HOME\passkmp-test\package\passkmp-*.msi").FullName
+  ```
+
+  - *If the script fails at once:* note what PowerShell says. It has never even been read by one.
+- [ ] Find where it was installed, probably `%LOCALAPPDATA%\passkmp`, and start it with the test's settings:
+
+  ```powershell
+  $env:PASSKMP_HOME = "$HOME\passkmp-test\app"
+  & "$env:LOCALAPPDATA\passkmp\passkmp.exe"
+  ```
+
+  The setup works as in A3, and the icon is in the notification area.
+- [ ] Copy a password, and paste it. After 45 seconds it is gone. Press Win+V: the clipboard history hasn't kept it.
+  Whether that works isn't known.
+- [ ] With another program in front, Ctrl+Alt+P opens the popup, and it takes typing at once. Note it if you have to
+  click it first. Change the hotkey in the settings: only the new one works. Leave it empty: none does.
+- [ ] Choose a hotkey that another program has. The settings say that it doesn't work, and the other program still gets
+  it.
+- [ ] Have the PIN remembered and an entry unlocked, and press Win+L. After you log in again, the PIN is forgotten and
+  the entry is locked. The same goes for the computer's sleep.
+- [ ] Do D2 and D3. Compare each password with what gpg shows on the Linux computer.
+- [ ] Turn on **Start at login**, and log out and in: the app runs without a window. It isn't set up then, as it uses
+  its ordinary directory. Turn it off, and log out and in: it doesn't start. If you can, do this too as a user whose
+  name has a letter such as ø: the switch still shows that it is on when the settings are opened again.
+- [ ] Remove the app in Windows' settings. `$HOME\passkmp-test` is still there.
+  - **Don't set it up for your real store before you have looked at this:** the app's ordinary directory is also
+    `%LOCALAPPDATA%\passkmp`, where it is probably installed. Put a file there, remove the app, and see whether the file
+    is still there. Everything of the store is at the git host in any case.

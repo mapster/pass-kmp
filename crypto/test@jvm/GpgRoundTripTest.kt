@@ -1,24 +1,37 @@
 package no.rosbach.pass.crypto
 
+import kotlinx.coroutines.runBlocking
+import no.rosbach.pass.cardsim.SimCardConnector
+import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKey
 import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.cardsim.encryptUnprotected
+import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.PassService
+import no.rosbach.pass.core.PasswordStore
 import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.errors.RecipientExpired
+import no.rosbach.pass.core.sync.PlainFiles
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.keys.PublicKeyring
+import no.rosbach.pass.crypto.pin.Pin
+import no.rosbach.pass.crypto.pin.PinProvider
+import no.rosbach.pass.crypto.pin.PinRequest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.readText
 import kotlin.io.path.writeBytes
+import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -27,7 +40,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 
-/** gpg decrypts what [PassEncryptor] writes. Runs gpg in a temporary `GNUPGHOME`, never the user's own. */
+/** gpg decrypts what the app writes. Runs gpg in a temporary `GNUPGHOME`, never the user's own. */
 @Tag("gpg")
 class GpgRoundTripTest {
     private val plaintext =
@@ -75,6 +88,44 @@ class GpgRoundTripTest {
         val message = encryptor.encrypt(plaintext, recipients, acceptedExpired = setOf(expired.keyId)).throwIfError()
 
         assertContentEquals(plaintext.bytes, gpgDecrypt(message))
+    }
+
+    @Test
+    fun `gpg reads an entry that was edited and one that was repaired`() = runBlocking {
+        val key = TestKeys.rsa()
+        importSecretKey(key)
+        val store = PasswordStore(Files.createDirectory(gnupgHome.resolve("store")))
+        store.root.resolve(".gpg-id").writeText("${key.recipient}\n")
+        val pin = object : PinProvider {
+            override suspend fun requestPin(request: PinRequest) = Pin("123456".toCharArray())
+        }
+        val card = CardSession(SimCardConnector(SoftwareOpenPgpCard(key)), pin)
+        val crypto = PassCrypto(PublicKeyring.of(key.publicRing), setOf(key.primaryFingerprint), card)
+        val service = PassService(store, crypto, PlainFiles(store))
+        val [edited, repaired] = listOf("personal/example.com", "work/old").map { EntryName.parse(it).throwIfError() }
+        // As gpg writes it, and with bytes that aren't text, which must stay as they are.
+        val kept = "\nurl: https://example.com\r\n\n".encodeToByteArray() + byteArrayOf(-1, 0, -2)
+        val before = "old\nlogin: alice".encodeToByteArray() + kept
+        store.write(edited, Ciphertext(gpgEncrypt(key, before))).throwIfError()
+        store.write(repaired, Ciphertext(listOf(key).encryptUnprotected(before))).throwIfError()
+
+        val opened = service.open(edited).throwIfError()
+        val changed = opened.entry.withPassword("nytt-pässwörd".toCharArray()).withLogin("bob")
+        service.edit(edited, changed, opened.version).throwIfError()
+        val unprotected = service.open(repaired, allowUnprotected = true).throwIfError()
+        assertTrue(unprotected.lacksProtection)
+        service.repair(repaired, unprotected.entry, unprotected.version).throwIfError()
+
+        val expected = "nytt-pässwörd\nlogin: bob".encodeToByteArray() + kept
+        assertContentEquals(expected, gpgDecrypt(store.read(edited).throwIfError()))
+        assertContentEquals(before, gpgDecrypt(store.read(repaired).throwIfError()))
+        assertEquals(emptyList(), service.scanIntegrity().throwIfError().unprotected)
+    }
+
+    private fun gpgEncrypt(key: TestKey, content: ByteArray): ByteArray {
+        val file = gnupgHome.resolve("plaintext").apply { writeBytes(content) }
+        val recipient = key.primaryFingerprint.hex
+        return gpg("--trust-model", "always", "--recipient", recipient, "--output", "-", "--encrypt", file.toString())
     }
 
     private fun encryptor(key: TestKey) =

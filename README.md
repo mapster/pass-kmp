@@ -13,9 +13,20 @@ On **Linux**, with Sway in mind:
   login, and Ctrl+Enter the URL.
 - The clipboard is emptied after 45 seconds, when the computer sleeps or logind locks the session, and when the app quits.
 - A main window to look through the store, unlock an entry, and change the settings.
+- Adding, editing, renaming and deleting entries, with a password generator. Every change is a commit of its own, as
+  `pass` makes them, so earlier versions stay in the git history. An entry that was changed elsewhere since you opened
+  it isn't replaced without asking.
+- When two devices have changed the same entry, you look at both versions and choose which to keep. The other one stays
+  in the history.
+- Store health, in the settings, finds entries that aren't protected against tampering, and repairs them once you have
+  looked at them. It also finds those that are encrypted to others than `.gpg-id` says.
+- Importing the public key of somebody that the store is shared with, and trusting it. New passwords are only encrypted
+  to keys that you have trusted.
 - A setup that clones the store over SSH with the YubiKey's authentication key, and asks which keys to trust.
-- Sync with the git host, in the background when the PIN is remembered, or when you ask for it. Only the app's own copy of
-  the store is synced.
+- Sync with the git host, in the background when the PIN is remembered, or when you ask for it. Only the app's own copy
+  of the store is synced. If something else has changed files there, a sync does nothing, and says so. The app can put
+  them back, and moves what was changed to a folder beside the store. Commits that you make there yourself with git are
+  pushed.
 - The PIN is remembered for 15 minutes without use. When the computer sleeps, or logind locks the session, it is forgotten,
   and whatever the app is doing for you ends: PIN prompts, copies and unlocked entries.
 - A tray icon, and warnings before a key expires.
@@ -24,14 +35,15 @@ The YubiKey must have RSA keys for encryption and authentication in its OpenPGP 
 
 ## What doesn't, yet
 
-- **Adding, changing or deleting entries.** The app only reads the store, so use `pass` for that. This version never commits
-  a change to a file. If something else changes files in the app's own copy, a sync does nothing, and says so. Commits
-  that you make there yourself with git are pushed.
-- Resolving conflicts, and generating passwords.
+- **It is new, and changes to a store have only been tried with simulated YubiKeys, and by automated tests.** Before you
+  use it for your real store, make a backup, and go through part D of the [manual test](./docs/manual-test-desktop.md).
+- Taking back the trust in a key. That takes two files, which the manual test names under D8.
+- Encrypting a whole folder again when its `.gpg-id` changes. Each entry follows when you edit it.
+- Rules for generated passwords for each site.
 - **macOS and Windows are untested.** The code for them is there, but has never run on either. That goes for the hotkey, and
   for forgetting the PIN, too. See [below](#macos-and-windows).
 - The Android app is only an empty window.
-- One-time passwords, and keys that aren't RSA.
+- One-time passwords, and YubiKeys whose keys aren't RSA.
 - `swaylock` alone doesn't make the app forget the PIN. `loginctl lock-session` does.
 - **Clipboard managers under Sway keep the passwords that you copy** in their history. The app marks them as secret, but
   Sway doesn't pass that on. `pgrep -af 'wl-paste|cliphist|clipman'` shows whether one runs: look for `wl-paste --watch`,

@@ -33,6 +33,10 @@ in `ui` takes about 20 seconds. Only have one such app running, since the MCP se
 `--jvm-args=-Dsun.security.smartcardio.library=/nonexistent`, which keeps it from finding a card. When it ends, it
 locks the card if that has accepted a PIN from it.
 
+`scripts/package-deb.sh <directory>` only builds a package. Give it a temp directory, and never install what it makes:
+unpack it with `dpkg-deb -x`. `package-macos.sh`, `package-windows.ps1`, and all code for macOS and Windows, have never
+run.
+
 `scripts/install-local.sh` installs to `~/.local` when it gets no argument. Always give it a temp directory. An app
 installed by it takes the option above from the environment, as
 `JAVA_TOOL_OPTIONS=-Dsun.security.smartcardio.library=/nonexistent`.
@@ -63,9 +67,18 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
 - Tests that open a window carry `@Tag("sway")` and `assumeTrue(System.getenv("PASSKMP_UI_SESSION") == "1")`. Run them
   with `scripts/ui-session.sh ./kotlin test -p jvm -m <module> --include-tag sway`, which sets it. All of those in
   `desktopApp` need `UI_SESSION_TIMEOUT=240`. `DesktopEndToEndTest` is the whole app, from setup to quitting.
+- In those, `xdotool` types only ASCII reliably. After closing a window, wait until it is gone before asking for it again.
 - What needs a real YubiKey, or a person, is in `docs/manual-test-desktop.md`. The owner does it, never an agent.
 - Never use a real key or store in tests, fixtures or docs. Use test keys with
   `uid "pass-kmp test <test@example.invalid>"` and example entry names (`personal/example.com`).
+
+## Changing a store
+
+- Every change goes through `PassService`, and in the apps through `StoreSync`, which has the mutex that syncs use too.
+- `StoreHistory.Scope.change` makes the commit first, and the files follow. So after a `GitIoFailure` the change **was
+  made**. Nothing ever commits what happens to be in the working tree.
+- A change to an entry that exists takes the `EntryVersion` that the user saw.
+- Secrets never go to a file, a log or a notification. `DesktopEndToEndTest` searches all of them: add new ones there.
 
 ## Kotlin style & errors
 

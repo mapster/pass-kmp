@@ -43,7 +43,11 @@ import no.rosbach.pass.ipc.Command
 import no.rosbach.pass.ipc.sendCommand
 import no.rosbach.pass.tray.AppTray
 import no.rosbach.pass.tray.TrayAction
+import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.lib.ObjectId
+import org.eclipse.jgit.revwalk.ObjectWalk
+import org.eclipse.jgit.revwalk.RevWalk
+import java.io.ByteArrayOutputStream
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -56,7 +60,7 @@ import kotlin.test.assertTrue
 /** The app in [directory], which stays as it is until a function here changes it. Its simulated card has [pin]. */
 internal class DesktopFixture(
     directory: Path,
-    pin: String,
+    private val pin: String,
     private val clipboard: () -> DesktopClipboard,
 ) : AutoCloseable {
     /** With the PIN 123456. */
@@ -164,6 +168,39 @@ internal class DesktopFixture(
             *entries.map { [name, content] -> RemoteFile("$name.gpg", encrypt(content).bytes) }.toTypedArray(),
             *files,
         )
+
+    /** What another device with the same key reads in the entry [name], once it has the last push. Null without one. */
+    fun pushed(name: String): String? {
+        val repository = checkNotNull(server).repository
+        val file = repository.resolve("main:$name.gpg") ?: return null
+        val provider = object : PinProvider {
+            override suspend fun requestPin(request: PinRequest) = Pin(pin.toCharArray())
+        }
+        // A card of its own, so that nothing depends on what the app has done with the other.
+        val session = CardSession(SimCardConnector(SoftwareOpenPgpCard(testKey, pin)), provider)
+        val crypto = PassCrypto(PublicKeyring.of(testKey.publicRing), setOf(testKey.primaryFingerprint), session)
+        val content = Ciphertext(repository.open(file).bytes)
+        return runBlocking { crypto.decrypt(content) }.throwIfError().use { it.bytes.decodeToString() }
+    }
+
+    /** Whether [commit] is in the history of the server. */
+    fun isPushed(commit: ObjectId): Boolean {
+        val repository = checkNotNull(server).repository
+        return RevWalk(repository).use { walk ->
+            walk.isMergedInto(walk.parseCommit(commit), walk.parseCommit(repository.resolve("main")))
+        }
+    }
+
+    /** Everything in the history of the app's clone, one after another. Git compresses it in the files. */
+    fun historyBytes(): ByteArray = Git.open(paths.store.toFile()).use { git ->
+        val objects = ByteArrayOutputStream()
+        ObjectWalk(git.repository).use { walk ->
+            for (ref in git.repository.refDatabase.refs) walk.markStart(walk.parseAny(ref.objectId))
+            generateSequence { walk.next() }.forEach { objects.writeBytes(walk.objectReader.open(it).bytes) }
+            generateSequence { walk.nextObject() }.forEach { objects.writeBytes(walk.objectReader.open(it).bytes) }
+        }
+        objects.toByteArray()
+    }
 
     /** Makes a store that is a clone from a new server, which the app only knows if it [isHostKnown]. */
     fun setUpClone(isHostKnown: Boolean) {
