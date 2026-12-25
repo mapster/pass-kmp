@@ -446,9 +446,12 @@ password. Then write down which step it was, and what the window said.
 
 ### D1. Preparations
 
+- [ ] If you have set up the app for your real store, quit it from the tray. Otherwise there are two icons that look the
+  same, and both use the YubiKey that is plugged in. It isn't started again until you use its own shortcut.
 - [ ] You need what A1 to A3 made: `~/passkmp-test`, with two entries in the app. If A11 has removed it, do A1 to A3
-  again. Only the test YubiKey is plugged in.
-- [ ] Quit the app from the tray. Install this version to the test directory, from the root of this repository, and
+  again, from this version of the repository. Also give the popup its key again, with the first point of A4, as that is
+  gone too. Use that key for the popup in this part, not the one for your real store. Only the test YubiKey is plugged in.
+- [ ] Quit the test's app from the tray. If you didn't just install this version in A1, install this version to the test directory, from the root of this repository, and
   start it in the terminal for the app:
 
   ```sh
