@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=passkmp
+GenericName=Password Manager
+Comment=Find and copy passwords from a pass store with a YubiKey
+Exec=passkmp
+Icon=passkmp
+Terminal=false
+Categories=Utility;
+Keywords=password;pass;yubikey;
+StartupWMClass=no-rosbach-pass-MainKt
+Actions=quick;
+
+[Desktop Action quick]
+Name=Search
+Exec=passkmp --quick

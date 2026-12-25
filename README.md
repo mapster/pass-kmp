@@ -65,10 +65,21 @@ long as the app runs. Otherwise it returns at once. The app stays running when i
 If it says that gpg is holding your YubiKey, run `gpgconf --kill scdaemon`. To let both use it, put `disable-ccid` and
 `pcsc-shared` in `~/.gnupg/scdaemon.conf`, each on a line of its own.
 
-To remove the app, quit it and run `rm -r ~/.local/lib/passkmp ~/.local/bin/passkmp`. That leaves its files in
-`~/.local/share/passkmp`.
+To remove that installation, quit the app and run `rm -r ~/.local/lib/passkmp ~/.local/bin/passkmp`. That leaves its
+files in `~/.local/share/passkmp`.
 
 On macOS the script installs the app without the `passkmp` command.
+
+### A package
+
+`scripts/package-deb.sh <directory>` builds a Debian package instead, and puts it in that directory. It is for x86_64,
+and for the release of Debian or Ubuntu that it is built on, or a later one. Install it with
+`sudo apt install <directory>/passkmp_*.deb`, with a `./` in front if the directory is a relative one. The app is then in
+the menu of the desktop too. `sudo apt remove passkmp` removes it. If the app is in `~/.local` as well, remove it there
+first, as that `passkmp` may be the one that starts.
+
+**The packages are for your own computers.** The project has no licence yet, and [packaging/copyright](./packaging/copyright)
+lists what the packages contain from others, which has conditions for passing it on.
 
 ### macOS and Windows
 
@@ -83,6 +94,9 @@ None of this has ever run there.
   another user. Otherwise, use Forget PIN.
 - The settings have a switch for starting at login. It doesn't know about it when you turn that off in the settings of the
   system.
+- `scripts/package-macos.sh <directory>` should build a disk image, and `scripts\package-windows.ps1 <directory>` an
+  installer for one user, which needs a JDK 25 and the WiX Toolset. Their first lines say more. Neither package is signed,
+  so both systems warn about them.
 
 ## Development
 
@@ -100,6 +114,8 @@ The project is built with the [Kotlin Toolchain](https://kotlin-toolchain.org/la
 The `kotlin` (macOS/Linux) and `kotlin.bat` (Windows) scripts in the project root are self-bootstrapping wrappers for
 the Kotlin Toolchain: they download the pinned toolchain version on first use, so no separate installation is required.
 Build the whole project with `./kotlin build`.
+
+The version of the packages is in [packaging/version](./packaging/version).
 
 ### Running
 

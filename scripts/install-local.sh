@@ -8,7 +8,7 @@
 # is given. An installation that this script made is replaced, once the new one is complete. If anything else is there,
 # nothing is changed.
 #
-# It uses the JDK 25 in JAVA_HOME, or else the one that the Kotlin Toolchain has downloaded for the build.
+# scripts/build-image.sh builds the app, and says which JDK it uses.
 #
 # On macOS it installs the app without the command, which is for Linux only. That part has never been tried.
 
@@ -30,11 +30,9 @@ os="$(uname -s)"
 case "$os" in
     Linux)
         [[ "$(uname -m)" == x86_64 ]] || fail "On Linux, the passkmp command is only built for x86_64"
-        caches="${XDG_CACHE_HOME:-$HOME/.cache}"
         launcher="$lib/bin/passkmp-app"
         ;;
     Darwin)
-        caches="$HOME/Library/Caches"
         launcher="$lib/passkmp-app.app/Contents/MacOS/passkmp-app"
         ;;
     *) fail "This is only for Linux and macOS" ;;
@@ -78,84 +76,40 @@ check_target
 
 # --- Build ---
 
-cache="$caches/JetBrains/Kotlin"
-toolchain() {
-    # With the cache given, it is certain where the JDK is.
-    (cd "$root" && ./kotlin --shared-cache-dir="$cache" "$@")
-}
-toolchain package -m desktopApp -f executable-jar
-jar="$root/build/tasks/_desktopApp_executableJarJvm/desktopApp-jvm-executable.jar"
-[[ -f "$jar" ]] || fail "The build didn't make $jar"
-if [[ "$os" == Linux ]]; then
-    # Not `build`, which would link the tests too, and that takes longer than all the rest.
-    toolchain task :quick:linkLinuxX64Release
-    client="$root/build/tasks/_quick_linkLinuxX64Release/quick.kexe"
-    [[ -f "$client" ]] || fail "The build didn't make $client"
-fi
-
-is_jdk_25() {
-    [[ -x "$1/bin/jpackage" && -f "$1/release" ]] && grep -Eq '^JAVA_VERSION="25[".]' "$1/release"
-}
-
-find_jdk() {
-    local home
-    if [[ -n "${JAVA_HOME:-}" ]] && is_jdk_25 "$JAVA_HOME"; then
-        echo "$JAVA_HOME"
-        return
-    fi
-    # The build above has downloaded it, if it wasn't there. The newest one, with its version in front to sort by.
-    home="$(
-        for home in "$cache"/extract.cache/*/* "$cache"/extract.cache/*/*/Contents/Home; do
-            # The one from JetBrains is for hot reload.
-            if is_jdk_25 "$home" && ! grep -q '^IMPLEMENTOR="JetBrains' "$home/release"; then
-                echo "$(sed -n 's/^JAVA_VERSION="\(.*\)"$/\1/p' "$home/release") $home"
-            fi
-        done | sort -V | tail -n 1
-    )"
-    [[ -n "$home" ]] || return 1
-    echo "${home#* }"
-}
-jdk="$(find_jdk)" || fail "Found no JDK 25 with jpackage, neither in JAVA_HOME nor in $cache/extract.cache.
-Set JAVA_HOME to one."
-
-# --- Put it together ---
-
+built=
 staging=
 new_bin=
 cleanup() {
     [[ -z "$new_bin" ]] || rm -f -- "$new_bin"
     [[ -z "$staging" ]] || rm -rf -- "$staging"
+    [[ -z "$built" ]] || rm -rf -- "$built"
 }
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+mkdir -p -- "$root/build"
+built="$(mktemp -d "$root/build/install-local.XXXXXXXXXX")"
+"$root/scripts/build-image.sh" "$built"
+
+# --- Put it next to where it goes ---
+
 mkdir -p -- "$prefix/lib" "$prefix/bin"
-# Next to where it goes, so that moving it there only changes its name.
+# So that moving it to its place only changes its name.
 staging="$(mktemp -d "$prefix/lib/.passkmp.XXXXXXXXXX")"
-mkdir -- "$staging/unpacked" "$staging/image"
-# The executable jar has the classes and resources of desktopApp twice: as they are, and in its own jar among the
-# libraries. Logback complains about its configuration then. So this takes the libraries, which are all of the app.
-(cd "$staging/unpacked" && "$jdk/bin/jar" --extract --file "$jar" BOOT-INF/lib)
-
-# What jdeps finds for the app and its libraries, and what they only look up by name. Without java.rmi, there is no SSH.
-modules=java.base,java.desktop,java.smartcardio,java.naming,java.logging,java.management,java.xml,java.rmi
-modules+=,jdk.unsupported,jdk.crypto.ec,jdk.security.auth
-"$jdk/bin/jpackage" --type app-image --name passkmp-app \
-    --input "$staging/unpacked/BOOT-INF/lib" --main-jar desktopApp-jvm.jar --main-class no.rosbach.pass.MainKt \
-    --dest "$staging/image" --temp "$staging/temp" \
-    --add-modules "$modules" --java-options --enable-native-access=ALL-UNNAMED
-
+mkdir -- "$staging/new"
 if [[ "$os" == Linux ]]; then
-    new="$staging/image/passkmp-app"
+    mv -- "$built/passkmp-app" "$staging/new/"
+    new="$staging/new/passkmp-app"
     new_bin="$(mktemp "$prefix/bin/.passkmp.XXXXXXXXXX")"
-    cp -- "$client" "$new_bin"
+    cp -- "$built/passkmp" "$new_bin"
     chmod 755 "$new_bin"
     checksum "$new_bin" > "$new/$marker"
     if is_there "$bin"; then checksum "$bin" >> "$new/$marker"; fi
 else
-    new="$staging/image"
+    mv -- "$built/passkmp-app.app" "$staging/new/"
+    new="$staging/new"
     : > "$new/$marker"
 fi
 
