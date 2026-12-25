@@ -81,7 +81,6 @@ class ConflictResolutionTest {
 
     /** Commits [changes] on this device. Null deletes the file, and the directories that leaves empty. */
     private suspend fun TestDevice.change(vararg changes: Pair<String, String?>) = store.exclusive {
-        // First on disk, as the app refuses to put a file where a directory is, or the other way around.
         for ([path, content] in changes) {
             if (content != null) {
                 write(path, content)
@@ -93,8 +92,8 @@ class ConflictResolutionTest {
                 .takeWhile { parent -> Files.list(parent).use { it.count() } == 0L }
                 .forEach { it.deleteExisting() }
         }
-        commitWritten(target, "Change files")
-    }.throwIfError()
+        commitWithGit(target, "Change files") // the app itself doesn't put a file in the place of a directory
+    }
 
     /** Commits [changes] on the server. */
     private suspend fun pushed(vararg changes: Pair<String, String?>) {

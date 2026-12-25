@@ -33,6 +33,8 @@ import org.eclipse.jgit.treewalk.NameConflictTreeWalk
 import org.eclipse.jgit.treewalk.TreeWalk
 import org.eclipse.jgit.util.SystemReader
 import java.io.IOException
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
@@ -442,7 +444,7 @@ internal fun unrepresentableNames(
         try {
             checker.checkPath(path)
             val _ = root.resolve(path)
-            true
+            path.split('/').none { isTooLong(root, it) }
         } catch (_: CorruptObjectException) {
             false
         } catch (_: InvalidPathException) {
@@ -457,6 +459,22 @@ internal fun unrepresentableNames(
     // What is inside colliding directories may collide as well, but only because they do.
     val outermost = collidingNames.filter { name -> name.parents().none { it in collidingNames } }
     return (invalid + outermost).distinct().sorted()
+}
+
+/**
+ * Whether the file system of [root] refuses [name] for its length, which not every system counts alike. It is only
+ * asked about names that are long to any of them. The name is looked for in [root], where nothing needs to have it.
+ */
+private fun isTooLong(root: Path, name: String): Boolean {
+    if (name.length <= 40) return false // at most 120 bytes
+    return try {
+        val _ = attributesOf(root.resolve(name))
+        false
+    } catch (e: AccessDeniedException) {
+        throw e // says nothing about the name
+    } catch (_: FileSystemException) {
+        true
+    }
 }
 
 /**

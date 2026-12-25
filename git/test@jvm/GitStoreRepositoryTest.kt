@@ -413,15 +413,12 @@ class GitStoreRepositoryTest {
     fun `commit records additions, edits and deletions with the identity`() = runBlocking {
         val base = server.repository.commitFiles(
             "main",
-            *listOf("edited.gpg", "deleted.gpg", "kept.gpg", "name.gpg").map { file(it, "old") }.toTypedArray(),
+            *listOf("edited.gpg", "deleted.gpg", "kept.gpg").map { file(it, "old") }.toTypedArray(),
         )
         clone().use { store ->
             target.resolve("personal").createDirectory().resolve("added.gpg").writeText("new")
             target.resolve("edited.gpg").writeText("new")
             target.resolve("deleted.gpg").deleteExisting()
-            // An entry becomes a directory of the same name.
-            target.resolve("name.gpg").deleteExisting()
-            target.resolve("name.gpg").createDirectory().resolve("inside.gpg").writeText("new")
 
             store.commit("Rename a to b.")
 
@@ -440,7 +437,6 @@ class GitStoreRepositoryTest {
                 mapOf(
                     "edited.gpg" to "new",
                     "kept.gpg" to "old",
-                    "name.gpg/inside.gpg" to "new",
                     "personal/added.gpg" to "new",
                 ),
                 repository.files().mapValues { it.value.decodeToString() },

@@ -38,8 +38,8 @@ interface StoreHistory {
          * Makes [changes], all or none, and records them as one commit. Files that changed in any other way are never
          * part of it. When this gives what the last commit has, there is no new one.
          *
-         * [relyingOn] are paths that must be as in the last commit, or missing in both, or this is [NotChanged]. It is
-         * that too when a file in [changes] was changed by something else since the last commit.
+         * The files in [changes] and those at [relyingOn] must be as in the last commit, or missing in both. Otherwise
+         * something else has changed or deleted them, and this is [NotChanged].
          *
          * On `GitIoFailure` the change **was recorded**, and won't be undone, but the files may not have it yet. They
          * get it before the next [exclusive] block, or when the store is opened again. Until then, reading a file may

@@ -18,7 +18,6 @@ import org.eclipse.jgit.revwalk.RevWalk
 import org.eclipse.jgit.treewalk.TreeWalk
 import java.io.BufferedInputStream
 import java.io.IOException
-import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
@@ -111,7 +110,8 @@ internal class InterruptedIntegration(
             } else {
                 // The branch would lose that commit.
                 if (kind == Kind.OWN_CHANGE && head != new.parents.single()) {
-                    throw IOException("Something else has made a commit in the store since")
+                    val command = "git merge ${kind.ref}"
+                    throw IOException("Something else has made a commit in the store since. Run \"$command\" there")
                 }
                 updateFiles(head.tree, new.tree, kind)
                 beforeStep(ChangeStep.REPLACE_INDEX)
@@ -198,30 +198,23 @@ internal class InterruptedIntegration(
         return true
     }
 
+    /**
+     * Deletes the directories above [path] that are empty now. One that can't be deleted stays. That is harmless, as
+     * git knows no directories, while an error would keep all that comes after this from being done.
+     */
     private fun deleteEmptyParents(path: String) {
         for (directory in path.parents().reversed()) {
             try {
                 Files.delete(root.resolve(directory))
             } catch (_: NoSuchFileException) {
                 continue
-            } catch (_: DirectoryNotEmptyException) {
-                return
+            } catch (_: IOException) {
+                return // not empty, in most cases
             }
         }
     }
 
-    /**
-     * Whether the file at [path], which is [old] in the last commit, can become [new] in a change of the app's own
-     * without losing anything. Null is for no file.
-     */
-    fun canFollow(path: String, old: ObjectId?, new: ObjectId?): Boolean {
-        if (new != null) return isReplaceable(path, old, new, Kind.OWN_CHANGE)
-        if (isBlocked(path)) return true
-        val attributes = attributesOf(root.resolve(path))
-        return attributes == null || attributes.isDirectory || old != null && isVersion(path, attributes, old)
-    }
-
-    /** Whether the file at [path] is [id], or missing when that is null. */
+    /** Whether the file at [path] is [id], or nothing is there when that is null. */
     fun isAs(path: String, id: ObjectId?): Boolean {
         val attributes = if (isBlocked(path)) null else attributesOf(root.resolve(path))
         return if (attributes == null || id == null) attributes == null && id == null
@@ -243,7 +236,7 @@ internal class InterruptedIntegration(
     }
 
     /** Whether there is a file where [path] needs a directory. */
-    private fun isBlocked(path: String): Boolean =
+    fun isBlocked(path: String): Boolean =
         path.parents().any { attributesOf(root.resolve(it))?.isDirectory == false }
 
     private fun hasNoFiles(directory: Path): Boolean = Files.walk(directory).use { inside ->

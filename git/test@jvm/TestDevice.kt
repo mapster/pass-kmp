@@ -37,17 +37,22 @@ import no.rosbach.pass.git.transport.GitAccess
 import no.rosbach.pass.gitsim.GitTestServer
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.lib.ObjectId
+import org.eclipse.jgit.lib.PersonIdent
+import org.eclipse.jgit.lib.RefUpdate
 import org.eclipse.jgit.revwalk.RevCommit
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.relativeTo
+import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -163,17 +168,42 @@ internal suspend fun sshPublicKey(key: TestKey): SshPublicKey {
 }
 
 /**
- * Gives every file that differs from the last commit to `change`, as if the app had changed them. Those that git ignores
- * aren't among them.
+ * Puts every file that differs from the last commit back, and gives what it was to `change`, as if the app had changed
+ * it. Those that git ignores aren't among them.
  */
 internal fun StoreHistory.Scope.commitWritten(directory: Path, message: String): Outcome<Unit, ChangeError> {
+    // Nothing is to be put back when nothing can be changed.
+    change(message, emptyList()).ifError { return it.err() }
     val changes = git("look for changes") {
-        Git.open(directory.toFile()).use { changedFiles(it.repository) }.map { path ->
-            val file = directory.resolve(path)
-            FileChange(path, if (file.isRegularFile()) Ciphertext(file.readBytes()) else null)
+        Git.open(directory.toFile()).use { git ->
+            val repository = git.repository
+            val committed = files(repository, headOf(repository).tree).associate { it.path to it.id }
+            changedFiles(repository).map { path ->
+                val file = directory.resolve(path)
+                val content = if (file.isRegularFile()) Ciphertext(file.readBytes()) else null
+                val old = committed[path]
+                if (old == null) file.deleteExisting()
+                else file.apply { parent.createDirectories() }.writeBytes(repository.open(old).bytes)
+                FileChange(path, content)
+            }
         }
     }.ifError { return it.err() }
     return change(message, changes)
+}
+
+/** Commits everything in [directory] as another git tool would, also what `change` refuses. */
+internal fun commitWithGit(directory: Path, message: String): Unit = Git.open(directory.toFile()).use { git ->
+    val repository = git.repository
+    val index = git.add().setAll(true).setWorkingTreeIterator(StoreTreeIterator(repository)).call()
+    val head = headOf(repository)
+    repository.newObjectInserter().use { inserter ->
+        val tree = index.writeTree(inserter)
+        if (tree == head.tree) return
+        val person = PersonIdent("pass-kmp test", "test@example.invalid")
+        val commit = insertCommit(inserter, tree, listOf(head), message, person, person)
+        inserter.flush()
+        assertEquals(RefUpdate.Result.FAST_FORWARD, moveBranch(repository, head, commit, "commit"))
+    }
 }
 
 internal suspend fun GitStoreRepository.commitWritten(message: String): Outcome<Unit, ChangeError> =

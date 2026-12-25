@@ -13,6 +13,7 @@ import no.rosbach.pass.core.errors.FilesChangedOutside
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.NotChanged
 import no.rosbach.pass.core.errors.StoreIoFailure
+import no.rosbach.pass.core.errors.UnrepresentableNames
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.FileChange
 import no.rosbach.pass.core.sync.SyncResult.Synced
@@ -21,6 +22,8 @@ import no.rosbach.pass.gitsim.GitTestServer
 import no.rosbach.pass.gitsim.RemoteFile
 import no.rosbach.pass.gitsim.commitFiles
 import no.rosbach.pass.gitsim.file
+import org.eclipse.jgit.api.MergeResult
+import org.eclipse.jgit.api.ResetCommand
 import org.eclipse.jgit.lib.FileMode
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeFalse
@@ -143,13 +146,37 @@ class OwnChangesTest {
     }
 
     @Test
-    fun `an entry that is missing here is saved anew`() = runBlocking {
-        wipe()
+    fun `an entry that is missing here is never replaced`() = runBlocking {
+        val ways = mapOf<String, () -> Unit>(
+            "only that one" to { path("work/c.gpg").deleteExisting() },
+            "nearly all" to {
+                for (path in BASE.keys - ".gpg-id" - "personal/a.gpg") path(path).deleteExisting()
+            },
+        )
+        for ([what, delete] in ways) {
+            delete()
 
-        write("personal/a", "new\n").throwIfError()
+            val _ = assertRefused("a new entry, $what") { write("work/c", "new\n") }
+            val _ = assertRefused("a rename onto it, $what") {
+                device.passwords.move(name("personal/a"), name("work/c"))
+            }
+            val _ = assertRefused("a deletion, $what") { change("work/c.gpg" to null) }
+            val _ = assertRefused("one of several, $what") { change("e.gpg" to "new", "work/c.gpg" to "new") }
 
-        assertEquals(listOf("personal/a.gpg"), lastChanged())
-        assertEquals("new\n", path("personal/a.gpg").readText())
+            assertIs<FilesChangedOutside>(assertIs<Outcome.Err<*>>(device.sync()).error)
+            restore()
+            assertEquals(Synced(0, 0).ok(), device.sync())
+            assertEquals(BASE, serverFiles)
+        }
+    }
+
+    @Test
+    fun `a file that has the new content already, but isn't committed, is refused`() = runBlocking {
+        path("personal/a.gpg").writeText("new")
+        path("e.gpg").writeText("new")
+        for (path in listOf("personal/a.gpg", "e.gpg")) {
+            val _ = assertRefused(path) { change(path to "new") }
+        }
     }
 
     @Test
@@ -214,7 +241,7 @@ class OwnChangesTest {
 
     private fun reset() {
         device.inspect {
-            val _ = reset().setMode(org.eclipse.jgit.api.ResetCommand.ResetType.HARD)
+            val _ = reset().setMode(ResetCommand.ResetType.HARD)
                 .setRef("refs/remotes/origin/main").call()
         }
         path("new").toFile().deleteRecursively()
@@ -418,12 +445,13 @@ class OwnChangesTest {
         path("personal/b.gpg").writeText("mine")
         path("extra.gpg").writeText("mine")
         path("folder.gpg").createDirectory().resolve("notes").writeText("mine")
+        path("empty.gpg").createDirectory()
         path("blocked").writeText("mine")
         val link = Files.createSymbolicLink(path("link"), path("work"))
 
         val refused = listOf(
             "personal/b.gpg" to "new", "personal/b.gpg" to null, "extra.gpg" to "new", "extra.gpg" to null,
-            "folder.gpg" to "new", "blocked/new.gpg" to "new", "link/c.gpg" to "new",
+            "folder.gpg" to "new", "empty.gpg" to "new", "blocked/new.gpg" to "new", "link/c.gpg" to "new",
         )
         for (change in refused) {
             val _ = assertRefused("$change") { change("personal/a.gpg" to "new", change) }
@@ -475,6 +503,97 @@ class OwnChangesTest {
         } finally {
             folder.setPosixFilePermissions(PosixFilePermissions.fromString("rwx------"))
         }
+    }
+
+    /** Runs [block] while [path] has only these POSIX [permissions]. Skips the test where they don't keep us out. */
+    private suspend fun withPermissions(path: Path, permissions: String, block: suspend () -> Unit) {
+        assumeTrue("posix" in directory.fileSystem.supportedFileAttributeViews())
+        val original = path.getPosixFilePermissions()
+        path.setPosixFilePermissions(PosixFilePermissions.fromString(permissions))
+        try {
+            assumeFalse(Files.isWritable(path))
+            block()
+        } finally {
+            path.setPosixFilePermissions(original)
+        }
+    }
+
+    @Test
+    fun `a folder that is empty but can't be deleted stops nothing`() = runBlocking {
+        withPermissions(path("personal"), "r-x------") {
+            device.passwords.delete(name("personal/deep/d")).throwIfError()
+            assertTrue(path("personal/deep").exists())
+            assertNothingBegun()
+
+            write("personal/deep/d", "again\n").throwIfError()
+            device.passwords.move(name("personal/deep/d"), name("work/d")).throwIfError()
+            write("work/c", "new\n").throwIfError()
+            assertEquals(Synced(0, 4).ok(), device.sync())
+            device.reopen()
+        }
+        assertEquals(serverFiles, device.files)
+    }
+
+    @Test
+    fun `a sync isn't stopped by it either, when it is finished later`() = runBlocking {
+        val theirs = BASE - "personal/deep/d.gpg" + ("work/c.gpg" to "theirs")
+        val tip = server.repository.commitFiles("main", *theirs.map { file(it.key, it.value) }.toTypedArray())
+        val lock = path(".git/refs/heads/main.lock")
+        server.beforeCommand = { lock.writeText("") }
+        withPermissions(path("personal"), "r-x------") {
+            assertIs<Outcome.Err<*>>(device.sync())
+            device.reopen()
+            assertEquals(tip, device.head)
+        }
+        assertEquals(theirs, device.files)
+    }
+
+    @Test
+    fun `a file that can't be written to refuses a change to it`() = runBlocking {
+        withPermissions(path("personal/a.gpg"), "r--------") {
+            for (content in listOf("new", null)) {
+                val _ = assertRefused("$content") { change("personal/a.gpg" to content) }
+            }
+        }
+    }
+
+    @Test
+    fun `a repository in which the branch can't be moved refuses a change`() = runBlocking {
+        for ([path, permissions] in listOf(
+            ".git/refs/heads" to "r-x------", ".git/logs/HEAD" to "r--------",
+            ".git/logs/refs/heads/main" to "r--------",
+        )) {
+            withPermissions(path(path), permissions) {
+                val _ = assertRefused(path) { change("personal/a.gpg" to "new") }
+            }
+        }
+        change("personal/a.gpg" to "new").throwIfError()
+    }
+
+    @Test
+    fun `an entry with a name too long to be edited can be deleted`() = runBlocking {
+        val long = "work/${"x".repeat(240)}.gpg"
+        val files = BASE + (long to "theirs")
+        server.repository.commitFiles("main", *files.map { file(it.key, it.value) }.toTypedArray())
+        device.syncAll()
+
+        val _ = assertRefused("an edit") { change(long to "new") }
+        change(long to null).throwIfError()
+
+        assertEquals(BASE, device.files)
+    }
+
+    @Test
+    fun `a name from the remote that is too long is refused before anything is changed`() = runBlocking {
+        val long = "work/${"x".repeat(300)}.gpg"
+        val files = BASE + (long to "theirs")
+        server.repository.commitFiles("main", *files.map { file(it.key, it.value) }.toTypedArray())
+
+        assertEquals(UnrepresentableNames(listOf(long)).err(), device.sync())
+
+        assertNothingBegun()
+        write("personal/a", "new\n").throwIfError()
+        device.reopen()
     }
 
     @Test
@@ -542,10 +661,21 @@ class OwnChangesTest {
         }
         val [mine, files] = device.head to device.files
 
-        assertIs<Outcome.Err<*>>(device.tryOpen())
+        val error = assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(device.tryOpen()).error)
 
         assertEquals(mine, device.head)
         assertEquals(files, device.files)
+
+        // The way out that it tells of.
+        assertTrue("git merge refs/passkmp/changing" in error.detail, error.detail)
+        device.inspect {
+            val merged = merge().include(repository.exactRef("refs/passkmp/changing")).call()
+            assertEquals(MergeResult.MergeStatus.MERGED, merged.mergeStatus)
+        }
+        device.reopen()
+        assertEquals(BASE + mapOf("personal/a.gpg" to "new", "work/c.gpg" to "mine"), device.committed)
+        assertEquals(device.committed, device.files)
+        assertNothingBegun()
     }
 
     @Test

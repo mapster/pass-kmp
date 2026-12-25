@@ -125,7 +125,7 @@ class IntegratorTest {
     ): ObjectId {
         write(*changes)
         if (at == null) {
-            runBlocking { store.commitWritten(message) }.throwIfError()
+            commitWithGit(target, message)
         } else {
             val _ = git.add().addFilepattern(".").call()
             val _ = git.add().addFilepattern(".").setUpdate(true).call()

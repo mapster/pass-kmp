@@ -58,7 +58,11 @@ internal class OwnChange(
                 interrupted.begin(tip, InterruptedIntegration.Kind.OWN_CHANGE)
             } catch (e: IOException) {
                 // It counts from when the ref is there, even if something went wrong after that.
-                if (!interrupted.hasBegun()) throw e
+                val hasBegun = git("save") { interrupted.hasBegun() }.ifError {
+                    // As if it isn't recorded, so that what was typed is kept. Making the change again does no harm.
+                    return NotChanged("it can't be told whether the change was recorded: ${it.detail}").err()
+                }
+                if (!hasBegun) throw e
             }
         }.ifError { return NotChanged(it.detail).err() }
         return interrupted.finish()
@@ -78,32 +82,42 @@ internal class OwnChange(
             unrepresentableNames(repository, old.keys, caseInsensitive).toSet()
         if (names.isNotEmpty()) return "this system or git can't have the name ${printable(names.first())} here"
 
+        // Also a file that is missing, or that has what it is to become: neither was made by the app.
+        (changed + relyingOn).find { !interrupted.isAs(it, old[it]?.id) }
+            ?.let { return "${printable(it)} was changed or deleted outside the app" }
         for (change in changes) {
-            val new = change.content?.let { content ->
-                ObjectInserter.Formatter().use { it.idFor(Constants.OBJ_BLOB, content.bytes) }
+            if (change.content != null && interrupted.isBlocked(change.path)) {
+                return "there is a file where ${printable(change.path)} needs a folder"
             }
-            if (!interrupted.canFollow(change.path, old[change.path]?.id, new)) {
-                return "${printable(change.path)} was changed outside the app, or something is in its way"
-            }
-            if (!isWritable(change.path)) return "the folder of ${printable(change.path)} can't be written to"
+            if (!isWritable(change)) return "${printable(change.path)} can't be written to"
         }
-        val other = relyingOn.find { !interrupted.isAs(it, old[it]?.id) } ?: return null
-        return "${printable(other)} was changed outside the app"
+        return if (isBranchWritable()) null else "the repository can't be written to"
     }
 
-    /**
-     * Whether a file can be made and replaced at [path], as far as its folder goes. Throws `IOException` when a name is
-     * too long for the file system.
-     */
-    private fun isWritable(path: String): Boolean {
-        // Directly in the store, as nothing looks at a name in a folder that doesn't exist yet.
-        val temporary = ".${path.substringAfterLast('/')}.tmp-${UUID.randomUUID()}" // as PrivateFile makes it
-        for (name in path.split('/') + temporary) {
-            val _ = attributesOf(root.resolve(name))
+    /** Whether the file can be made, replaced or deleted. Throws `IOException` when its name is too long for that. */
+    private fun isWritable(change: FileChange): Boolean {
+        if (change.content != null) {
+            // PrivateFile makes one with such a name first. Looked for in the root, as the folder may be missing.
+            val temporary = ".${change.path.substringAfterLast('/')}.tmp-${UUID.randomUUID()}"
+            val _ = attributesOf(root.resolve(temporary))
         }
-        val folder = path.parents().reversed().map(root::resolve).find { attributesOf(it) != null } ?: root
-        return Files.isWritable(folder)
+        val file = root.resolve(change.path)
+        // The file itself too, as Windows doesn't replace one that is read-only, and no system one that is locked.
+        return Files.isWritable(file.nearestExisting()) && Files.isWritable(file.parent.nearestExisting())
     }
+
+    /** Whether git can move the branch, which takes its folder and its logs, and replace the index. */
+    private fun isBranchWritable(): Boolean {
+        val gitDirectory = repository.directory.toPath()
+        val branch = repository.fullBranch ?: throw IOException("The branch is gone")
+        val logs = gitDirectory.resolve(Constants.LOGS)
+        return listOf(
+            gitDirectory, gitDirectory.resolve(branch).parent, logs.resolve(Constants.HEAD), logs.resolve(branch),
+        ).all { Files.isWritable(it.nearestExisting()) }
+    }
+
+    /** This, or the innermost of the directories that it is to be in. */
+    private fun Path.nearestExisting(): Path = generateSequence(this) { it.parent }.first { attributesOf(it) != null }
 
     /** Makes the commit, and makes it durable. Null when it would have what the last one has. */
     private fun commit(old: List<TreeFile>, changes: List<FileChange>, message: String): ObjectId? {
