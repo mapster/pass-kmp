@@ -10,6 +10,9 @@
 #
 # The directory gets passkmp-<version>.msi, with the version in packaging\version. The app has the icon that jpackage
 # gives it. There is no passkmp command for Windows: passkmp.exe is the app, and takes the same arguments.
+#
+# packaging/copyright, which names the licences of the libraries, isn't in this package. Whoever passes the package on
+# must add those.
 
 param(
     [Parameter(Mandatory = $true)]

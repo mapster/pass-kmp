@@ -82,7 +82,10 @@ private fun socketIn(directory: String, decidedBy: String): AppSocket {
     return AppSocket(names.joinToString("/", prefix = "/"), decidedBy)
 }
 
-/** `$PASSKMP_APP`, or where `scripts/install-local.sh` puts the app, seen from [executable], which is no link. */
+/**
+ * `$PASSKMP_APP`, or where `scripts/install-local.sh` and `scripts/package-deb.sh` put the app, seen from [executable],
+ * which is no link.
+ */
 fun appPath(env: (String) -> String?, executable: String): String =
     env.path("PASSKMP_APP")
         ?: "${executable.substringBeforeLast("/").substringBeforeLast("/")}/lib/passkmp/bin/passkmp-app"

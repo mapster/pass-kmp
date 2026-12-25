@@ -2,11 +2,20 @@ Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: passkmp
 Comment:
  The paths are those of the installed files. scripts/package-deb.sh refuses to make a package with a jar that isn't
- named here.
+ named here. The last paragraph that matches a file is the one that counts, so the one for the whole directory is first.
  .
  The sources of the libraries are on Maven Central and in Google's Maven repository, under the names and versions of
  the jars. The sources of Java are at https://github.com/adoptium/jdk25u, under the version that
  /usr/lib/passkmp/lib/runtime/release names.
+
+Files: usr/lib/passkmp/*
+Copyright: 1993-2026 Oracle and/or its affiliates, and others
+License: GPL-2 with Classpath exception
+ This is the part of OpenJDK that the app needs, built by Eclipse Adoptium, and the launcher that its jpackage makes.
+ It is under version 2 of the GNU General Public License, whose text is in /usr/share/common-licenses/GPL-2, with
+ the Classpath exception and the assembly exception.
+ .
+ The exceptions, and the licences of what OpenJDK includes from others, are in /usr/lib/passkmp/lib/runtime/legal.
 
 Files: usr/bin/passkmp
  usr/share/applications/passkmp.desktop
@@ -24,29 +33,34 @@ License: not-decided
 Comment:
  usr/bin/passkmp also contains the runtime of Kotlin/Native, by JetBrains s.r.o. and contributors, under Apache-2.0.
 
-Files: usr/lib/passkmp/*
-Copyright: 1993-2026 Oracle and/or its affiliates, and others
-License: GPL-2 with Classpath exception
- This is the part of OpenJDK that the app needs, built by Eclipse Adoptium, and the launcher that its jpackage makes.
- It is under version 2 of the GNU General Public License, whose text is in /usr/share/common-licenses/GPL-2, with
- the Classpath exception and the assembly exception.
- .
- The exceptions, and the licences of what OpenJDK includes from others, are in /usr/lib/passkmp/lib/runtime/legal.
-
-Files: usr/lib/passkmp/lib/app/animation-*.jar
+Files: usr/lib/passkmp/lib/app/animation-core-desktop-*.jar
+ usr/lib/passkmp/lib/app/animation-desktop-*.jar
  usr/lib/passkmp/lib/app/annotation-jvm-*.jar
  usr/lib/passkmp/lib/app/collection-jvm-*.jar
  usr/lib/passkmp/lib/app/components-resources-desktop-*.jar
- usr/lib/passkmp/lib/app/core-common-*.jar
+ usr/lib/passkmp/lib/app/core-common-2.*.jar
  usr/lib/passkmp/lib/app/desktop-jvm-*.jar
- usr/lib/passkmp/lib/app/foundation-*.jar
+ usr/lib/passkmp/lib/app/foundation-desktop-*.jar
+ usr/lib/passkmp/lib/app/foundation-layout-desktop-*.jar
  usr/lib/passkmp/lib/app/graphics-shapes-desktop-*.jar
- usr/lib/passkmp/lib/app/lifecycle-*.jar
- usr/lib/passkmp/lib/app/material-*.jar
- usr/lib/passkmp/lib/app/material3-*.jar
- usr/lib/passkmp/lib/app/navigationevent-*.jar
- usr/lib/passkmp/lib/app/runtime-*.jar
- usr/lib/passkmp/lib/app/savedstate-*.jar
+ usr/lib/passkmp/lib/app/lifecycle-common-jvm-*.jar
+ usr/lib/passkmp/lib/app/lifecycle-runtime-compose-desktop-*.jar
+ usr/lib/passkmp/lib/app/lifecycle-runtime-desktop-*.jar
+ usr/lib/passkmp/lib/app/lifecycle-viewmodel-compose-desktop-*.jar
+ usr/lib/passkmp/lib/app/lifecycle-viewmodel-desktop-*.jar
+ usr/lib/passkmp/lib/app/lifecycle-viewmodel-savedstate-desktop-*.jar
+ usr/lib/passkmp/lib/app/material-desktop-*.jar
+ usr/lib/passkmp/lib/app/material-ripple-desktop-*.jar
+ usr/lib/passkmp/lib/app/material3-desktop-*.jar
+ usr/lib/passkmp/lib/app/material3-ripple-desktop-*.jar
+ usr/lib/passkmp/lib/app/navigationevent-compose-desktop-*.jar
+ usr/lib/passkmp/lib/app/navigationevent-desktop-*.jar
+ usr/lib/passkmp/lib/app/runtime-annotation-jvm-*.jar
+ usr/lib/passkmp/lib/app/runtime-desktop-*.jar
+ usr/lib/passkmp/lib/app/runtime-retain-desktop-*.jar
+ usr/lib/passkmp/lib/app/runtime-saveable-desktop-*.jar
+ usr/lib/passkmp/lib/app/savedstate-compose-desktop-*.jar
+ usr/lib/passkmp/lib/app/savedstate-desktop-*.jar
  usr/lib/passkmp/lib/app/ui-backhandler-desktop-*.jar
  usr/lib/passkmp/lib/app/ui-desktop-*.jar
  usr/lib/passkmp/lib/app/ui-geometry-desktop-*.jar
@@ -60,16 +74,22 @@ Copyright: The Android Open Source Project
  JetBrains s.r.o. and contributors
 License: Apache-2.0
 
-Files: usr/lib/passkmp/lib/app/annotations-*.jar
+Files: usr/lib/passkmp/lib/app/annotations-23.*.jar
  usr/lib/passkmp/lib/app/atomicfu-jvm-*.jar
- usr/lib/passkmp/lib/app/hot-reload-*.jar
+ usr/lib/passkmp/lib/app/hot-reload-annotations-jvm-*.jar
+ usr/lib/passkmp/lib/app/hot-reload-runtime-api-jvm-*.jar
  usr/lib/passkmp/lib/app/jbr-api-*.jar
  usr/lib/passkmp/lib/app/kotlin-stdlib-*.jar
- usr/lib/passkmp/lib/app/kotlinx-*.jar
+ usr/lib/passkmp/lib/app/kotlinx-coroutines-core-jvm-*.jar
+ usr/lib/passkmp/lib/app/kotlinx-coroutines-swing-*.jar
+ usr/lib/passkmp/lib/app/kotlinx-datetime-jvm-*.jar
+ usr/lib/passkmp/lib/app/kotlinx-serialization-core-jvm-*.jar
+ usr/lib/passkmp/lib/app/kotlinx-serialization-json-jvm-*.jar
 Copyright: JetBrains s.r.o. and contributors
 License: Apache-2.0
 
-Files: usr/lib/passkmp/lib/app/skiko-awt-*.jar
+Files: usr/lib/passkmp/lib/app/skiko-awt-0.*.jar
+ usr/lib/passkmp/lib/app/skiko-awt-runtime-all-*.jar
 Copyright: JetBrains s.r.o. and contributors
  2011 Google Inc. (Skia)
 License: Apache-2.0 and BSD-3-Clause-Skia
@@ -125,16 +145,19 @@ Files: usr/lib/passkmp/lib/app/logback-classic-*.jar
  usr/lib/passkmp/lib/app/logback-core-*.jar
 Copyright: 1999-2026 QOS.ch Sarl (Switzerland)
 License: EPL-2.0 or LGPL-2.1
+Comment:
+ This package passes it on under LGPL-2.1.
 
-Files: usr/lib/passkmp/lib/app/bcpg-*.jar
- usr/lib/passkmp/lib/app/bcprov-*.jar
- usr/lib/passkmp/lib/app/bcutil-*.jar
+Files: usr/lib/passkmp/lib/app/bcpg-jdk18on-*.jar
+ usr/lib/passkmp/lib/app/bcprov-jdk18on-*.jar
+ usr/lib/passkmp/lib/app/bcutil-jdk18on-*.jar
 Copyright: 2000-2026 The Legion of the Bouncy Castle Inc. (https://www.bouncycastle.org)
 License: MIT
 Comment:
  bcpg also contains code for bzip2 from the Apache Software Foundation, under Apache-2.0.
 
-Files: usr/lib/passkmp/lib/app/dbus-java-*.jar
+Files: usr/lib/passkmp/lib/app/dbus-java-core-*.jar
+ usr/lib/passkmp/lib/app/dbus-java-transport-native-unixsocket-*.jar
 Copyright: 2005-2006 Matthew Johnson
  2017-2021 David M.
 License: MIT
@@ -146,10 +169,11 @@ License: BSD-3-Clause-Eclipse
 License: Apache-2.0
  The text of the Apache License, version 2.0, is in /usr/share/common-licenses/Apache-2.0.
 
-License: EPL-2.0 or LGPL-2.1
- You can choose between the Eclipse Public License, version 2.0, which is at
- https://www.eclipse.org/legal/epl-v20.html, and version 2.1 of the GNU Lesser General Public License, whose text is in
- /usr/share/common-licenses/LGPL-2.1. This package passes it on under the latter.
+License: EPL-2.0
+ The text of the Eclipse Public License, version 2.0, is at https://www.eclipse.org/legal/epl-v20.html.
+
+License: LGPL-2.1
+ The text of the GNU Lesser General Public License, version 2.1, is in /usr/share/common-licenses/LGPL-2.1.
 
 License: MIT
  Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -169,6 +193,7 @@ License: MIT
  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  SOFTWARE.
+
 License: BSD-3-Clause-Skia
  Redistribution and use in source and binary forms, with or without
  modification, are permitted provided that the following conditions are
