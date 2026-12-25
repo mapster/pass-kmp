@@ -170,14 +170,14 @@ source ~/passkmp-test/env && SSH_AUTH_SOCK="$(gpgconf --list-dirs agent-ssh-sock
 Firmware 5.6 and later has a command for this. `ykman info` shows the version. An older YubiKey is reset instead, as if it
 were unplugged for a moment. That has never been tried on a real one, so the last check here matters most.
 
-- [ ] First without forgetting. Copy an entry in the popup, with the PIN. Then run this twice:
+- [x] First without forgetting. Copy an entry in the popup, with the PIN. Then run this twice:
 
   ```sh
   source ~/passkmp-test/env && gpg -d ~/passkmp-test/other/personal/example.com.gpg
   ```
 
   gpg asks for the PIN the first time at most, and not the second time.
-- [ ] Copy an entry once more, and run the same command. gpg doesn't ask.
+- [x] Copy an entry once more, and run the same command. gpg doesn't ask.
   - *If it does,* gpg asks each time that another program has used the card. Then the next steps can't show anything with
     gpg. Go by the check at the end.
 - [ ] Choose **Forget PIN** in the tray's menu, wait a few seconds, and run it again. **Now gpg asks for the PIN**, or fails
@@ -185,7 +185,7 @@ were unplugged for a moment. That has never been tried on a real one, so the las
   - *If gpg shows the password without asking:* the YubiKey wasn't locked. That is a fault worth reporting.
 - [ ] The same when the PIN's time runs out: in **Settings**, forget the PIN after 1 minute. Copy an entry, run the command
   until gpg doesn't ask, and use neither for 2 minutes. The popup and gpg both ask. Set it back to 15.
-- [ ] To be sure, ask the YubiKey itself. This sends no PIN, and costs no attempt:
+- [x] To be sure, ask the YubiKey itself. This sends no PIN, and costs no attempt:
 
   ```sh
   source ~/passkmp-test/env && gpg-connect-agent --hex 'scd serialno openpgp' 'scd apdu 00 20 00 82' /bye
