@@ -54,6 +54,7 @@ import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -339,7 +340,8 @@ class IntegratorTest {
         local("old.gpg" to null, "new.gpg" to "a", at = 1_000)
         remote("old.gpg" to "remote", at = 2_000)
 
-        assertEquals(listOf(ConflictedFile("old.gpg", deleted(1_000), edited("remote", 2_000))), conflicts())
+        val renamed = deleted(1_000).copy(renamedTo = "new.gpg")
+        assertEquals(listOf(ConflictedFile("old.gpg", renamed, edited("remote", 2_000))), conflicts())
     }
 
     @Test
@@ -599,7 +601,7 @@ class IntegratorTest {
             goTo(before, old)
             write(*changes)
         }
-        InterruptedIntegration(repository, caseInsensitive = false).begin(tip)
+        InterruptedIntegration(repository, caseInsensitive = false).begin(before, tip)
         assertEquals(tip, interrupted)
         assertEquals(before, head)
         return tip
@@ -628,6 +630,7 @@ class IntegratorTest {
         store.close()
         val access = GitAccess(credentials, KnownHosts(directory.resolve("hosts")))
         store = GitStoreRepository.open(target, identity, access).throwIfError()
+        assertNull(store.unfinished)
     }
 
     private fun tryCommit(message: String = "Save uncommitted changes.") =
@@ -694,10 +697,11 @@ class IntegratorTest {
     @Test
     fun `interrupted after the branch moved`() {
         start(file("a.gpg", "a"), file("b.gpg", "b"))
+        val before = head
         remote("b.gpg" to "b2")
         assertDone(1)
         val tip = head
-        InterruptedIntegration(repository, caseInsensitive = false).begin(tip)
+        InterruptedIntegration(repository, caseInsensitive = false).begin(before, tip)
 
         write("a.gpg" to "mine", "b.gpg" to "b")
         reopen()
@@ -711,11 +715,12 @@ class IntegratorTest {
     @Test
     fun `a commit on top of a finished integration is kept`() {
         start(file("a.gpg", "a"), file("b.gpg", "b"))
+        val before = head
         remote("b.gpg" to "b2")
         assertDone(1)
         val tip = head
         val mine = local("a.gpg" to "a2")
-        InterruptedIntegration(repository, caseInsensitive = false).begin(tip)
+        InterruptedIntegration(repository, caseInsensitive = false).begin(before, tip)
 
         reopen()
 
@@ -857,7 +862,7 @@ class IntegratorTest {
         // They were written before the interruption.
         target.resolve("big.gpg").writeBytes(big.getValue("big.gpg"))
         target.resolve("big.txt").writeBytes(text + "\r\n".encodeToByteArray())
-        InterruptedIntegration(repository, caseInsensitive = false).begin(tip)
+        InterruptedIntegration(repository, caseInsensitive = false).begin(head, tip)
 
         reopen()
 
@@ -912,7 +917,7 @@ class IntegratorTest {
     }
 
     @Test
-    fun `opening fails when an integration can't be finished`() {
+    fun `an integration that can't be finished when opening is finished later, without opening again`() {
         assumeTrue("posix" in target.fileSystem.supportedFileAttributeViews())
         start(file("a.gpg", "a"), file("personal/b.gpg", "b"))
         val before = head
@@ -925,7 +930,9 @@ class IntegratorTest {
             // Like a full disk, this stops the checkout halfway.
             assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(integrate()).error)
             assertEquals("a2" to "b", disk()["a.gpg"] to disk()["personal/b.gpg"])
-            assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(GitStoreRepository.open(target, identity, access)).error)
+            store.close()
+            store = GitStoreRepository.open(target, identity, access).throwIfError()
+            assertFalse(checkNotNull(store.unfinished).isChange)
             // Not to be taken for deleted files.
             personal.setPosixFilePermissions(PosixFilePermissions.fromString("---------"))
             assertIs<Outcome.Err<*>>(tryCommit())
@@ -934,9 +941,53 @@ class IntegratorTest {
             personal.setPosixFilePermissions(PosixFilePermissions.fromString("rwx------"))
         }
 
-        reopen()
+        assertEquals(Unit.ok(), runBlocking { store.finishInterrupted() })
         assertEquals(remote, head)
         assertStore("a.gpg" to "a2", "personal/b.gpg" to "b2", "personal/new.gpg" to "new")
+    }
+
+    @Test
+    fun `a commit made with git after an interruption never leaves the branch`() {
+        start(file("a.gpg", "a"), file("b.gpg", "b"))
+        val before = local("a.gpg" to "a2")
+        remote("b.gpg" to "b2")
+        val lock = target.resolve(".git/refs/heads/main.lock").createFile()
+        assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(integrate()).error)
+        lock.deleteExisting()
+        assertEquals(before, repository.exactRef("refs/passkmp/before")?.objectId, "the old tip is kept")
+        val mine = local("mine.gpg" to "mine")
+
+        store.close()
+        val access = GitAccess(credentials, KnownHosts(directory.resolve("hosts")))
+        store = GitStoreRepository.open(target, identity, access).throwIfError()
+
+        assertEquals(mine, head)
+        assertStore("a.gpg" to "a2", "b.gpg" to "b2", "mine.gpg" to "mine")
+        val why = assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(integrate()).error)
+        assertTrue("git merge --no-edit -X no-renames refs/passkmp/integrating" in why.detail, why.detail)
+        assertEquals(mine, head)
+    }
+
+    /** As one that a version of the app began which didn't keep the old tip. */
+    @Test
+    fun `without the old tip, only what loses no commit is finished`() {
+        start(file("a.gpg", "a"), file("b.gpg", "b"))
+        remote("b.gpg" to "b2")
+        val tip = interrupt()
+        fun forgetOldTip() {
+            val _ = repository.updateRef("refs/passkmp/before").apply { isForceUpdate = true }.delete()
+        }
+        forgetOldTip()
+        reopen()
+        assertEquals(tip, head)
+
+        local("a.gpg" to "a2")
+        remote("b.gpg" to "b3")
+        val replayed = interrupt()
+        forgetOldTip()
+        val before = head
+        assertIs<Outcome.Err<*>>(InterruptedIntegration(repository, caseInsensitive = false).finish())
+        assertEquals(before to replayed, head to interrupted)
     }
 
     @Test
@@ -944,7 +995,7 @@ class IntegratorTest {
         start(file("a.gpg", "a"))
         remote("a.gpg" to "a2")
         assertDone(1)
-        assertNull(interrupted)
+        assertEquals(emptyList(), repository.refDatabase.getRefsByPrefix("refs/passkmp/"))
     }
 
     private fun deleteObject(id: ObjectId) =

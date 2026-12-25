@@ -131,7 +131,7 @@ internal class Integrator(
         if (bases.isEmpty()) return failure("the store and the remote have no common history")
         val unpushed = commits(from = local, notIn = remote)
         val clashes = clashes(bases, local.tree, remote.tree)
-        val files = clashes.map { it.toConflictedFile(unpushed, incoming) }
+        val files = conflictedFiles(clashes, bases, local, remote, unpushed, incoming)
         val groups = clashes.zip(files).groupBy({ [clash, _] -> clash.changed }, { [_, file] -> file })
         val sides = groups.mapValues { [path, group] ->
             resolution?.sideFor(path, group) ?: return Integration.Conflicted(files).ok()
@@ -153,7 +153,7 @@ internal class Integrator(
             author = PersonIdent(identity.name, identity.email),
         )
         deleteSystemFilesInTheWay(local.tree, tree)
-        interrupted.begin(tip)
+        interrupted.begin(local, tip)
         checkOut(local.tree, tree)
         interrupted.end(from = local, tip)
         Integration.Done(pulled = incoming.size)
@@ -168,7 +168,7 @@ internal class Integrator(
         if (incoming.isEmpty() || unpushed.isEmpty()) return emptyList<ConflictedFile>().ok()
         val bases = mergeBases(local, remote).map { it.tree }
         if (bases.isEmpty()) return failure("the store and the remote have no common history")
-        clashes(bases, local.tree, remote.tree).map { it.toConflictedFile(unpushed, incoming) }
+        conflictedFiles(clashes(bases, local.tree, remote.tree), bases, local, remote, unpushed, incoming)
     }
 
     private fun failure(detail: String) = GitIoFailure(OPERATION, detail).err()
@@ -332,11 +332,44 @@ internal class Integrator(
         return "$RESOLVED_MESSAGE\n\n${lines.joinToString("\n")}"
     }
 
-    private fun Clash.toConflictedFile(unpushed: List<RevCommit>, incoming: List<RevCommit>) = ConflictedFile(
-        path,
-        local = ConflictVersion(local?.name, changedAt(changed, unpushed)),
-        remote = ConflictVersion(remote?.name, changedAt(changed, incoming)),
-    )
+    private fun conflictedFiles(
+        clashes: List<Clash>,
+        bases: List<ObjectId>,
+        local: RevCommit,
+        remote: RevCommit,
+        unpushed: List<RevCommit>,
+        incoming: List<RevCommit>,
+    ): List<ConflictedFile> {
+        val renamedHere = renames(clashes.filter { it.local == null }, bases, local.tree)
+        val renamedThere = renames(clashes.filter { it.remote == null }, bases, remote.tree)
+        return clashes.map {
+            ConflictedFile(
+                it.path,
+                ConflictVersion(it.local?.name, changedAt(it.changed, unpushed), renamedHere[it.path]),
+                ConflictVersion(it.remote?.name, changedAt(it.changed, incoming), renamedThere[it.path]),
+            )
+        }
+    }
+
+    /**
+     * Where the entries among [gone], which [side] doesn't have, are in it now: in a new file with exactly the content
+     * that they had. Encrypting something twice never gives the same, so no other entry has that by chance.
+     */
+    private fun renames(gone: List<Clash>, bases: List<ObjectId>, side: ObjectId): Map<String, String> {
+        if (gone.none { it.path.isEntry() }) return emptyMap()
+        val before = bases.flatMap { files(repository, it) }
+        val oldPaths = before.mapTo(HashSet()) { it.path }
+        val added = files(repository, side).filter { it.path !in oldPaths && it.path.isEntry() }
+        return buildMap {
+            for (clash in gone) {
+                if (!clash.path.isEntry()) continue
+                val contents = before.filter { it.path == clash.path }.map { it.id }
+                added.firstOrNull { it.id in contents }?.let { put(clash.path, it.path) }
+            }
+        }
+    }
+
+    private fun String.isEntry() = endsWith(".gpg")
 
     /**
      * When the newest of [commits] that changed [path] was committed. With several merge bases, a side may differ from

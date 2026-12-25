@@ -63,6 +63,12 @@ import kotlin.io.path.deleteRecursively
 import kotlin.io.path.name
 
 /**
+ * What [GitStoreRepository.open] couldn't finish, and [why]. [isChange] is whether it is a change of the app's own,
+ * which is recorded, and not a sync.
+ */
+data class Unfinished(val isChange: Boolean, val why: GitIoFailure)
+
+/**
  * The app's own clone of a store, in [directory]. The app is the only one to change it, through at most one instance at
  * a time. Close it when nothing uses it any more.
  *
@@ -76,6 +82,11 @@ class GitStoreRepository private constructor(
     remote: RemoteUrl,
     access: GitAccess,
     beforeStep: (ChangeStep) -> Unit = {},
+    /**
+     * What was interrupted before this was opened, and couldn't be finished then, or null. It is tried again before
+     * each [exclusive] block, and until it works, nothing can be changed or synced.
+     */
+    val unfinished: Unfinished? = null,
 ) : StoreHistory, StoreRemote, AutoCloseable {
     private val mutex = Mutex()
     private val caseInsensitive = repository.isWorkTreeCaseInsensitive
@@ -105,6 +116,16 @@ class GitStoreRepository private constructor(
     // A block that has started isn't interrupted, and withContext waits for it, so the lock is held until it has ended.
     override suspend fun <T> exclusive(block: StoreHistory.Scope.() -> T): T =
         mutex.withLock { withContext(Dispatchers.IO) { ExclusiveScope(interrupted.finish()).block() } }
+
+    /** Finishes what was interrupted, if anything was, as each [exclusive] does. An error says why it can't be. */
+    suspend fun finishInterrupted(): Outcome<Unit, GitIoFailure> =
+        mutex.withLock { withContext(Dispatchers.IO) { interrupted.finish() } }
+
+    /**
+     * The files, relative to the store, that a change which is recorded but isn't finished is about, so that they may
+     * have their old content. Empty when there is no such change. It reads files, so it doesn't belong on a UI thread.
+     */
+    fun waitingFiles(): Outcome<Set<String>, GitIoFailure> = interrupted.waitingFiles()
 
     /**
      * [exclusive] is free while this waits for the remote, the PIN or a touch, so entries can be saved then. They are in
@@ -272,8 +293,9 @@ class GitStoreRepository private constructor(
 
         /**
          * Opens the clone in [directory]. Settings that are missing are written again, locks left by a crash are
-         * removed, a damaged index is replaced, and an interrupted integration is finished. Other than that, the files
-         * of the store are left as they are. What isn't a clone made by [clone] is an error, and left alone.
+         * removed, a damaged index is replaced, and what was interrupted is finished. When that can't be done now, such
+         * as on a full disk, the clone is opened all the same, and [unfinished] says why. Other than that, the files of
+         * the store are left as they are. What isn't a clone made by [clone] is an error, and left alone.
          */
         fun open(
             directory: Path,
@@ -307,10 +329,15 @@ class GitStoreRepository private constructor(
                         replaceIndex(repository, headOf(repository).tree)
                     }
                 }.ifError { return it.err() }
-                InterruptedIntegration(repository, repository.isWorkTreeCaseInsensitive, beforeStep).finish()
-                    .ifError { return it.err() }
+                val interrupted = InterruptedIntegration(repository, repository.isWorkTreeCaseInsensitive, beforeStep)
+                val finished = interrupted.finish()
+                val unfinished = (finished as? Outcome.Err)?.error?.let {
+                    Unfinished(isChange = it.operation == InterruptedIntegration.Kind.OWN_CHANGE.operation, it)
+                }
                 opened = true
-                return GitStoreRepository(directory, repository, branch, identity, remote, access, beforeStep).ok()
+                return GitStoreRepository(
+                    directory, repository, branch, identity, remote, access, beforeStep, unfinished,
+                ).ok()
             } finally {
                 if (!opened) repository.close()
             }

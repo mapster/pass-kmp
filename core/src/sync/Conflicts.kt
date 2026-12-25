@@ -10,8 +10,12 @@ enum class ConflictSide { LOCAL, REMOTE }
 /**
  * One side's version of a file in conflict. [id] stands for its content and has no other meaning; it is null when that
  * side has no such file. [changedAt] is when that side last committed a change to it.
+ *
+ * [renamedTo] is the path of the file that an entry became, when that side renamed it and changed nothing else. So that
+ * file has the content from before the change of the other side. It is null for any other entry that is gone, also one
+ * that was changed after it was renamed, as that can't be told from a new one.
  */
-data class ConflictVersion(val id: String?, val changedAt: Instant) {
+data class ConflictVersion(val id: String?, val changedAt: Instant, val renamedTo: String? = null) {
     val deleted: Boolean get() = id == null
 }
 

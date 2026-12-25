@@ -2,8 +2,11 @@ package no.rosbach.pass.git
 
 import kotlinx.coroutines.runBlocking
 import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.ConflictSide
+import no.rosbach.pass.core.sync.FileChange
 import no.rosbach.pass.core.sync.SyncResult.Conflicted
 import no.rosbach.pass.core.sync.SyncResult.Synced
 import no.rosbach.pass.core.throwIfError
@@ -27,6 +30,7 @@ import kotlin.io.path.writeBytes
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -155,6 +159,82 @@ class GitCliCompatibilityTest {
         val by = git(cli, "log", "-1", "--format=%an <%ae> %s").trim()
         assertEquals("pass-kmp test <test@example.invalid> Save $B", by)
     }
+
+    /** Runs the commands that [advice] has, and returns whether all of them worked. */
+    private fun follow(advice: String): Boolean {
+        assertTrue("${mine.target}" in advice, advice)
+        val commands = Regex("\"git ([^\"]+)\"").findAll(advice).map { it.groupValues[1].split(' ') }.toList()
+        assertEquals(listOf("add", "commit", "merge"), commands.map { it.first() })
+        return commands.all { run(mine.target, *AUTHOR, *it.toTypedArray()).exitCode == 0 }
+    }
+
+    @Test
+    fun `the advice after a commit from outside works, however far a change of the app came`() = runBlocking<Unit> {
+        val changes = mapOf(
+            "an edit" to mapOf(A to "new\n", CRLF to "new\r\n"),
+            "a rename" to mapOf(A to null, B to "a\n"),
+        )
+        for ([kind, change] in changes) for (steps in 0..2) for (isAllTaken in listOf(false, true)) {
+            val what = "$kind, after $steps steps, with everything in the commit: $isAllTaken"
+            var files = 0
+            mine.reopen {
+                if (it == ChangeStep.CHANGE_FILE && ++files > steps || it == ChangeStep.MOVE_BRANCH) throw Killed()
+            }
+            assertFailsWith<Killed> {
+                mine.store.exclusive {
+                    change("Change", change.map { [path, text] ->
+                        FileChange(path, text?.let { Ciphertext(it.encodeToByteArray()) })
+                    })
+                }
+            }
+            mine.write("outside.txt", what)
+            git(mine.target, "add", if (isAllTaken) "-A" else "outside.txt")
+            git(mine.target, *AUTHOR, "commit", "--quiet", "-m", "Outside")
+            mine.store.close()
+            val unfinished = mine.tryOpen().throwIfError().use { checkNotNull(it.unfinished, { what }) }
+
+            assertTrue(follow(unfinished.why.detail), what)
+
+            mine.reopen()
+            for ([path, text] in change) assertEquals(text, mine.files[path], what)
+            assertEquals(what, mine.files["outside.txt"])
+            assertUnchanged(mine.target)
+            assertEquals(1, mine.messages.count { it.trim() == "Outside" }, what)
+            git(mine.target, "reset", "--quiet", "--hard", "origin/main")
+            mine.reopen()
+        }
+    }
+
+    @Test
+    fun `the advice after a commit from outside works for a sync too`() = runBlocking<Unit> {
+        theirs.save(B, "b\n")
+        theirs.save(CRLF, "theirs\r\n")
+        theirs.syncAll()
+        mine.save(A, "mine\n")
+        val lock = mine.target.resolve(".git/refs/heads/main.lock")
+        server.beforeCommand = { if (Files.notExists(lock)) Files.createFile(lock) }
+        assertIs<Outcome.Err<*>>(mine.sync())
+        server.beforeCommand = {}
+        Files.delete(lock)
+        mine.write("outside.txt", "outside")
+        git(mine.target, "add", "outside.txt")
+        git(mine.target, *AUTHOR, "commit", "--quiet", "-m", "Outside")
+        mine.store.close()
+        val unfinished = mine.tryOpen().throwIfError().use { checkNotNull(it.unfinished) }
+
+        assertTrue(follow(unfinished.why.detail))
+
+        mine.reopen()
+        mine.syncAll()
+        val expected = mapOf(A to "mine\n", B to "b\n", CRLF to "theirs\r\n", "outside.txt" to "outside")
+        for ([path, text] in expected) {
+            assertEquals(text, mine.files[path])
+            assertEquals(text, git(bare, "cat-file", "blob", "main:$path"))
+        }
+        assertUnchanged(mine.target)
+    }
+
+    private class Killed : Error()
 
     private fun gitWorks(): Boolean =
         try {

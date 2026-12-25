@@ -136,10 +136,14 @@ internal class OutsideChanges(
         })
     }
 
-    /** Makes [directory], and returns whether it is there. When it can't be made, that is added to [problems]. */
+    /**
+     * Makes [directory], and returns whether it is there. When it can't be made, that is added to [problems], in the
+     * same words each time: [directory] itself has another name then, and the one that it is in is what can't be used.
+     */
     private fun make(directory: Path, problems: MutableList<String>): Boolean {
         git(OPERATION) { createPrivate(directory) }.ifError {
-            problems += "The folder ${printable("$directory")} can't be made (${it.detail})"
+            val folder = printable("${directory.parent}")
+            problems += "The folder $folder can't be used (${it.detail.replace(printable("$directory"), folder)})"
             return false
         }
         return true

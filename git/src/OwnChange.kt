@@ -55,7 +55,7 @@ internal class OwnChange(
             val tip = commit(old, changes, message) ?: return Unit.ok()
             beforeStep(ChangeStep.RECORD)
             try {
-                interrupted.begin(tip, InterruptedIntegration.Kind.OWN_CHANGE)
+                interrupted.begin(last, tip, InterruptedIntegration.Kind.OWN_CHANGE)
             } catch (e: IOException) {
                 // It counts from when the ref is there, even if something went wrong after that.
                 val hasBegun = git("save") { interrupted.hasBegun() }.ifError {

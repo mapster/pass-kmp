@@ -671,13 +671,15 @@ class OwnChangesTest {
         }
         val [mine, files] = device.head to device.files
 
-        val error = assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(device.tryOpen()).error)
+        device.store.close()
+        val unfinished = device.tryOpen().throwIfError().use { checkNotNull(it.unfinished) }
 
+        assertTrue(unfinished.isChange)
         assertEquals(mine, device.head)
         assertEquals(files, device.files)
-
-        // The way out that it tells of.
-        assertTrue("git merge refs/passkmp/changing" in error.detail, error.detail)
+        // GitCliCompatibilityTest runs the commands that this tells of.
+        val merge = "git merge --no-edit -X no-renames refs/passkmp/changing"
+        assertTrue(merge in unfinished.why.detail, unfinished.why.detail)
         device.inspect {
             val merged = merge().include(repository.exactRef("refs/passkmp/changing")).call()
             assertEquals(MergeResult.MergeStatus.MERGED, merged.mergeStatus)
@@ -685,6 +687,32 @@ class OwnChangesTest {
         device.reopen()
         assertEquals(BASE + mapOf("personal/a.gpg" to "new", "work/c.gpg" to "mine"), device.committed)
         assertEquals(device.committed, device.files)
+        assertNothingBegun()
+    }
+
+    @Test
+    fun `a save that can't be finished when opening is finished later, without opening again`() = runBlocking {
+        recordOnly("personal/a.gpg" to "new", "personal/b.gpg" to null, "moved.gpg" to "b")
+        withPermissions(path("personal"), "r-x------") {
+            device.store.close()
+            device.tryOpen().throwIfError().use { store ->
+                assertTrue(checkNotNull(store.unfinished).isChange)
+                val waiting = setOf("moved.gpg", "personal/a.gpg", "personal/b.gpg")
+                assertEquals(waiting.ok(), store.waitingFiles())
+                val refused = store.exclusive { change("Change", fileChanges("work/c.gpg" to "new")) }
+                assertIs<NotChanged>(assertIs<Outcome.Err<*>>(refused).error)
+
+                path("personal").setPosixFilePermissions(PosixFilePermissions.fromString("rwx------"))
+                assertEquals(Unit.ok(), store.finishInterrupted())
+
+                assertEquals(emptySet<String>().ok(), store.waitingFiles())
+                store.exclusive { change("Change", fileChanges("work/c.gpg" to "new")) }.throwIfError()
+            }
+        }
+        val expected = BASE - "personal/b.gpg" +
+            mapOf("personal/a.gpg" to "new", "moved.gpg" to "b", "work/c.gpg" to "new")
+        assertEquals(expected, device.files)
+        assertEquals(expected, device.committed)
         assertNothingBegun()
     }
 

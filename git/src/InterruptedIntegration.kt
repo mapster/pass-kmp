@@ -6,6 +6,7 @@ import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.files.PrivateFile
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.git.transport.printable
 import org.eclipse.jgit.dircache.Checkout
 import org.eclipse.jgit.dircache.DirCacheCheckout.CheckoutMetadata
 import org.eclipse.jgit.dircache.DirCacheEntry
@@ -14,6 +15,7 @@ import org.eclipse.jgit.lib.FileMode
 import org.eclipse.jgit.lib.ObjectId
 import org.eclipse.jgit.lib.RefUpdate
 import org.eclipse.jgit.lib.Repository
+import org.eclipse.jgit.revwalk.RevCommit
 import org.eclipse.jgit.revwalk.RevWalk
 import org.eclipse.jgit.treewalk.TreeWalk
 import java.io.BufferedInputStream
@@ -29,8 +31,9 @@ import java.nio.file.attribute.BasicFileAttributes
  * a crash or a full disk. What it did to the files would otherwise be taken for changes that something else made.
  *
  * The tip that the branch is going to get is kept in a ref, from before the first file changes until the branch has
- * moved. It also protects the commits. The ref is local: fetching and pushing name the refs they are about, and this
- * is never one of them.
+ * moved. It also protects the commits. For an integration, which may put the branch where it doesn't build on what it
+ * was, another ref keeps that. So a commit that something else made since is found, and never leaves the branch. The
+ * refs are local: fetching and pushing name the refs they are about, and these are never among them.
  *
  * [caseInsensitive] is as for [Integrator], and [beforeStep] as for [OwnChange].
  */
@@ -56,16 +59,21 @@ internal class InterruptedIntegration(
     /** Whether something has begun that isn't finished. */
     fun hasBegun(): Boolean = Kind.entries.any { repository.exactRef(it.ref) != null }
 
-    /** Records durably that the branch is to become [tip]. Throws `IOException` when it can't. */
-    fun begin(tip: ObjectId, kind: Kind = Kind.SYNC) {
-        val gitDirectory = repository.directory.toPath()
-        forceDirectory(gitDirectory) // as for moveBranch
-        val result = repository.updateRef(kind.ref).apply {
-            setNewObjectId(tip)
+    /** Records durably that the branch is to go from [from] to [tip]. Throws `IOException` when it can't. */
+    fun begin(from: ObjectId, tip: ObjectId, kind: Kind = Kind.SYNC) {
+        forceDirectory(repository.directory.toPath()) // as for moveBranch
+        // First, as it only counts together with the other. A change of the app's own has it as its parent.
+        if (kind == Kind.SYNC) record(BEFORE, from)
+        record(kind.ref, tip)
+    }
+
+    private fun record(ref: String, id: ObjectId) {
+        val result = repository.updateRef(ref).apply {
+            setNewObjectId(id)
             disableRefLog()
         }.forceUpdate()
         if (result !in RECORDED) throw IOException("The integration could not be recorded: $result")
-        for (directory in kind.ref.parents().reversed()) forceDirectory(gitDirectory.resolve(directory))
+        for (directory in ref.parents().reversed()) forceDirectory(repository.directory.toPath().resolve(directory))
     }
 
     /** Moves the branch from [from] to [tip], now that the files are in place. Throws `IOException` when it can't. */
@@ -80,9 +88,26 @@ internal class InterruptedIntegration(
 
     private fun forget(kind: Kind) {
         beforeStep(ChangeStep.FORGET)
-        val result = repository.updateRef(kind.ref).apply { isForceUpdate = true }.delete()
-        if (result != RefUpdate.Result.FORCED) throw IOException("The integration could not be ended: $result")
+        delete(kind.ref)
+        // Last, as for begin. One that is left by a crash means nothing, and the next integration replaces it.
+        if (repository.exactRef(BEFORE) != null) delete(BEFORE)
         forceDirectory(repository.directory.toPath().resolve(Constants.R_REFS))
+    }
+
+    private fun delete(ref: String) {
+        val result = repository.updateRef(ref).apply { isForceUpdate = true }.delete()
+        if (result != RefUpdate.Result.FORCED) throw IOException("The integration could not be ended: $result")
+    }
+
+    /**
+     * The paths of the files that a change of the app's own is about, which has begun but isn't finished, so that they
+     * may not have it yet. Empty when there is none.
+     */
+    fun waitingFiles(): Outcome<Set<String>, GitIoFailure> = git(Kind.OWN_CHANGE.operation) {
+        val tip = repository.exactRef(Kind.OWN_CHANGE.ref)?.objectId ?: return emptySet<String>().ok()
+        val change = RevWalk(repository).use { it.parseCommit(tip) }
+        val last = RevWalk(repository).use { it.parseCommit(change.parents.single()) }
+        changedPaths(repository, last.tree, files(repository, change.tree)).toSet()
     }
 
     /**
@@ -91,6 +116,9 @@ internal class InterruptedIntegration(
      * A file that has the version from before, or the new one, gets the new one. Being absent is a version too. Any
      * other file was changed by someone since. It is left as it is, and becomes an uncommitted change on top of the new
      * tip, as does an untracked file that is in the way.
+     *
+     * When something else has made a commit since, this fails, and changes nothing: the branch would lose that commit.
+     * The error says how to merge the two with git. After that, this has nothing left to do.
      *
      * This can itself be interrupted anywhere, and run again.
      */
@@ -108,17 +136,34 @@ internal class InterruptedIntegration(
             if (walk.isMergedInto(new, head)) {
                 forget(kind)
             } else {
-                // The branch would lose that commit.
-                if (kind == Kind.OWN_CHANGE && head != new.parents.single()) {
-                    val command = "git merge ${kind.ref}"
-                    throw IOException("Something else has made a commit in the store since. Run \"$command\" there")
-                }
+                // Not thrown, as what is thrown gets cut short, and the commands are needed whole.
+                if (!isAsBefore(head, new, kind, walk)) return GitIoFailure(kind.operation, howToMerge(kind)).err()
                 updateFiles(head.tree, new.tree, kind)
                 beforeStep(ChangeStep.REPLACE_INDEX)
                 replaceIndex(repository, new.tree)
                 end(from = head, tip = new, kind)
             }
         }
+    }
+
+    /** Whether the branch is where it was when this began. If not, moving it to [new] could lose a commit. */
+    private fun isAsBefore(head: RevCommit, new: RevCommit, kind: Kind, walk: RevWalk): Boolean = when (kind) {
+        Kind.OWN_CHANGE -> head == new.parents.single()
+        // Nothing can be lost either when the new tip has that commit.
+        Kind.SYNC -> repository.exactRef(BEFORE)?.objectId == head || walk.isMergedInto(head, new)
+    }
+
+    /**
+     * Some of the files may have the change already, and be in that commit or not. So what is there is committed first,
+     * which git would else refuse to overwrite, and that is no error when there is nothing. Git would take a file that
+     * one side has renamed, and the other only deleted so far, for a conflict, if it looked for renames.
+     */
+    private fun howToMerge(kind: Kind): String {
+        val commands = listOf(
+            "git add -A", "git commit --allow-empty -m outside", "git merge --no-edit -X no-renames ${kind.ref}",
+        )
+        return "Something else has made a commit in the store since. Run these in ${printable("$root")}, one after " +
+            "the other: ${commands.joinToString(", ") { "\"$it\"" }}"
     }
 
     private fun updateFiles(oldTree: ObjectId, newTree: ObjectId, kind: Kind) {
@@ -318,6 +363,9 @@ internal class InterruptedIntegration(
     }
 
     private companion object {
+        /** Where the branch was before an integration that has begun. */
+        const val BEFORE = "refs/passkmp/before"
+
         val RECORDED = setOf(
             RefUpdate.Result.NEW, RefUpdate.Result.FORCED, RefUpdate.Result.FAST_FORWARD, RefUpdate.Result.NO_CHANGE,
         )

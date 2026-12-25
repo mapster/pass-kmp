@@ -312,6 +312,7 @@ class Setup private constructor(private val context: Context) {
         if (!isMarkedClone()) return StoreIoFailure(START_OVER, "setup didn't make this store").err()
         GitStoreRepository.open(directory, NO_COMMITTER, access).ifError { return it.asGitIoFailure().err() }
             .use { clone ->
+                clone.unfinished?.let { return it.why.err() }
                 val unpushed = clone.unpushedCommits().ifError { return it.err() }
                 if (unpushed > 0 || clone.hasUncommittedFiles().ifError { return it.err() }) {
                     return GitIoFailure(START_OVER, "the store has changes that the server doesn't have").err()

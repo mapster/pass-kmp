@@ -204,6 +204,48 @@ class ConflictResolutionTest {
         assertEquals("local", contentIn(commit().getParent(0), B))
     }
 
+    /** Where [conflict] finds that the entry [A] was renamed to: here, and on the other device. */
+    private suspend fun renamed(): Pair<String?, String?> =
+        conflict().single().let { it.local.renamedTo to it.remote.renamedTo }
+
+    @Test
+    fun `an entry renamed here and changed elsewhere says where it is now`() = runBlocking<Unit> {
+        pushed(A to "new password")
+        mine.change(A to null, "moved/a.gpg" to "base", "moved/other.gpg" to "other")
+
+        assertEquals("moved/a.gpg" to null, renamed())
+        assertEquals(mine.store.conflicts().throwIfError().single().local.renamedTo, "moved/a.gpg")
+
+        // As the app says: the other side keeps both.
+        assertEquals(Synced(1, 2).ok(), mine.resolve(A to REMOTE))
+        assertEquals(listOf("new password", "base"), listOf(A, "moved/a.gpg").map { mine.files[it] })
+    }
+
+    @Test
+    fun `an entry changed here and renamed elsewhere says where it is now`() = runBlocking<Unit> {
+        pushed(A to null, "moved/a.gpg" to "base")
+        mine.change(A to "new password")
+
+        assertEquals(null to "moved/a.gpg", renamed())
+
+        // As the app says: the renamed one has the old password, and the newer one is only in the history.
+        assertEquals(Synced(1, 2).ok(), mine.resolve(A to REMOTE))
+        assertEquals(listOf(null, "base"), listOf(A, "moved/a.gpg").map { mine.files[it] })
+        assertEquals("new password", contentIn(commit().getParent(0), A))
+    }
+
+    @Test
+    fun `only an entry that has exactly the old content under a new name was renamed`() = runBlocking<Unit> {
+        pushed(A to "new password", ID to "new id")
+        // B has the same content, but was there before. The new one was changed after the renaming.
+        mine.change(A to null, "moved/a.gpg" to "edited", "base.txt" to "base", ID to null, "moved/.gpg-id" to "base")
+
+        val files = conflict()
+
+        assertEquals(listOf(ID, A), files.map { it.path })
+        assertEquals(emptyList(), files.flatMap { listOfNotNull(it.local.renamedTo, it.remote.renamedTo) })
+    }
+
     @Test
     fun `keeping an edit over a deletion`() = runBlocking<Unit> {
         pushed(A to "remote", B to null)

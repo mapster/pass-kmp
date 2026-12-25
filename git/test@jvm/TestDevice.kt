@@ -53,6 +53,7 @@ import kotlin.io.path.relativeTo
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -94,6 +95,7 @@ internal class TestDevice(directory: Path, name: String, server: GitTestServer, 
     fun reopen(beforeStep: (ChangeStep) -> Unit = {}) {
         store.close()
         store = tryOpen(beforeStep).throwIfError()
+        assertNull(store.unfinished)
     }
 
     fun tryOpen(beforeStep: (ChangeStep) -> Unit = {}): Outcome<GitStoreRepository, OpenError> =

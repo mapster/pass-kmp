@@ -1125,7 +1125,7 @@ class GitStoreRepositoryTest {
                     }.update()
                 }
                 replaceIndex(repository, first.tree)
-                InterruptedIntegration(repository, caseInsensitive = false).begin(tip)
+                InterruptedIntegration(repository, caseInsensitive = false).begin(first, tip)
                 val garbage = repository.newObjectInserter().use { inserter ->
                     inserter.insert(Constants.OBJ_BLOB, "garbage".encodeToByteArray()).also { inserter.flush() }
                 }
