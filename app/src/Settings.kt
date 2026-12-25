@@ -30,10 +30,13 @@ data class Settings(
     val expiryWarningDays: Int = 60,
     val syncAfterMinutes: Int = 10,
     val generator: GeneratorSettings = GeneratorSettings(),
+    /** The [Hotkey] for the popup. Null is the system's default, and empty is none. Linux has none. */
+    val popupHotkey: String? = null,
 ) {
     /** What is wrong with these settings, without quoting them, or null when they can be used. */
     internal fun problem(): String? = when {
         !trustedKeys.all(::isFingerprint) -> "the setting trustedKeys has a key that isn't a fingerprint"
+        !popupHotkey.isNullOrEmpty() && Hotkey.parse(popupHotkey) == null -> "the setting popupHotkey isn't a hotkey"
         else -> outOfRange("pinIdleMinutes", pinIdleMinutes, PIN_IDLE_MINUTES)
             ?: outOfRange("clipboardSeconds", clipboardSeconds, CLIPBOARD_SECONDS)
             ?: outOfRange("expiryWarningDays", expiryWarningDays, EXPIRY_WARNING_DAYS)

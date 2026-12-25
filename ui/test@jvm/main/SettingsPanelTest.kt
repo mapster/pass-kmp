@@ -1,5 +1,8 @@
 package no.rosbach.pass.ui.main
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -14,6 +17,8 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import kotlinx.coroutines.runBlocking
+import no.rosbach.pass.app.Hotkey
+import no.rosbach.pass.app.HotkeyStatus
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.quick.QuickPhase
@@ -46,10 +51,10 @@ class SettingsPanelTest {
     @AfterTest
     fun stop() = fixture.close()
 
-    private fun ComposeUiTest.show() {
+    private fun ComposeUiTest.show(hotkey: () -> HotkeyStatus? = { null }) {
         fixture.start(listOf("personal/mail"))
         val guard = PinGuard { QuickPhase.Searching }
-        setContent { AppTheme { SettingsPanel(fixture.main, guard, onHealth = {}) { quits++ } } }
+        setContent { AppTheme { SettingsPanel(fixture.main, guard, hotkey(), onHealth = {}) { quits++ } } }
         waitForIdle()
     }
 
@@ -137,7 +142,63 @@ class SettingsPanelTest {
         }
     }
 
+    @Test
+    fun `a hotkey is saved with its button, also when there is none or the default`() {
+        runComposeUiTest {
+            show { HotkeyStatus(DEFAULT, refused = null) }
+            onNodeWithText("ctrl+alt+p").performScrollTo().assertIsDisplayed()
+            onNodeWithText(BINDING).assertDoesNotExist()
+            for ([typed, saved] in listOf("Meta + Space" to "meta+space", "" to "", "alt+ctrl+p" to null)) {
+                field(HOTKEY).performTextReplacement(typed)
+                onNodeWithText("Save").performScrollTo().performClick()
+                await { settings.popupHotkey == saved }
+                onNodeWithText("Save").assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test
+    fun `what isn't a hotkey isn't saved, and stays in the field`() {
+        runComposeUiTest {
+            show { HotkeyStatus(DEFAULT, refused = null) }
+            field(HOTKEY).performScrollTo().performTextReplacement("shift+p")
+            field(HOTKEY).performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("That isn't a hotkey.", substring = true).performScrollTo().assertIsDisplayed()
+            onNodeWithText("shift+p").assertIsDisplayed()
+            assertNull(settings.popupHotkey)
+        }
+    }
+
+    @Test
+    fun `a hotkey that is taken is shown as an error in the settings`() {
+        runComposeUiTest {
+            var status by mutableStateOf(HotkeyStatus(DEFAULT, refused = DEFAULT))
+            show { status }
+            onNodeWithText("ctrl+alt+p doesn't work", substring = true).performScrollTo().assertIsDisplayed()
+
+            field(HOTKEY).performTextReplacement("ctrl+f1")
+            onNodeWithText("Save").performScrollTo().performClick()
+            await { settings.popupHotkey == "ctrl+f1" }
+            onNodeWithText("doesn't work", substring = true).assertDoesNotExist()
+            status = HotkeyStatus(DEFAULT, refused = Hotkey.parse("ctrl+f1"))
+            waitForIdle()
+            onNodeWithText("ctrl+f1 doesn't work", substring = true).performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `Linux shows how to bind the key in Sway instead`() {
+        runComposeUiTest {
+            show()
+            onNodeWithText(BINDING).performScrollTo().assertIsDisplayed()
+            field(HOTKEY).assertDoesNotExist()
+        }
+    }
+
     private companion object {
+        const val HOTKEY = "Hotkey for the popup"
+        const val BINDING = "bindsym \$mod+p exec passkmp --quick"
+        val DEFAULT = checkNotNull(Hotkey.parse("ctrl+alt+p"))
         const val RANGE = "Enter a number from 5 to 600."
         val testKey = TestKeys.rsa()
     }

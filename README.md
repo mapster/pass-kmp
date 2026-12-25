@@ -28,8 +28,8 @@ The YubiKey must have RSA keys for encryption and authentication in its OpenPGP 
   a change to a file. If something else changes files in the app's own copy, a sync does nothing, and says so. Commits
   that you make there yourself with git are pushed.
 - Resolving conflicts, and generating passwords.
-- **macOS and Windows are untested.** The code for them is there, but there is no global shortcut, and sleep doesn't forget
-  the PIN.
+- **macOS and Windows are untested.** The code for them is there, but has never run on either. That goes for the hotkey, and
+  for forgetting the PIN, too. See [below](#macos-and-windows).
 - The Android app is only an empty window.
 - One-time passwords, and keys that aren't RSA.
 - `swaylock` alone doesn't make the app forget the PIN. `loginctl lock-session` does.
@@ -67,6 +67,16 @@ To remove the app, quit it and run `rm -r ~/.local/lib/passkmp ~/.local/bin/pass
 `~/.local/share/passkmp`.
 
 On macOS the script installs the app without the `passkmp` command.
+
+### macOS and Windows
+
+None of this has ever run there.
+
+- A hotkey opens the popup from any program: Ctrl+Alt+P on Windows, and ⌥⌘P on macOS. The settings of the app can change it,
+  or turn it off, and say so when the system refuses it, such as when another program has it. On macOS, a hotkey is a place
+  on the keyboard, named after a US one. So where a keyboard has that letter elsewhere, it is on another key.
+- When the computer sleeps, the app forgets the PIN and hides what is unlocked. On Windows, it also does when the session
+  is locked. **On macOS, locking the screen doesn't do that**, only sleep and switching to another user. Use Forget PIN.
 
 ## Development
 

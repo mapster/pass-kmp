@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -44,6 +45,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.AppState
+import no.rosbach.pass.app.Hotkey
+import no.rosbach.pass.app.HotkeyStatus
 import no.rosbach.pass.app.PassApp
 import no.rosbach.pass.app.UsageFile
 import no.rosbach.pass.app.browse.Browser
@@ -51,9 +54,11 @@ import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.hotkey
 import no.rosbach.pass.app.quick.QuickSearch
 import no.rosbach.pass.app.text.message
 import no.rosbach.pass.crypto.card.CardConnector
+import no.rosbach.pass.hotkey.GlobalHotkey
 import no.rosbach.pass.ipc.Command
 import no.rosbach.pass.ipc.CommandServer
 import no.rosbach.pass.tray.AppTray
@@ -86,7 +91,8 @@ import kotlin.time.Duration.Companion.seconds
  * UI thread when the user quits. The windows are gone soon after, and then someone must call [close].
  *
  * [createTray] makes the tray, which gives what the user chooses there to the function that it gets, on any thread. It
- * is called once, and may return null.
+ * is called once, and may return null. So does [createHotkey] with the hotkey for the popup, which is [defaultHotkey]
+ * unless the settings have another.
  *
  * An exception that nobody expected ends what threw it, or closes its window, and is logged. The rest goes on.
  */
@@ -98,6 +104,8 @@ class DesktopApp(
     private val copiesNeedFocus: Boolean,
     private val onQuit: () -> Unit = {},
     createTray: (onAction: (TrayAction) -> Unit) -> AppTray? = { null },
+    private val defaultHotkey: Hotkey? = null,
+    createHotkey: (onPressed: () -> Unit) -> GlobalHotkey? = { null },
 ) {
     private val onUncaught = CoroutineExceptionHandler { _, e -> LOG.error("A task failed: {}", e.withoutMessage()) }
 
@@ -177,6 +185,14 @@ class DesktopApp(
 
     private val tray: AppTray? = createTray(::handle)
 
+    private val globalHotkey: GlobalHotkey? = createHotkey { handle(Command.QUICK) }
+
+    /** Null where there is no hotkey. */
+    internal var hotkey: HotkeyStatus? by mutableStateOf(
+        defaultHotkey?.takeIf { globalHotkey != null }?.let { HotkeyStatus(it, refused = null) },
+    )
+        private set
+
     private val closing = lazy { thread(name = "closing", isDaemon = true) { closeAll() } }
 
     init {
@@ -197,6 +213,13 @@ class DesktopApp(
             for (notice in listOfNotNull(notices.forKeys(warnings), sync?.let(notices::forSync))) tray.notify(notice)
         }.collect()
     }
+
+    /** Has the hotkey that the settings ask for, from now on. */
+    private suspend fun followHotkey(global: GlobalHotkey, default: Hotkey) =
+        app.settings.current.map { it.hotkey(default) }.distinctUntilChanged().collect { wanted ->
+            val isThere = withContext(Dispatchers.IO) { global.register(wanted) }
+            hotkey = HotkeyStatus(default, refused = wanted.takeIf { !isThere })
+        }
 
     /** Tells the user that other programs can get [copy], unless something else was copied since. */
     private fun tellCopied(copy: Copied) {
@@ -315,9 +338,12 @@ class DesktopApp(
 
     private suspend fun follow(next: AppState) {
         if (next is AppState.SettingUp || next is AppState.Ready) {
-            if (secrets == null) secrets = SecretClipboard(
-                clipboard, app.settings.current, scope, needsHandOver = copiesNeedFocus,
-            )
+            if (secrets == null) {
+                secrets = SecretClipboard(clipboard, app.settings.current, scope, needsHandOver = copiesNeedFocus)
+                if (globalHotkey != null && defaultHotkey != null) {
+                    ui.launch { followHotkey(globalHotkey, defaultHotkey) }
+                }
+            }
         }
         if (next is AppState.Ready) makeModels(next, checkNotNull(secrets))
         state = next
@@ -429,6 +455,7 @@ class DesktopApp(
         step("Wiping the draft") { main?.editor?.close() }
         step("Closing the socket") { server?.close() }
         step("Closing the tray") { tray?.close() }
+        step("Giving up the hotkey") { globalHotkey?.close() }
         step("Closing the coroutines") {
             runBlocking {
                 // Something that waits for a touch of the card can't be stopped.
@@ -462,7 +489,10 @@ class DesktopApp(
     companion object {
         private val LOG = LoggerFactory.getLogger(DesktopApp::class.java)
 
-        /** More than all steps take: 1 second for the tray, [JOIN_TIME], what the clipboard takes, 2 for the card. */
+        /**
+         * More than all steps take: 1 second for the tray, 1 for the hotkey, [JOIN_TIME], what the clipboard takes, and
+         * 2 for the card.
+         */
         internal val CLOSING_TIME = 8.seconds
         private val JOIN_TIME = 3.seconds
         /** A card that takes longer probably waits for a touch. It doesn't say so. */
@@ -546,6 +576,7 @@ private fun MainWindow(desktop: DesktopApp) {
                 isQuitWanted = desktop.isQuitWanted,
                 onStay = desktop::stay,
                 chooseFile = { chooseKeyFile(window) },
+                hotkey = desktop.hotkey,
                 onQuit = desktop::quit,
             )
         }

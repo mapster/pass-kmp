@@ -59,6 +59,7 @@ class SettingsFileTest {
                 expiryWarningDays = 60,
                 syncAfterMinutes = 10,
                 generator = GeneratorSettings(24, 1, 1, 1, 1, "!#$%&*+-=?@^_"),
+                popupHotkey = null,
             ),
             open().current.value,
         )
@@ -68,7 +69,8 @@ class SettingsFileTest {
     @Test
     fun `settings survive a restart`() {
         val generator = GeneratorSettings(12, null, 0, 3, null, "#")
-        val settings = Settings("ssh-rsa AAAA example", setOf(fingerprint), "work", 1, 600, 365, 1440, generator)
+        val settings =
+            Settings("ssh-rsa AAAA example", setOf(fingerprint), "work", 1, 600, 365, 1440, generator, "ctrl+f1")
         val file = open()
 
         assertEquals(Unit.ok(), file.update { settings })
@@ -170,6 +172,18 @@ class SettingsFileTest {
         )) {
             writeFile("""{"generator":$generator}""")
             assertUnusable(SettingsFile.open(paths), generator) { assertTrue("generator" in it, it) }
+        }
+    }
+
+    @Test
+    fun `a hotkey is one, or empty`() {
+        for (hotkey in listOf("", "ctrl+alt+p")) {
+            writeFile("""{"popupHotkey":"$hotkey"}""")
+            assertEquals(hotkey, open().current.value.popupHotkey)
+        }
+        for (hotkey in listOf(" ", "p", "shift+p", "ctrl+enter")) {
+            writeFile("""{"popupHotkey":"$hotkey"}""")
+            assertUnusable(SettingsFile.open(paths), hotkey) { assertTrue("popupHotkey" in it, it) }
         }
     }
 

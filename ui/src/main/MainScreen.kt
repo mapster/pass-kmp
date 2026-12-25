@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.combine
+import no.rosbach.pass.app.HotkeyStatus
 import no.rosbach.pass.app.browse.Browser
 import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.copy.Copied
@@ -73,7 +74,7 @@ import kotlin.time.Duration.Companion.seconds
  * question, the form and the others.
  *
  * For [waitingCopy], see `AppScreen`. [onQuit] ends the app. While [isQuitWanted], it is called if there is no changed
- * draft, or when the user has discarded that. Otherwise [onStay] is. For [chooseFile], see `AppScreen`.
+ * draft, or when the user has discarded that. Otherwise [onStay] is. For [chooseFile] and [hotkey], see `AppScreen`.
  */
 @Composable
 internal fun MainScreen(
@@ -82,6 +83,7 @@ internal fun MainScreen(
     isQuitWanted: Boolean = false,
     onStay: () -> Unit = {},
     chooseFile: (suspend () -> Path?)? = null,
+    hotkey: HotkeyStatus? = null,
     onQuit: () -> Unit,
 ) {
     val browser = model.browser
@@ -263,7 +265,7 @@ internal fun MainScreen(
                         val edited = draft
                         when {
                             panel == Panel.SETTINGS -> SettingsPanel(
-                                model, guard, onHealth = { goTo { panel = Panel.HEALTH } }, onQuit = onQuit,
+                                model, guard, hotkey, onHealth = { goTo { panel = Panel.HEALTH } }, onQuit = onQuit,
                             )
                             panel == Panel.HEALTH -> HealthScreen(model, guard)
                             panel == Panel.CONFLICTS -> ConflictScreen(conflicts, guard)

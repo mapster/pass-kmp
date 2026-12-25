@@ -3,6 +3,8 @@ package no.rosbach.pass
 import androidx.compose.ui.window.application
 import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.card.PcscCardConnector
+import no.rosbach.pass.hotkey.createGlobalHotkey
+import no.rosbach.pass.hotkey.defaultHotkey
 import no.rosbach.pass.ipc.Command
 import no.rosbach.pass.ipc.SingleInstance
 import no.rosbach.pass.ipc.sendCommand
@@ -76,10 +78,19 @@ private fun run(instance: SingleInstance, paths: AppPaths, socket: Path, command
         copiesNeedFocus = isWayland,
         onQuit = { haltAfter(EXIT_TIME) },
         createTray = { onAction -> createTray(Os.current, System::getenv, onAction) },
+        defaultHotkey = defaultHotkey(Os.current),
+        createHotkey = { onPressed ->
+            createGlobalHotkey(Os.current) {
+                onPressed()
+                if (Os.current == Os.MAC) comeForward()
+            }
+        },
     )
     if (Os.current == Os.LINUX) {
         // Until the process ends.
         val _ = DbusSleepWatcher(systemBusAddress(System::getenv), System.getenv("XDG_SESSION_ID"), desktop::onAway)
+    } else {
+        AppEvents.ofSystem()?.let { watchAway(it, desktop::onAway) }
     }
     // For the end by a signal, or by the system. It does nothing more when the app was closed below.
     Runtime.getRuntime().addShutdownHook(
@@ -117,6 +128,17 @@ private fun handleSystemQuit(desktop: DesktopApp) {
             val _ = thread(name = "quit", isDaemon = true) { response.performQuit() }
         }
     }
+}
+
+/**
+ * On macOS, only the program that is in front gets keys, and a hotkey doesn't make the app that. It doesn't wait.
+ *
+ * It hasn't been tried on a Mac.
+ */
+private fun comeForward() {
+    if (!Desktop.isDesktopSupported()) return
+    val system = Desktop.getDesktop()
+    if (system.isSupported(Desktop.Action.APP_REQUEST_FOREGROUND)) system.requestForeground(false)
 }
 
 /** Ends the process after [time], whatever hangs. */

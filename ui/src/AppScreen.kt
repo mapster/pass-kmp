@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import no.rosbach.pass.app.AppState
+import no.rosbach.pass.app.HotkeyStatus
 import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.copy.Copied
@@ -44,6 +45,8 @@ import java.nio.file.Path
  *
  * [chooseFile] has the user choose a file with a key, and gives null when they don't. Without it, keys can't be
  * imported.
+ *
+ * [hotkey] is null on Linux, where the settings show how to bind a key in Sway instead.
  */
 @Composable
 fun AppScreen(
@@ -56,13 +59,15 @@ fun AppScreen(
     isQuitWanted: Boolean = false,
     onStay: () -> Unit = {},
     chooseFile: (suspend () -> Path?)? = null,
+    hotkey: HotkeyStatus? = null,
     onQuit: () -> Unit,
 ) = Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
     when (app) {
         AppState.Starting -> Starting()
         is AppState.SettingUp -> if (clipboard == null) Starting() else SetupScreen(app.setup, card, clipboard, scope)
         is AppState.Ready ->
-            if (main == null) Starting() else MainScreen(main, waitingCopy, isQuitWanted, onStay, chooseFile, onQuit)
+            if (main == null) Starting()
+            else MainScreen(main, waitingCopy, isQuitWanted, onStay, chooseFile, hotkey, onQuit)
         is AppState.Broken -> Centered {
             ErrorText(app.error.message())
             OutlinedButton(onQuit) { Text("Quit") }

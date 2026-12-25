@@ -4,6 +4,7 @@ import androidx.compose.ui.window.application
 import kotlinx.coroutines.runBlocking
 import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.AppState
+import no.rosbach.pass.app.Hotkey
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.cardsim.SimCardConnector
@@ -37,6 +38,7 @@ import no.rosbach.pass.gitsim.GitTestServer
 import no.rosbach.pass.gitsim.RemoteFile
 import no.rosbach.pass.gitsim.commitFiles
 import no.rosbach.pass.gitsim.file
+import no.rosbach.pass.hotkey.GlobalHotkey
 import no.rosbach.pass.ipc.Command
 import no.rosbach.pass.ipc.sendCommand
 import no.rosbach.pass.tray.AppTray
@@ -194,8 +196,11 @@ internal class DesktopFixture(
         copiesNeedFocus: Boolean = true,
         createTray: ((TrayAction) -> Unit) -> AppTray? = { null },
         onQuit: () -> Unit = {},
+        createHotkey: (() -> Unit) -> GlobalHotkey? = { null },
     ): DesktopApp {
-        desktop = DesktopApp(paths, socket, connector, clipboard(), copiesNeedFocus, onQuit, createTray)
+        desktop = DesktopApp(
+            paths, socket, connector, clipboard(), copiesNeedFocus, onQuit, createTray, HOTKEY, createHotkey,
+        )
         return desktop
     }
 
@@ -261,6 +266,7 @@ internal class DesktopFixture(
         private val noPin = object : PinProvider {
             override suspend fun requestPin(request: PinRequest) = error("No PIN is needed")
         }
+        val HOTKEY = checkNotNull(Hotkey.parse("ctrl+alt+p"))
         private val SETUP = CommitIdentity("setup", "setup@example.invalid")
         val testKey = TestKeys.rsa()
 

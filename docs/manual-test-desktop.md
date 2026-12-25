@@ -409,7 +409,7 @@ Nothing here has ever been tried, so expect to find faults. It can be done with 
   ~/passkmp-test/install/lib/passkmp/passkmp-app.app/Contents/MacOS/passkmp-app
   ```
 
-  There is no `passkmp` command and no global shortcut on macOS yet.
+  There is no `passkmp` command on macOS.
   - *If the script finds no JDK 25:* set `JAVA_HOME` to one.
 - [ ] The setup works as in A3.
 - [ ] The icon is in the menu bar. Its menu has the same items as in A9, and **Open popup** opens a popup that takes typing.
@@ -419,5 +419,8 @@ Nothing here has ever been tried, so expect to find faults. It can be done with 
 - [ ] **Unlock an entry in the main window, choose Show, and minimise the window. Restore it from the Dock.** The entry is
   locked, and the password can't be seen, not even for a moment. The Dock's small picture of the window may still show it:
   note if it does.
-- [ ] The computer's sleep and screen lock don't forget the PIN on macOS yet. Use Forget PIN.
+- [ ] With another program in front, ⌥⌘P opens the popup, and it takes typing at once. Change the hotkey in the settings: only
+  the new one works. Leave it empty: none does.
+- [ ] Have the PIN remembered, and let the computer sleep. The PIN is forgotten, and an unlocked entry is locked. The same
+  goes for switching to another user. Locking only the screen isn't expected to do that. Use Forget PIN.
 - [ ] ⌘Enter in the popup copies the URL.

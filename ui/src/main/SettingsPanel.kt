@@ -9,6 +9,7 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.maxLengthReject
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.input.then
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -30,8 +31,11 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import no.rosbach.pass.app.Hotkey
+import no.rosbach.pass.app.HotkeyStatus
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.browse.MainModel
+import no.rosbach.pass.app.hotkey
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
 import no.rosbach.pass.core.Outcome
@@ -48,10 +52,12 @@ import no.rosbach.pass.ui.components.PublicKey
 import no.rosbach.pass.ui.components.ScrollArea
 import no.rosbach.pass.ui.components.onEnter
 
+/** For [hotkey], see `AppScreen`. */
 @Composable
 internal fun SettingsPanel(
     model: MainModel,
     guard: PinGuard,
+    hotkey: HotkeyStatus?,
     onHealth: () -> Unit,
     onQuit: () -> Unit,
 ) = ScrollArea(Modifier.fillMaxSize()) {
@@ -70,6 +76,17 @@ internal fun SettingsPanel(
     NumberSetting(
         "Warn about a key", "days before it expires", settings.expiryWarningDays, Settings.EXPIRY_WARNING_DAYS, guard,
     ) { model.save { old -> old.copy(expiryWarningDays = it) } }
+
+    HorizontalDivider()
+    Title("Popup")
+    if (hotkey != null) {
+        HotkeySetting(settings.hotkey(hotkey.default), hotkey, guard) {
+            model.save { old -> old.copy(popupHotkey = it) }
+        }
+    } else {
+        NoteText("To open it with a key, add this to Sway's config:")
+        ExactlyText("bindsym \$mod+p exec passkmp --quick")
+    }
 
     HorizontalDivider()
     Title("SSH key of your YubiKey")
@@ -121,6 +138,63 @@ private fun Title(text: String) = Text(
     modifier = Modifier.semantics { heading() },
     style = MaterialTheme.typography.titleMedium,
 )
+
+/**
+ * The hotkey for the popup, where [saved] is what the settings ask for. It is saved as [NumberSetting] does. [save]
+ * gets null for the default of the system, and an empty text for none.
+ */
+@Composable
+private fun HotkeySetting(
+    saved: Hotkey?,
+    status: HotkeyStatus,
+    guard: PinGuard,
+    save: suspend (String?) -> Outcome<Unit, AppFileUnusable>,
+) {
+    val savedText = saved?.toString().orEmpty()
+    val text = remember(saved) { TextFieldState(savedText) }
+    var error by remember(saved) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    fun onSave() {
+        val typed = text.text.toString()
+        val hotkey = Hotkey.parse(typed)
+        if (hotkey == null && typed.isNotBlank()) {
+            error = "That isn't a hotkey. Enter one such as ${status.default}."
+            return
+        }
+        scope.launch {
+            val outcome = save(if (hotkey == status.default) null else hotkey?.toString().orEmpty())
+            error = (outcome as? Outcome.Err)?.error?.message()
+            // When it is the one that was saved already, this isn't made anew.
+            if (outcome is Outcome.Ok) text.setTextAndPlaceCursorAtEnd(hotkey?.toString().orEmpty())
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        PlainText("Hotkey, from any program")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                state = text,
+                modifier = Modifier
+                    .width(240.dp)
+                    .semantics { contentDescription = "Hotkey for the popup" }
+                    .onEnter(::onSave),
+                isError = error != null,
+                inputTransformation = guard.guard.then(InputTransformation.maxLengthReject(40)),
+                lineLimits = TextFieldLineLimits.SingleLine,
+            )
+            if (text.text.toString() != savedText) Button(::onSave) { Text("Save") }
+        }
+        NoteText(
+            "Ctrl, alt or meta, also with shift, and then a letter, a digit, f1 to f12 or space. Meta is ⌘ or the " +
+                "Windows key. Leave it empty for none.",
+        )
+        error?.let { ErrorText(it) }
+        if (saved != null && saved == status.refused) ErrorText(
+            "$saved doesn't work. Another program may have it. Choose another, or restart the app once it is free.",
+        )
+    }
+}
 
 /**
  * A number that is saved with its button or Enter, and not while it is typed. [saved] is what is saved now. What [save]

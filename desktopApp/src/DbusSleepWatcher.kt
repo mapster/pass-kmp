@@ -21,7 +21,7 @@ import org.slf4j.LoggerFactory
  *   nobody**, so under Sway it takes an idle manager that calls `loginctl`, or that the computer sleeps.
  * - The computer doesn't wait for [onAway]. What is quick is done in time, and the rest when it wakes up.
  * - The session is [sessionId], from `XDG_SESSION_ID`, or else the one that logind finds for this process.
- * - macOS and Windows don't have this yet.
+ * - macOS and Windows have [watchAway] instead.
  */
 internal class DbusSleepWatcher(address: String, private val sessionId: String?, private val onAway: () -> Unit) :
     AutoCloseable {
