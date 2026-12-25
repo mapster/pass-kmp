@@ -510,7 +510,8 @@ END
 source ~/passkmp-test/env-d && bash ~/passkmp-versions.sh personal/example.com
 ```
 
-  It prints one version, with `test-password-1`. After `source ~/passkmp-test/env-d` it reads the test store, and in a
+  It prints one version, with `test-password-1`. If you have used this test repository before, there are more: what
+  counts is that the one in the store now has `test-password-1`. After `source ~/passkmp-test/env-d` it reads the test store, and in a
   new terminal the real one.
   - Give the last name that the entry had. With an earlier one, you only get the versions from before it was renamed.
     If the first version that it prints says "Rename … to …", look by the older name too: `pass mv` has then encrypted
@@ -557,7 +558,8 @@ pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
   - *If any other line is missing or different:* stop, and report it. The script from D1 has the old one, as in the next
     step.
 - [ ] Edit it again: give it the password `test-password-5`, and save. The one before it is still in the history. This
-  prints three versions, and `test-password-5` is the one in the store now:
+  prints three versions, or more if you have used this test repository before. The last three are those from this step,
+  and `test-password-5` is the one in the store now:
 
   ```sh
   source ~/passkmp-test/env-d && bash ~/passkmp-versions.sh personal/more.example
@@ -642,6 +644,35 @@ pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
 
 - [ ] Do it all once more, with other passwords, and keep **This device**. `show` prints the one that you typed in the
   app.
+- [ ] **An entry that is renamed on one device, and gets a new password on the other.** Choose **Forget PIN**, and rename
+  `work/mail` to `work/renamed.example` in the app. Then, as the other device:
+
+  ```sh
+  source ~/passkmp-test/env-d && other pull -q --ff-only origin HEAD &&
+  printf 'test-theirs-12\nlogin: alice\n' | put work/mail && send 'Change it, and not its name'
+  ```
+
+  Choose **Sync now**, and then **Choose which to keep**. **This device** says "Renamed to work/renamed.example", and that
+  it has the password from before the change on the other device. Choose it, but don't go on: now it says that the newer
+  password will then only be in the git history, and that **Other device** keeps both entries.
+  - *If it says "Deleted" instead:* stop, and report it.
+- [ ] Choose **Other device**, and **Keep the chosen versions**. After the sync, both entries are there, and nothing was
+  put together for you. The first of these prints `test-theirs-12`, and the second the older password:
+
+  ```sh
+  source ~/passkmp-test/env-d && show work/mail && show work/renamed.example
+  ```
+
+- [ ] The other way around. Choose **Forget PIN**, and give `work/mail` the password `test-mine-13` in the app. Then, as
+  the other device:
+
+  ```sh
+  source ~/passkmp-test/env-d && other pull -q --ff-only origin HEAD &&
+  other mv work/mail.gpg work/moved.example.gpg && send 'Rename it'
+  ```
+
+  After **Sync now**, it is **Other device** that says "Renamed to work/moved.example". Keep **This device**. After the
+  sync, `show work/mail` prints `test-mine-13`, and `show work/moved.example` prints `test-theirs-12`.
 
 ### D7. Files that something else has changed
 
@@ -882,6 +913,17 @@ part C still holds, so do that first.
 
 - [ ] In that app, turn on **Start at login**, and log out and in: the icon is in the menu bar, and there is no window.
   The app uses its ordinary directory then, so it isn't set up. Turn it off there, and log out and in: it doesn't start.
+- [ ] Clean up on the Mac. Quit the app, and drag it from Applications to the Bin. The first line lists the app's
+  ordinary directory, which the last step has made. **Delete that only if you haven't set up the app there**, so if
+  there is no `store` in it. Then the others remove it, and the test:
+
+  ```sh
+  ls ~/Library/Application\ Support/passkmp
+  [ -e ~/Library/Application\ Support/passkmp/store ] || rm -rf ~/Library/Application\ Support/passkmp
+  rm -rf ~/passkmp-test
+  ```
+
+- [ ] If you aren't going to do D13, also clean up on the Linux computer, as in A11.
 
 ### D13. Windows
 
@@ -896,11 +938,12 @@ part C still holds, so do that first.
   ```
 
   - *If the script fails at once:* note what PowerShell says. It has never even been read by one.
-- [ ] Find where it was installed, probably `%LOCALAPPDATA%\passkmp`, and start it with the test's settings:
+- [ ] Find where it was installed. It should be `%LOCALAPPDATA%\Programs\passkmp`, and **not**
+  `%LOCALAPPDATA%\passkmp`, where the app has its data. Start it with the test's settings:
 
   ```powershell
   $env:PASSKMP_HOME = "$HOME\passkmp-test\app"
-  & "$env:LOCALAPPDATA\passkmp\passkmp.exe"
+  & "$env:LOCALAPPDATA\Programs\passkmp\passkmp.exe"
   ```
 
   The setup works as in A3, and the icon is in the notification area.
@@ -916,8 +959,25 @@ part C still holds, so do that first.
 - [ ] Turn on **Start at login**, and log out and in: the app runs without a window. It isn't set up then, as it uses
   its ordinary directory. Turn it off, and log out and in: it doesn't start. If you can, do this too as a user whose
   name has a letter such as ø: the switch still shows that it is on when the settings are opened again.
-- [ ] Remove the app in Windows' settings. `$HOME\passkmp-test` is still there.
-  - **Don't set it up for your real store before you have looked at this:** the app's ordinary directory is also
-    `%LOCALAPPDATA%\passkmp`, where it is probably installed. Put a file there, remove the app, and see whether the file
-    is still there. Only what was pushed is at the git host too. So before you ever remove the app, sync, and see that
-    it doesn't say that commits aren't pushed yet.
+- [ ] See that removing the app leaves its data alone. The app has made its ordinary directory by now,
+  `%LOCALAPPDATA%\passkmp`. Put a file there, and quit the app. Remove it in Windows' settings, and look:
+
+  ```powershell
+  Set-Content "$env:LOCALAPPDATA\passkmp\mine.txt" 'test'
+  # After removing the app:
+  Test-Path "$env:LOCALAPPDATA\passkmp\mine.txt", "$HOME\passkmp-test", "$env:LOCALAPPDATA\Programs\passkmp"
+  ```
+
+  It prints `True`, `True` and `False`.
+  - *If the first is `False`:* **don't set up the app for your real store on Windows**, and report it. Removing or
+    updating it would then take away changes that aren't pushed yet.
+- [ ] Clean up on the Windows computer. **Delete the ordinary directory only if you haven't set up the app there**, so if
+  there is no `store` in it. The first command does nothing if there is:
+
+  ```powershell
+  if (-not (Test-Path "$env:LOCALAPPDATA\passkmp\store")) { Remove-Item -Recurse -Force "$env:LOCALAPPDATA\passkmp" }
+  Remove-Item -Recurse -Force "$HOME\passkmp-test"
+  ```
+
+  Close PowerShell, as it still has the settings of the test.
+- [ ] Clean up on the Linux computer, as in A11.

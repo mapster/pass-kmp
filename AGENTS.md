@@ -74,7 +74,9 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
 
 ## Changing a store
 
-- Every change goes through `PassService`, and in the apps through `StoreSync`, which has the mutex that syncs use too.
+- Every change goes through `PassService`, and in the apps through `StoreSync.change`, which also tells the rest of the
+  app about it. What keeps a change and a sync from touching the files at the same time is `StoreHistory.exclusive`, the
+  lock of the repository. The mutex in `StoreSync` only keeps syncs apart.
 - `StoreHistory.Scope.change` makes the commit first, and the files follow. So after a `GitIoFailure` the change **was
   made**. Nothing ever commits what happens to be in the working tree.
 - A change to an entry that exists takes the `EntryVersion` that the user saw.
