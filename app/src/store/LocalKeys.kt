@@ -17,9 +17,11 @@ import org.bouncycastle.bcpg.ArmoredOutputStream
 import org.bouncycastle.openpgp.PGPPublicKeyRing
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
-import java.nio.file.NoSuchFileException
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 
 /**
  * Public keys that the user has given the app for this device, in [AppPaths.keys], as `<fingerprint>.asc`. Not in the
@@ -39,7 +41,7 @@ class LocalKeys(paths: AppPaths) {
         fun unusable(detail: String) = AppFileUnusable(file.toString(), detail).err()
         val content = io(file) {
             // Anything else, such as a pipe, may never end.
-            if (!Files.isRegularFile(file)) return unusable("it isn't a file that is there")
+            if (!Files.isRegularFile(file)) return unusable(NO_FILE)
             Files.newInputStream(file).use { it.readNBytes(MAX_SIZE + 1) }
         }.ifError { return it.err() }
         if (content.size > MAX_SIZE) return unusable("it is larger than 1 MiB, which no public key should be")
@@ -62,13 +64,14 @@ class LocalKeys(paths: AppPaths) {
 
     /**
      * Keeps [key], and trusts nothing. With a version of it that is here already it becomes one, so that an older file
-     * can't undo what the newer one said, such as that a subkey was revoked.
+     * can't undo what the newer one said, such as that a subkey was revoked. So when that version can't be read now,
+     * nothing is written. Only one whose content is wrong is replaced.
      */
     @Synchronized
     fun keep(key: FoundKey): Outcome<Unit, AppFileUnusable> {
         val file = directory.resolve(key.fingerprint.hex + SUFFIX)
-        // One that is broken is replaced.
-        val kept = if (Files.exists(file)) read(file).ifError { null } else null
+        val content = if (Files.exists(file)) content(file).ifError { return it.err() } else null
+        val kept = content?.let { parse(file, it).ifError { null } }
         val whole = PublicKeyring.of(*listOfNotNull(kept, key.ring).toTypedArray()).rings.single()
         val armored = ByteArrayOutputStream()
         ArmoredOutputStream(armored).use { it.write(whole.encoded) }
@@ -76,39 +79,54 @@ class LocalKeys(paths: AppPaths) {
     }
 
     /**
-     * The files that can be used, and why the others can't. Those of the keys in [trusted] come first, in that order,
-     * so that a key that is imported later never takes the place of one that is trusted. Then the newest does, so that
-     * one that was imported by mistake can be replaced.
+     * The files that can be used, and why the others can't, each on its own. Those of the keys in [trusted] come first,
+     * in that order, so that a key that is imported later never takes the place of one that is trusted. Then the newest
+     * does, so that one that was imported by mistake can be replaced.
      */
     internal fun load(trusted: Collection<Fingerprint>): LoadedKeys {
-        val files = io(directory) {
-            try {
-                Files.newDirectoryStream(directory, "*$SUFFIX").use { it.toList() }
-                    .associateWith { Files.getLastModifiedTime(it) }
-            } catch (_: NoSuchFileException) {
-                emptyMap()
-            }
-        }.ifError { return LoadedKeys(emptyList(), listOf(it)) }
+        val files = files().ifError { return LoadedKeys(emptyList(), listOf(it)) }
         val broken = mutableListOf<AppFileUnusable>()
-        val order = trusted.withIndex().associate { [i, fingerprint] -> fingerprint.hex + SUFFIX to i }
-        val usable = files.keys.sortedWith(
-            compareBy<Path> { order[it.fileName.toString()] ?: Int.MAX_VALUE }
-                .thenByDescending { files.getValue(it) }
-                .thenBy { it.fileName.toString() },
-        ).filter { file ->
-            val _ = read(file).ifError {
-                broken += it
-                return@filter false
-            }
-            true
+        val changedAt = mutableMapOf<Path, FileTime>()
+        for (file in files) changedAt[file] = check(file).ifError {
+            broken += it
+            continue
         }
+        val order = trusted.withIndex().associate { [i, fingerprint] -> fingerprint.hex + SUFFIX to i }
+        val usable = changedAt.keys.sortedWith(
+            compareBy<Path> { order[it.fileName.toString()] ?: Int.MAX_VALUE }
+                .thenByDescending { changedAt.getValue(it) }
+                .thenBy { it.fileName.toString() },
+        )
         return LoadedKeys(usable, broken)
     }
 
-    /** The key in [file], which must be the one that the file is named after, and nothing else. */
-    private fun read(file: Path): Outcome<PGPPublicKeyRing, AppFileUnusable> {
+    /** What is in the directory by the name of a key, sorted, whether it can be used or not. */
+    private fun files(): Outcome<List<Path>, AppFileUnusable> = io(directory) {
+        // Not the links that lead nowhere, which would seem to be no folder too.
+        if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) return emptyList<Path>().ok()
+        try {
+            Files.newDirectoryStream(directory, "*$SUFFIX").use { it.sorted() }
+        } catch (e: DirectoryIteratorException) {
+            throw e.cause ?: IOException(e)
+        }
+    }
+
+    /** When [file] was changed, if it has a key that can be used. */
+    private fun check(file: Path): Outcome<FileTime, AppFileUnusable> {
+        val _ = parse(file, content(file).ifError { return it.err() }).ifError { return it.err() }
+        return io(file) { Files.getLastModifiedTime(file) }
+    }
+
+    private fun content(file: Path): Outcome<ByteArray, AppFileUnusable> = io(file) {
+        // As in [find].
+        if (!Files.isRegularFile(file)) return AppFileUnusable(file.toString(), NO_FILE).err()
+        Files.readAllBytes(file)
+    }
+
+    /** The key in the [content] of [file], which must be the one that the file is named after, and nothing else. */
+    private fun parse(file: Path, content: ByteArray): Outcome<PGPPublicKeyRing, AppFileUnusable> {
         fun unusable(detail: String) = AppFileUnusable(file.toString(), detail).err()
-        val keyFile = PublicKeyring.parseFile(io(file) { Files.readAllBytes(file) }.ifError { return it.err() })
+        val keyFile = PublicKeyring.parseFile(content)
             .ifError { return unusable("it can't be read as a key (${it.detail})") }
         val ring = keyFile.keyring.rings.singleOrNull()
         val isNamedAfterIt =
@@ -125,6 +143,7 @@ class LocalKeys(paths: AppPaths) {
 
     private companion object {
         const val SUFFIX = ".asc"
+        const val NO_FILE = "it isn't a file that is there"
         const val MAX_SIZE = 1024 * 1024
     }
 }

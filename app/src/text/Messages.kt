@@ -4,7 +4,9 @@ import no.rosbach.pass.app.browse.ChangeState
 import no.rosbach.pass.app.conflict.Conflict
 import no.rosbach.pass.app.conflict.ConflictText
 import no.rosbach.pass.app.conflict.FailedVersion
+import no.rosbach.pass.app.store.ImportedKey
 import no.rosbach.pass.app.store.KeyWarning
+import no.rosbach.pass.app.store.TrustedKey
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.ExpiredRecipient
 import no.rosbach.pass.core.errors.AppFileUnusable
@@ -288,6 +290,23 @@ fun ImportKeyError.message(): String = when (this) {
     is AppFileUnusable -> "No key was imported. ${file.forDisplay()} can't be used. ${detail.sentence()}"
     is RecipientNotFound ->
         "No key was imported. The file has no key that can be used for ${spec.forDisplay()}. Choose another file."
+}
+
+/** What to know about a key that was imported for [recipient], or null when there is nothing. */
+fun ImportedKey.note(recipient: String): String? = when {
+    unread != null ->
+        "The key was imported, but the store can't be read now. ${unread.message()} Once it can be, the " +
+            "key still has to be trusted."
+    isUsed -> null
+    else ->
+        "Your file's key was imported, but it isn't used: there is another key for ${recipient.forDisplay()}, which " +
+            "goes first."
+}
+
+/** What to know about a key that is trusted now, or null when there is nothing. */
+fun TrustedKey.note(): String? = unread?.let {
+    "The key is trusted now, but the store can't be read. ${it.message()} New passwords are encrypted to the key " +
+        "once the store can be read again."
 }
 
 /** For a key that isn't trusted, although the user wanted that. */

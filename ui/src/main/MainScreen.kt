@@ -260,7 +260,7 @@ internal fun MainScreen(
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     // The question takes the room of the warnings.
                     keys.asked?.let { KeyQuestion(it, keys, guard) } ?: KeyWarnings(model, keys)
-                    FailedImport(keys)
+                    KeyNote(keys)
                     Column(Modifier.weight(1f).fillMaxWidth()) {
                         val edited = draft
                         when {
@@ -408,15 +408,18 @@ private fun ImportButton(label: String, recipient: String, keys: KeyActions) {
     if (keys.canImport) TextButton(onClick = { keys.import(recipient) }, enabled = !keys.isBusy) { Text(label) }
 }
 
-/** Tells why no key was imported, until the user has read it. */
+/** Tells why no key was imported, or what to know about one that was, or is trusted, until the user has read it. */
 @Composable
-private fun FailedImport(keys: KeyActions) {
-    val error = keys.importError ?: return
+private fun KeyNote(keys: KeyActions) {
+    val error = keys.importError
+    val note = keys.note
+    if (error == null && note == null) return
     Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         ScrollArea(Modifier.weight(1f).heightIn(max = 96.dp), PaddingValues(vertical = 8.dp)) {
-            ErrorText(error.message())
+            if (error != null) ErrorText(error.message())
+            if (note != null) NoteText(note, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
-        TextButton(keys::dismissImportError) { Text("Dismiss") }
+        TextButton(keys::dismiss) { Text("Dismiss") }
     }
     HorizontalDivider()
 }

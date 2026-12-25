@@ -222,32 +222,33 @@ class StoreSession private constructor(
 
     /**
      * Keeps the key in [file] that is for [recipient], see [LocalKeys.find]. It isn't trusted by this, so it is among
-     * the [untrustedKeys] afterwards, unless the user has trusted it before.
+     * the [untrustedKeys] afterwards, unless the user has trusted it before. An error means that nothing was kept.
      */
-    suspend fun importKey(file: Path, recipient: String): Outcome<Unit, ImportKeyError> {
-        withContext(Dispatchers.IO) {
+    suspend fun importKey(file: Path, recipient: String): Outcome<ImportedKey, ImportKeyError> {
+        val imported = withContext(Dispatchers.IO) {
             val found = localKeys.find(file, recipient).ifError { return@withContext it.err() }
-            localKeys.keep(found)
+            localKeys.keep(found).map { found.fingerprint }
         }.ifError { return it.err() }
-        refresh().ifError { return AppFileUnusable(it.operation, it.detail).err() }
-        return Unit.ok()
+        refresh().ifError { return ImportedKey(isUsed = false, unread = it).ok() }
+        val used = refreshing.withLock { keyring }.resolve(recipient)?.publicKey?.fingerprint?.let(Fingerprint::of)
+        return ImportedKey(isUsed = used == imported, unread = null).ok()
     }
 
     /**
      * Has new passwords encrypted to [key], which the user was shown as it is here, one of [untrustedKeys]. The key
      * files are read again first. When another key is there for one of its recipients by now, or it is for others too,
-     * that is [KeyChanged], and nothing is trusted.
+     * that is [KeyChanged]. An error means that nothing was trusted.
      */
-    suspend fun trustKey(key: UntrustedKey): Outcome<Unit, TrustKeyError> {
-        refresh().ifError { return it.err() }
-        if (key.fingerprint in settings.current.value.trusted()) return Unit.ok()
+    suspend fun trustKey(key: UntrustedKey): Outcome<TrustedKey, TrustKeyError> {
+        val unread = refresh().errorOrNull()
+        if (key.fingerprint in settings.current.value.trusted()) return TrustedKey(unread).ok()
+        if (unread != null) return unread.err()
         val now = untrustedKeys.value.find { it.fingerprint == key.fingerprint }
         if (now?.recipients != key.recipients) return KeyChanged.err()
         withContext(Dispatchers.IO) {
             settings.update { it.copy(trustedKeys = it.trustedKeys + key.fingerprint.hex) }
         }.ifError { return it.err() }
-        refresh().ifError { return it.err() }
-        return Unit.ok()
+        return TrustedKey(unread = refresh().errorOrNull()).ok()
     }
 
     private fun list(): Outcome<Unit, StoreIoFailure> {
@@ -378,6 +379,19 @@ data class UntrustedKey(
     val recipients: Set<String>,
     val isLocal: Boolean,
 )
+
+/**
+ * A key that was imported, which means that it is kept. [isUsed] is whether it is the one that there is now for the
+ * recipient that it was imported for: another key can go before it. That isn't known when [unread] says why the store
+ * couldn't be read afterwards.
+ */
+data class ImportedKey(val isUsed: Boolean, val unread: StoreIoFailure?)
+
+/**
+ * A key that is trusted from now on. When [unread] says why the store couldn't be read afterwards, new passwords are
+ * only encrypted to it once that works.
+ */
+data class TrustedKey(val unread: StoreIoFailure?)
 
 /** Logs in with the card's key that is in the settings at that moment. */
 internal class CardCredentials(private val settings: SettingsFile, private val session: CardSession) :

@@ -248,6 +248,30 @@ until it is unplugged, and you can skip the rest of A6.
   git -C ~/passkmp-test/app/store restore .
   ```
 
+- [ ] Import a key. This makes one for somebody else, in a gpg of its own, and puts them in `.gpg-id` without their key:
+
+  ```sh
+  source ~/passkmp-test/env && mkdir -m 700 ~/passkmp-test/friend &&
+  GNUPGHOME=~/passkmp-test/friend gpg --batch --passphrase '' --quick-gen-key 'pass-kmp test <friend@example.invalid>' \
+    rsa2048 default never &&
+  GNUPGHOME=~/passkmp-test/friend gpg --armor --export friend@example.invalid > ~/passkmp-test/friend.asc &&
+  cd ~/passkmp-test/other && git pull && echo friend@example.invalid >> .gpg-id && git commit -am 'Add a friend' &&
+  git push origin HEAD
+  ```
+
+  Choose **Sync now**. The main window says that the store has no key for `friend@example.invalid`.
+  - Choose **Import key…**. The system's own file dialog opens. Cancel it: nothing has changed.
+  - Choose **Import key…** again, and `friend.asc` in `~/passkmp-test`. The question has the fingerprint that
+    `GNUPGHOME=~/passkmp-test/friend gpg --fingerprint` prints. Enter does nothing. Choose **Trust this key**: the
+    warning is gone, and a new entry can be saved.
+- [ ] Take the friend out again, and choose **Sync now**:
+
+  ```sh
+  source ~/passkmp-test/env && cd ~/passkmp-test/other && git pull && sed -i '/^friend@/d' .gpg-id &&
+  git commit -am 'Remove the friend' && git push origin HEAD
+  GNUPGHOME=~/passkmp-test/friend gpgconf --kill gpg-agent
+  ```
+
 ### A9. The tray, with the mouse
 
 - [ ] Point at the icon. The tooltip says whether the PIN is remembered, and nothing from the store.

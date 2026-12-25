@@ -1,5 +1,8 @@
 package no.rosbach.pass.app.store
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.cardsim.TestKey
@@ -13,12 +16,14 @@ import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.core.errors.KeyChanged
 import no.rosbach.pass.core.errors.RecipientNotFound
 import no.rosbach.pass.core.errors.RecipientUntrusted
+import no.rosbach.pass.core.errors.StoreIoFailure
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.keys.PublicKeyring
 import no.rosbach.pass.git.ssh.KnownHosts
 import org.bouncycastle.openpgp.PGPPublicKeyRing
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
@@ -27,20 +32,25 @@ import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.createDirectories
+import kotlin.io.path.createSymbolicLinkPointingTo
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
 import kotlin.io.path.getPosixFilePermissions
 import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.moveTo
 import kotlin.io.path.name
 import kotlin.io.path.readBytes
 import kotlin.io.path.setLastModifiedTime
+import kotlin.io.path.setPosixFilePermissions
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -87,7 +97,7 @@ class LocalKeysTest {
     fun `an imported key encrypts after it was trusted, and not before`() = runBlocking {
         start()
         val before = trusted
-        session.importKey(file(alice), SPEC).throwIfError()
+        val _ = session.importKey(file(alice), SPEC).throwIfError()
 
         assertEquals(before, trusted)
         assertEquals(
@@ -96,7 +106,7 @@ class LocalKeysTest {
         assertEquals(UntrustedKey(alice.primaryFingerprint, UID, setOf(SPEC), isLocal = true), untrusted)
         assertEquals(RecipientUntrusted(SPEC, alice.primaryFingerprint).err(), create("personal/new"))
 
-        session.trustKey(untrusted).throwIfError()
+        val _ = session.trustKey(untrusted).throwIfError()
         assertEquals(before + alice.recipient, trusted)
         assertEquals(emptyList(), session.keyWarnings.value)
         assertEquals(emptyList(), session.untrustedKeys.value)
@@ -109,8 +119,8 @@ class LocalKeysTest {
     @Test
     fun `it is there after a restart`() = runBlocking {
         start()
-        session.importKey(file(alice), SPEC).throwIfError()
-        session.trustKey(untrusted).throwIfError()
+        val _ = session.importKey(file(alice), SPEC).throwIfError()
+        val _ = session.trustKey(untrusted).throwIfError()
         session.close()
         directory.resolve("key.asc").deleteExisting()
 
@@ -126,7 +136,7 @@ class LocalKeysTest {
     @Test
     fun `it isn't in the store`() = runBlocking {
         start()
-        session.importKey(file(alice), SPEC).throwIfError()
+        val _ = session.importKey(file(alice), SPEC).throwIfError()
         assertEquals(listOf("${alice.recipient}.asc"), clone.paths.keys.listDirectoryEntries().map { it.name })
         val inStore = clone.paths.store.resolve(".gpg-identities").listDirectoryEntries()
         assertEquals(listOf("0.asc"), inStore.map { it.name })
@@ -137,8 +147,8 @@ class LocalKeysTest {
         start()
         val now = Instant.fromEpochSeconds(clone.clock.now().epochSeconds)
         val old = TestKeys.rsa(bits = 1024, uid = UID, keyCreated = now - 100.days, encryptionExpiresAfter = 50.days)
-        session.importKey(file(old), SPEC).throwIfError()
-        session.trustKey(untrusted).throwIfError()
+        val _ = session.importKey(file(old), SPEC).throwIfError()
+        val _ = session.trustKey(untrusted).throwIfError()
         assertIs<KeyWarning.Expired>(session.keyWarnings.value.single())
 
         val renewed = TestKeys.renewed(old, newEncryptionExpiresAfter = 900.days, signedAt = now - 10.days)
@@ -151,8 +161,8 @@ class LocalKeysTest {
     @Test
     fun `another key that the store gets for the recipient goes before the imported one`() = runBlocking {
         start()
-        session.importKey(file(alice), SPEC).throwIfError()
-        session.trustKey(untrusted).throwIfError()
+        val _ = session.importKey(file(alice), SPEC).throwIfError()
+        val _ = session.trustKey(untrusted).throwIfError()
         clone.commitFile(".gpg-identities/alice.asc", otherAlice.publicArmored())
         clone.syncNow()
         assertEquals(UntrustedKey(otherAlice.primaryFingerprint, UID, setOf(SPEC), isLocal = false), untrusted)
@@ -161,7 +171,7 @@ class LocalKeysTest {
     @Test
     fun `nothing is trusted when the key has changed since the question`() = runBlocking {
         start()
-        session.importKey(file(alice), SPEC).throwIfError()
+        val _ = session.importKey(file(alice), SPEC).throwIfError()
         val asked = untrusted
         val before = trusted
         // It isn't known here yet: the files have it, and nothing has read them.
@@ -176,7 +186,7 @@ class LocalKeysTest {
     @Test
     fun `nothing is trusted when the key is for others than it was at the question`() = runBlocking {
         start()
-        session.importKey(file(alice), SPEC).throwIfError()
+        val _ = session.importKey(file(alice), SPEC).throwIfError()
         val asked = untrusted
         val before = trusted
         clone.paths.store.resolve("work").createDirectories().resolve(".gpg-id").writeText("${alice.recipient}\n")
@@ -184,24 +194,97 @@ class LocalKeysTest {
         assertEquals(KeyChanged.err(), session.trustKey(asked))
         assertEquals(before, trusted)
         assertEquals(setOf(SPEC, alice.recipient), untrusted.recipients)
-        session.trustKey(untrusted).throwIfError()
+        val _ = session.trustKey(untrusted).throwIfError()
         // A second yes changes nothing.
-        assertEquals(Unit.ok(), session.trustKey(asked))
+        assertEquals(TrustedKey(unread = null).ok(), session.trustKey(asked))
     }
 
     @Test
     fun `a wrong key that was imported can be replaced by the right one, and a trusted one can't`() = runBlocking {
         start()
-        session.importKey(file(otherAlice), SPEC).throwIfError()
+        val _ = session.importKey(file(otherAlice), SPEC).throwIfError()
         val wrong = clone.paths.keys.resolve("${otherAlice.recipient}.asc")
         wrong.setLastModifiedTime(FileTime.fromMillis(1_000_000_000_000))
-        session.importKey(file(alice), SPEC).throwIfError()
+        val _ = session.importKey(file(alice), SPEC).throwIfError()
         assertEquals(alice.primaryFingerprint, untrusted.fingerprint)
-        session.trustKey(untrusted).throwIfError()
+        val _ = session.trustKey(untrusted).throwIfError()
 
         wrong.setLastModifiedTime(FileTime.fromMillis(9_000_000_000_000))
         session.refresh().throwIfError()
         assertEquals(emptyList(), session.untrustedKeys.value)
+    }
+
+    // What is said matches what is on disk.
+
+    private val storeAside get() = clone.paths.root.resolve("store-aside")
+
+    private fun hideStore() {
+        val _ = clone.paths.store.moveTo(storeAside)
+    }
+
+    private fun showStore() {
+        val _ = storeAside.moveTo(clone.paths.store)
+    }
+
+    @Test
+    fun `a key that is saved as trusted is no error when the store can't be read afterwards`() = runBlocking {
+        start()
+        val _ = session.importKey(file(alice), SPEC).throwIfError()
+        // Runs while the settings are saved, so between the two times that the store is read.
+        val hiding = clone.scope.launch(Dispatchers.Unconfined) {
+            clone.settings.current.first { alice.recipient in it.trustedKeys }
+            hideStore()
+        }
+        val result = session.trustKey(untrusted)
+        hiding.join()
+
+        assertNotNull(result.throwIfError().unread)
+        assertTrue(alice.recipient in SettingsFile.open(clone.paths).throwIfError().current.value.trustedKeys)
+        // The same again, as the question can be asked again until the store is read.
+        assertNotNull(session.trustKey(untrusted).throwIfError().unread)
+        showStore()
+        assertEquals(TrustedKey(unread = null).ok(), session.trustKey(untrusted))
+        assertEquals(emptyList(), session.keyWarnings.value)
+    }
+
+    @Test
+    fun `nothing is trusted when the store can't be read first, or the settings can't be saved`() = runBlocking {
+        start()
+        val _ = session.importKey(file(alice), SPEC).throwIfError()
+        val [asked, before] = untrusted to trusted
+        hideStore()
+        assertIs<StoreIoFailure>(assertIs<Outcome.Err<*>>(session.trustKey(asked)).error)
+        showStore()
+        assertEquals(before, trusted)
+
+        clone.paths.settings.deleteExisting()
+        clone.paths.settings.resolve("in the way").createDirectories()
+        assertIs<AppFileUnusable>(assertIs<Outcome.Err<*>>(session.trustKey(asked)).error)
+        assertEquals(before, trusted)
+        assertEquals(asked, untrusted)
+    }
+
+    @Test
+    fun `a key that is kept is no error when the store can't be read afterwards`() = runBlocking {
+        start()
+        hideStore()
+        assertNotNull(session.importKey(file(alice), SPEC).throwIfError().unread)
+        showStore()
+        session.refresh().throwIfError()
+        assertEquals(alice.primaryFingerprint, untrusted.fingerprint)
+    }
+
+    @Test
+    fun `it is told when another key is used than the one that was imported`() = runBlocking {
+        start()
+        // It has nothing to encrypt to, so the recipient has no key, but it goes first.
+        val bare = PGPPublicKeyRing(listOf(otherAlice.publicRing.publicKey))
+        clone.commitFile(".gpg-identities/alice.gpg", bare.encoded)
+        clone.syncNow()
+        assertEquals(ImportedKey(isUsed = false, unread = null).ok(), session.importKey(file(alice), SPEC))
+        clone.commitFile(".gpg-identities/alice.gpg", null)
+        clone.syncNow()
+        assertEquals(ImportedKey(isUsed = true, unread = null).ok(), session.importKey(file(alice), SPEC))
     }
 
     // The file.
@@ -312,8 +395,8 @@ class LocalKeysTest {
     @Test
     fun `a broken file that was kept is told about, and doesn't stop the others`() = runBlocking {
         start()
-        session.importKey(file(alice), SPEC).throwIfError()
-        session.trustKey(untrusted).throwIfError()
+        val _ = session.importKey(file(alice), SPEC).throwIfError()
+        val _ = session.trustKey(untrusted).throwIfError()
         val broken = mapOf(
             // A key under the name of another.
             "${bob.recipient}.asc" to otherAlice.publicArmored(),
@@ -331,6 +414,44 @@ class LocalKeysTest {
         keys.keep(keys.find(file(bob), bob.recipient).throwIfError()).throwIfError()
         session.refresh().throwIfError()
         assertEquals(2, session.brokenKeys.value.size)
+    }
+
+    @Test
+    fun `a link that leads nowhere is told about, and doesn't hide the others`() = runBlocking {
+        start()
+        val _ = session.importKey(file(alice), SPEC).throwIfError()
+        val _ = session.trustKey(untrusted).throwIfError()
+        val link = clone.paths.keys.resolve("${bob.recipient}.asc")
+        val _ = link.createSymbolicLinkPointingTo(directory.resolve("nowhere"))
+        session.refresh().throwIfError()
+
+        assertEquals(listOf(link.toString()), session.brokenKeys.value.map { it.file })
+        assertEquals(emptyList(), session.keyWarnings.value)
+        create("personal/new").throwIfError()
+    }
+
+    @Test
+    fun `a folder of keys that is a link that leads nowhere is told about`() = runBlocking {
+        start()
+        val _ = clone.paths.keys.createSymbolicLinkPointingTo(directory.resolve("nowhere"))
+        session.refresh().throwIfError()
+        assertEquals(clone.paths.keys.toString(), session.brokenKeys.value.single().file)
+    }
+
+    @Test
+    fun `a kept file that can't be read now isn't replaced`() {
+        assumeTrue("posix" in directory.fileSystem.supportedFileAttributeViews())
+        keys.keep(keys.find(file(alice), SPEC).throwIfError()).throwIfError()
+        val kept = clone.paths.keys.listDirectoryEntries().single()
+        val content = kept.readBytes()
+        val again = keys.find(file(alice.publicRing.encoded), SPEC).throwIfError()
+        kept.setPosixFilePermissions(emptySet())
+        assumeFalse(Files.isReadable(kept))
+        val result = keys.keep(again)
+        assertEquals(emptySet(), kept.getPosixFilePermissions(), "it is another file")
+        kept.setPosixFilePermissions(PosixFilePermissions.fromString("rw-------"))
+        assertIs<Outcome.Err<*>>(result)
+        assertContentEquals(content, kept.readBytes())
     }
 
     @Test

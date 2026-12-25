@@ -15,6 +15,7 @@ import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.store.UntrustedKey
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
+import no.rosbach.pass.app.text.note
 import no.rosbach.pass.core.errors.ImportKeyError
 import no.rosbach.pass.core.errors.KeyChanged
 import no.rosbach.pass.core.errors.TrustKeyError
@@ -49,6 +50,10 @@ internal class KeyActions(
     var importError: ImportKeyError? by mutableStateOf(null)
         private set
 
+    /** What to know about the last key that was imported or trusted, until the user has read it. */
+    var note: String? by mutableStateOf(null)
+        private set
+
     /** While a file is chosen or read, or a key is being trusted. */
     var isBusy: Boolean by mutableStateOf(false)
         private set
@@ -62,21 +67,24 @@ internal class KeyActions(
     }
 
     fun import(recipient: String) = whileBusy {
-        importError = null
+        dismiss()
         val file = chooseFile?.invoke() ?: return@whileBusy
-        model.importKey(file, recipient).ifError {
+        val imported = model.importKey(file, recipient).ifError {
             importError = it
             return@whileBusy
         }
-        ask(recipient)
+        note = imported.note(recipient)
+        // What is known otherwise is from before the import.
+        if (imported.unread == null) ask(recipient)
     }
 
     fun trust() = whileBusy {
         trustError = null
-        model.trustKey(asked ?: return@whileBusy).ifError {
+        val trusted = model.trustKey(asked ?: return@whileBusy).ifError {
             trustError = it
             return@whileBusy
         }
+        note = trusted.note()
         asked = null
     }
 
@@ -85,8 +93,10 @@ internal class KeyActions(
         if (!isBusy) asked = null
     }
 
-    fun dismissImportError() {
+    /** The user has read [importError] or [note], of which there is only one. */
+    fun dismiss() {
         importError = null
+        note = null
     }
 
     private fun whileBusy(block: suspend () -> Unit) {

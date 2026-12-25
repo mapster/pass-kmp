@@ -6,7 +6,9 @@ import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.browse.ChangeState
 import no.rosbach.pass.app.conflict.Conflict
 import no.rosbach.pass.app.conflict.ConflictText
+import no.rosbach.pass.app.store.ImportedKey
 import no.rosbach.pass.app.store.KeyWarning
+import no.rosbach.pass.app.store.TrustedKey
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.ExpiredRecipient
 import no.rosbach.pass.core.Outcome
@@ -119,6 +121,22 @@ class MessagesTest {
         val message = EntryChanged("work/a\u202Eb").notRepaired(name)
         assertTrue(message.startsWith("work/a\uFFFDb wasn't repaired. "), message)
         assertFalse('\u202E' in message)
+    }
+
+    @Test
+    fun `a key that was saved without the store being read says that it was`() {
+        val unread = StoreIoFailure("list", "no\u202E access")
+        val imported = assertNotNull(ImportedKey(isUsed = false, unread).note("a@example.invalid"))
+        assertTrue(imported.startsWith("The key was imported, but the store can't be read now. "), imported)
+        val trusted = assertNotNull(TrustedKey(unread).note())
+        assertTrue(trusted.startsWith("The key is trusted now, but the store can't be read. "), trusted)
+        for (note in listOf(imported, trusted)) assertContains(note, unread.message())
+        assertNull(TrustedKey(unread = null).note())
+        assertNull(ImportedKey(isUsed = true, unread = null).note("a@example.invalid"))
+        assertEquals(
+            "Your file's key was imported, but it isn't used: there is another key for a\uFFFD, which goes first.",
+            ImportedKey(isUsed = false, unread = null).note("a\u202E"),
+        )
     }
 
     /** The classes in a sealed set. `KClass.sealedSubclasses` would need kotlin-reflect. */

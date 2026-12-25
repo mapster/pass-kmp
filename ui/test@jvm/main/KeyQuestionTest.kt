@@ -7,6 +7,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -20,6 +21,9 @@ import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import no.rosbach.pass.app.text.message
 import no.rosbach.pass.cardsim.TestKeys
@@ -27,11 +31,13 @@ import no.rosbach.pass.core.errors.KeyChanged
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.ui.AppTheme
 import no.rosbach.pass.ui.quick.PopupFixture
+import org.bouncycastle.openpgp.PGPPublicKeyRing
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.moveTo
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 import kotlin.test.AfterTest
@@ -217,6 +223,56 @@ class KeyQuestionTest {
         }
     }
 
+    private fun hideStore() {
+        val _ = fixture.paths.store.moveTo(directory.resolve("aside"))
+    }
+
+    @Test
+    fun `an import that can't read the store afterwards says that it was done, until that is read`() {
+        runComposeUiTest {
+            show()
+            chosen = file(alice.publicArmored())
+            hideStore()
+            click("Import key…")
+            await { isShown("The key was imported, but") }
+            assertFalse(isShown("No key was imported"))
+            assertFalse(isShown(READABLE))
+            assertEquals(1, fixture.paths.keys.listDirectoryEntries().size)
+            onNodeWithText("Dismiss").performClick()
+            assertFalse(isShown("The key was imported, but"))
+        }
+    }
+
+    @Test
+    fun `a yes that can't read the store afterwards says that the key is trusted, and ends the question`() {
+        runComposeUiTest {
+            show("a.asc" to alice.publicArmored())
+            click("Trust…")
+            // Runs while the settings are saved, so between the two times that the store is read.
+            val hiding = fixture.scope.launch(Dispatchers.Unconfined) {
+                fixture.settings.current.first { alice.recipient in it.trustedKeys }
+                hideStore()
+            }
+            click("Trust this key")
+            await { hiding.isCompleted && isShown("The key is trusted now, but") }
+            assertFalse(isShown(READABLE))
+            assertEquals(setOf(alice.recipient), trusted)
+        }
+    }
+
+    @Test
+    fun `a question about another key than the one in the file says so`() {
+        runComposeUiTest {
+            val bare = PGPPublicKeyRing(listOf(otherAlice.publicRing.publicKey))
+            show("a.gpg" to bare.encoded)
+            chosen = file(alice.publicArmored())
+            click("Import key…")
+            await { isShown(READABLE) }
+            assertQuestion(otherAlice.recipient)
+            onNodeWithText("Your file's key was imported, but it isn't used", substring = true).assertIsDisplayed()
+        }
+    }
+
     @Test
     fun `only one file is chosen at a time`() {
         runComposeUiTest {
@@ -225,8 +281,8 @@ class KeyQuestionTest {
             click("Import key…")
             onNodeWithText("Import key…").assertIsNotEnabled()
             choosing.complete(null)
-            await { true }
-            click("Import key…")
+            waitForIdle()
+            onNodeWithText("Import key…").assertIsEnabled()
         }
     }
 

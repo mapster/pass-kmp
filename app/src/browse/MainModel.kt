@@ -26,9 +26,11 @@ import no.rosbach.pass.app.copy.EntryField
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.edit.EntryEditor
 import no.rosbach.pass.app.health.StoreHealth
+import no.rosbach.pass.app.store.ImportedKey
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
+import no.rosbach.pass.app.store.TrustedKey
 import no.rosbach.pass.app.store.UntrustedKey
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.StoreListing
@@ -244,11 +246,12 @@ class MainModel(
     }.await()
 
     /** Keeps the key in [file] for [recipient], as [StoreSession.importKey] does. Trusting it is another question. */
-    suspend fun importKey(file: Path, recipient: String): Outcome<Unit, ImportKeyError> =
+    suspend fun importKey(file: Path, recipient: String): Outcome<ImportedKey, ImportKeyError> =
         scope.async { store.importKey(file, recipient) }.await()
 
     /** Trusts [key], which is as the user was shown it, as [StoreSession.trustKey] does. */
-    suspend fun trustKey(key: UntrustedKey): Outcome<Unit, TrustKeyError> = scope.async { store.trustKey(key) }.await()
+    suspend fun trustKey(key: UntrustedKey): Outcome<TrustedKey, TrustKeyError> =
+        scope.async { store.trustKey(key) }.await()
 
     /** Forgets the PIN, and locks the card in the background. */
     fun forgetPin() {
