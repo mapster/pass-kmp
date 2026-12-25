@@ -25,6 +25,7 @@ import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKey
 import no.rosbach.pass.cardsim.TestKeys
 import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.errors.AuthenticationRejected
 import no.rosbach.pass.core.errors.CardUnavailable
@@ -37,6 +38,7 @@ import no.rosbach.pass.core.errors.RecipientNotFound
 import no.rosbach.pass.core.errors.StoreIoFailure
 import no.rosbach.pass.core.errors.UnsupportedRemote
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.sync.FileChange
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.CardSession
 import no.rosbach.pass.crypto.PassCrypto
@@ -691,9 +693,9 @@ class SetupTest {
             if (file == changed) file.writeText(committed) else file.deleteExisting()
         }
 
-        paths.store.resolve("mine.gpg").writeText("mine")
+        val mine = listOf(FileChange("mine.gpg", Ciphertext("mine".encodeToByteArray())))
         GitStoreRepository.open(paths.store, CommitIdentity("test", "test@example.invalid"), access(testKey))
-            .throwIfError().use { it.exclusive { commit("Add mine") }.throwIfError() }
+            .throwIfError().use { it.exclusive { change("Add mine", mine) }.throwIfError() }
         setup.startOver()
 
         assertIs<GitIoFailure>(step<TrustKeys>().error)

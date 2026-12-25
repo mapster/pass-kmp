@@ -39,14 +39,20 @@ sealed interface ReadEntryError : CopyError
 /** Future: typealias CopyError = ReadEntryError | FieldMissing | ClipboardBusy */
 sealed interface CopyError
 
-/** Future: typealias WriteEntryError = RecipientsError | EncryptError | StoreIoFailure | GitIoFailure */
+/** Future: typealias WriteEntryError = RecipientsError | EncryptError | SaveError */
 sealed interface WriteEntryError
 
-/** Future: typealias DeleteEntryError = StoreAccessError | GitIoFailure */
+/** Future: typealias DeleteEntryError = StoreAccessError | SaveError */
 sealed interface DeleteEntryError
 
-/** Future: typealias MoveEntryError = StoreMoveError | GitIoFailure */
+/** Future: typealias MoveEntryError = StoreMoveError | SaveError */
 sealed interface MoveEntryError
+
+/** Future: typealias ChangeError = NotChanged | GitIoFailure. With [GitIoFailure], the change **was recorded**. */
+sealed interface ChangeError
+
+/** Future: typealias SaveError = StoreIoFailure | GitIoFailure */
+sealed interface SaveError : WriteEntryError, DeleteEntryError, MoveEntryError
 
 /** Future: typealias SshIdentityError = CardIoError | NoAuthenticationKey | UnsupportedCardKey */
 sealed interface SshIdentityError : UseCardError, SetupError
@@ -100,7 +106,10 @@ data class NoGpgId(val name: String) : RecipientsError, SetupError
 
 /** A filesystem operation failed; translated from java.nio `IOException` at the boundary. */
 data class StoreIoFailure(val operation: String, val detail: String) :
-    StoreAccessError, StoreMoveError, RecipientsError, WriteEntryError, SetupError, StartError
+    StoreAccessError, StoreMoveError, RecipientsError, SaveError, SetupError, StartError
+
+/** A change to the store's files was refused. Nothing was changed. [detail] says why. */
+data class NotChanged(val detail: String) : ChangeError
 
 // App leaves.
 
@@ -176,7 +185,7 @@ data class UnsupportedRemote(val reason: String) : OpenError, SetupError
 
 /** A local file that git needs, such as the known hosts or the repository, could not be read or written. */
 data class GitIoFailure(val operation: String, val detail: String) :
-    RemoteError, OpenError, IntegrateError, WriteEntryError, DeleteEntryError, MoveEntryError
+    RemoteError, OpenError, IntegrateError, SaveError, ChangeError
 
 /** No SSH connection to [host] could be made, or it was lost or went silent. */
 data class RemoteUnreachable(val host: String) : RemoteError

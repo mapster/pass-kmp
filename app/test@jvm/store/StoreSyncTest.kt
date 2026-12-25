@@ -16,6 +16,7 @@ import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKeys
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.AuthenticationRejected
 import no.rosbach.pass.core.errors.CardUnavailable
@@ -28,6 +29,7 @@ import no.rosbach.pass.core.errors.NotAClone
 import no.rosbach.pass.core.errors.RemoteRejected
 import no.rosbach.pass.core.errors.UnknownHostKey
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.sync.FileChange
 import no.rosbach.pass.core.sync.SyncResult.Synced
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.card.CardConnector
@@ -154,8 +156,7 @@ class StoreSyncTest {
 
     /** Commits an entry in the clone, as a save would. */
     private suspend fun save(entry: String) = checkNotNull(store.repository).exclusive {
-        paths.store.resolve("$entry.gpg").writeText(entry)
-        commit("Save it")
+        change("Save it", listOf(FileChange("$entry.gpg", Ciphertext(entry.encodeToByteArray()))))
     }.throwIfError()
 
     private fun listed(): List<String> = store.listing.value.names.map { it.path }

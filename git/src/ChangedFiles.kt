@@ -13,17 +13,17 @@ import org.eclipse.jgit.treewalk.TreeWalk
  * The files that a commit of everything in the working tree would add, change or delete, sorted by path. This only
  * reads, and stages nothing. It reads every file, as staging does, and so doesn't rely on their times.
  *
- * What counts is what `GitStoreRepository.exclusive` would commit. So a file that it leaves out, or that a
- * `.gitattributes` made the checkout change, is no change here either. Nor does it matter what is staged.
+ * What [StoreTreeIterator] ignores, or a `.gitattributes` made the checkout change, is no change. Nor is what the system
+ * does with a file of its own, see [isSystemFile]. It doesn't matter what is staged.
  */
 internal fun changedFiles(repository: Repository): List<String> =
-    changedPaths(repository, repository.resolve("${Constants.HEAD}^{tree}"), workingFiles(repository))
+    changedPaths(repository, headOf(repository).tree, workingFiles(repository))
 
-/** The paths where [files] differ from those in [tree]. */
+/** The paths where [files] differ from those in [tree], without [system files][isSystemFile]. */
 internal fun changedPaths(repository: Repository, tree: ObjectId, files: List<TreeFile>): List<String> {
     val old = files(repository, tree).associateBy { it.path }
     val new = files.associateBy { it.path }
-    return (old.keys + new.keys).filter { old[it] != new[it] }.sorted()
+    return (old.keys + new.keys).filter { old[it] != new[it] && !isSystemFile(it) }.sorted()
 }
 
 /**

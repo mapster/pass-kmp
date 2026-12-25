@@ -22,6 +22,7 @@ import no.rosbach.pass.cardsim.TestKeys
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.StoreListing
+import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.GitIoFailure
@@ -30,6 +31,7 @@ import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.errors.StoreIoFailure
 import no.rosbach.pass.core.errors.UnsupportedRemote
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.sync.FileChange
 import no.rosbach.pass.core.sync.SyncResult.Synced
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.PassCrypto
@@ -193,7 +195,9 @@ class StoreSessionTest {
         val session = open()
 
         assertNull(session.sync)
-        assertIs<NotAClone>(session.syncProblem)
+        val problem = assertIs<NotAClone>(session.syncProblem)
+        val name = EntryName.parse(NAME).throwIfError()
+        assertEquals(StoreIoFailure("save", problem.detail).err(), session.passwords.delete(name))
         assertEquals("secret of $NAME\n", session.password())
         assertEquals(Unit.ok(), session.refresh())
     }
@@ -255,8 +259,8 @@ class StoreSessionTest {
     private suspend fun GitTestServer.committer(): String {
         open().use { session ->
             checkNotNull(session.repository).exclusive {
-                paths.store.resolve("personal/example.org.gpg").writeText("changed")
-                commit("Save it")
+                val content = Ciphertext("changed".encodeToByteArray())
+                change("Save it", listOf(FileChange("personal/example.org.gpg", content)))
             }.throwIfError()
             assertEquals(Synced(pulled = 0, pushed = 1).ok(), session.sync?.sync())
         }

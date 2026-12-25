@@ -34,7 +34,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-/** A clone that is opened with [UncommittedFiles.REFUSE], as the app does. */
+/** Files that something else than the app has changed. */
 class RefusedChangesTest {
     @TempDir
     lateinit var directory: Path
@@ -51,7 +51,6 @@ class RefusedChangesTest {
     private fun start(vararg files: RemoteFile) {
         server.repository.commitFiles("main", *files)
         device = TestDevice(directory, "device", server, testKey)
-        device.reopen(UncommittedFiles.REFUSE)
         server.commands.clear()
     }
 
@@ -254,7 +253,7 @@ class RefusedChangesTest {
     }
 
     @Test
-    fun `inside exclusive, what is saved is still committed`() = runBlocking {
+    fun `what the app saves is no such change`() = runBlocking {
         device.save("personal/new.gpg", "new")
         assertEquals(Synced(pulled = 0, pushed = 1).ok(), device.sync())
     }

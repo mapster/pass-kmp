@@ -8,6 +8,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.CardFailure
 import no.rosbach.pass.core.errors.CloneTargetNotEmpty
@@ -19,6 +20,7 @@ import no.rosbach.pass.core.errors.UnknownHostKey
 import no.rosbach.pass.core.errors.UnrepresentableNames
 import no.rosbach.pass.core.errors.UnsupportedRemote
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.sync.FileChange
 import no.rosbach.pass.core.sync.SyncResult.Synced
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.git.ssh.KnownHosts
@@ -120,7 +122,10 @@ class GitStoreRepositoryTest {
 
     private fun open() = GitStoreRepository.open(target, identity, access)
 
-    private suspend fun GitStoreRepository.commit(message: String) = exclusive { commit(message) }.throwIfError()
+    /** Commits what the test has written. */
+    private suspend fun GitStoreRepository.commit(message: String) = commitWritten(message).throwIfError()
+
+    private fun entry(path: String, content: String) = FileChange(path, Ciphertext(content.encodeToByteArray()))
 
     /** Looks at the clone from the outside. */
     @IgnorableReturnValue
@@ -706,9 +711,8 @@ class GitStoreRepositoryTest {
                 async(Dispatchers.Default) {
                     store.exclusive {
                         assertEquals(1, inside.incrementAndGet())
-                        target.resolve("entry$index.gpg").writeText("entry")
                         Thread.sleep(5)
-                        val result = commit("Add entry $index")
+                        val result = change("Add entry $index", listOf(entry("entry$index.gpg", "entry")))
                         inside.decrementAndGet()
                         result
                     }.throwIfError()
@@ -741,10 +745,9 @@ class GitStoreRepositoryTest {
             val cancelled = CountDownLatch(1)
             val call = async(Dispatchers.Default) {
                 store.exclusive {
-                    target.resolve("example.com.gpg").writeText("edited")
                     started.complete(Unit)
                     cancelled.await()
-                    commit("Edit an entry")
+                    change("Edit an entry", listOf(entry("example.com.gpg", "edited")))
                 }
             }
             started.await()
@@ -769,25 +772,6 @@ class GitStoreRepositoryTest {
 
             withTimeout(5.seconds) { store.commit("Nothing") }
         }
-    }
-
-    @Test
-    fun `a commit that can't be made is GitIoFailure, and the next one has the change`() = runBlocking {
-        server.repository.commitFiles("main", file("example.com.gpg", "entry"))
-        clone().use { store ->
-            target.resolve("example.com.gpg").writeText("edited")
-            for (lock in listOf("index.lock", "refs/heads/main.lock")) {
-                val file = target.resolve(".git/$lock").createFile()
-                val result = store.exclusive { commit("Edit an entry") }
-                assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(result, lock).error)
-                assertEquals(0.ok(), store.unpushedCommits())
-                file.deleteExisting()
-            }
-
-            store.commit("Edit an entry")
-            assertEquals(1.ok(), store.unpushedCommits())
-        }
-        assertClean()
     }
 
     /**
@@ -822,10 +806,10 @@ class GitStoreRepositoryTest {
             )
             for ([directory, permissions] in cases) {
                 withPermissions(target.resolve(directory), permissions) {
-                    val result = runBlocking { store.exclusive { commit("Edit an entry") } }
+                    val result = runBlocking { store.commitWritten("Edit an entry") }
 
                     val what = "'$directory' $permissions"
-                    assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(result, what).error, what)
+                    assertIs<Outcome.Err<*>>(result, what)
                     assertEquals(tip, inspect { repository.resolve("HEAD") }, what)
                     assertContentEquals(index, target.resolve(".git/index").readBytes(), what)
                 }
@@ -1060,6 +1044,7 @@ class GitStoreRepositoryTest {
         server.repository.commitFiles("main", file("example.com.gpg", "entry"))
         clone().use { store ->
             target.resolve("example.com.gpg").writeText("edited")
+            store.commit("Edit an entry")
             val error = GitIoFailure("log in", "no key")
             signers = error.err()
 

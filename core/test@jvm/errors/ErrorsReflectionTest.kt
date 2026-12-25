@@ -16,6 +16,7 @@ class ErrorsReflectionTest {
         EntryAlreadyExists::class.java,
         NoGpgId::class.java,
         StoreIoFailure::class.java,
+        NotChanged::class.java,
         AppFileUnusable::class.java,
         FieldMissing::class.java,
         ClipboardBusy::class.java,

@@ -4,26 +4,32 @@ import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.crypto.EntryCrypto
 import no.rosbach.pass.core.crypto.KeyHealth
 import no.rosbach.pass.core.errors.DeleteEntryError
+import no.rosbach.pass.core.errors.EntryAlreadyExists
 import no.rosbach.pass.core.errors.EntryNotFound
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.MoveEntryError
+import no.rosbach.pass.core.errors.NotChanged
 import no.rosbach.pass.core.errors.ReadEntryError
+import no.rosbach.pass.core.errors.SaveError
 import no.rosbach.pass.core.errors.StoreIoFailure
 import no.rosbach.pass.core.errors.WriteEntryError
-import no.rosbach.pass.core.sync.NoHistory
+import no.rosbach.pass.core.sync.FileChange
 import no.rosbach.pass.core.sync.StoreHistory
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 
 /**
- * Reads and writes the entries of [store], encrypted with [crypto]. Every change is committed to [history], together
- * with any earlier change whose commit failed.
+ * Reads the entries of [store], encrypted with [crypto]. Every change is made by [history], which records it.
+ *
+ * On [GitIoFailure] a change **was recorded**, and only the files don't have it yet. They get it before the next
+ * change, sync or start of the app, so it must not be made again. Until then, reading may give what was there before.
+ * On any other error nothing was changed.
  */
 class PassService(
     private val store: PasswordStore,
     private val crypto: EntryCrypto,
-    private val history: StoreHistory = NoHistory,
+    private val history: StoreHistory,
     private val clock: Clock = Clock.System,
 ) {
     /** All entries, and the directories that can't be read. An error only when the store's root can't be read. */
@@ -75,8 +81,8 @@ class PassService(
      * Encrypts [entry] to the recipients that apply to [name] and stores it, replacing any existing entry. Expired
      * recipient keys are an error unless [allowExpiredRecipients]. The caller still owns [entry].
      *
-     * On [GitIoFailure] the entry **was saved**, and only the commit failed. The next commit or sync picks it up. On
-     * any other error nothing was saved.
+     * It is a [StoreIoFailure] when a `.gpg-id` that could apply to the entry isn't as in the last commit, since that
+     * could change who can read it.
      */
     suspend fun write(
         name: EntryName,
@@ -102,28 +108,49 @@ class PassService(
         val message =
             if (store.exists(name)) "Edit password for ${name.path} using passkmp."
             else "Add given password for ${name.path} to store."
-        store.write(name, ciphertext).ifError { return it.err() }
-        return commit(message)
+        return save(message, listOf(FileChange(name.file, ciphertext)), relyingOn = name.gpgIds())
     }
 
-    /**
-     * Deletes the entry. On [GitIoFailure] it **was deleted**, and only the commit failed. The next commit or sync
-     * picks that up. On any other error nothing was deleted.
-     */
+    /** Deletes the entry. */
     suspend fun delete(name: EntryName): Outcome<Unit, DeleteEntryError> = history.exclusive {
-        store.delete(name).ifError { return@exclusive it.err() }
-        commit("Remove ${name.path} from store.")
+        if (!store.exists(name)) return@exclusive EntryNotFound(name.path).err()
+        save("Remove ${name.path} from store.", listOf(FileChange(name.file, content = null)))
     }
 
     /**
      * Renames [from] to [to], refusing to overwrite. The entry isn't encrypted again, so it keeps its recipients also
-     * when others apply to [to]. On [GitIoFailure] it **was renamed**, and only the commit failed. The next commit or
-     * sync picks that up. On any other error nothing was renamed.
+     * when others apply to [to].
      */
     suspend fun move(from: EntryName, to: EntryName): Outcome<Unit, MoveEntryError> = history.exclusive {
-        store.move(from, to).ifError { return@exclusive it.err() }
-        commit("Rename ${from.path} to ${to.path}.")
+        if (!store.exists(from)) return@exclusive EntryNotFound(from.path).err()
+        if (store.exists(to)) return@exclusive EntryAlreadyExists(to.path).err()
+        val content = store.read(from).ifError { error ->
+            return@exclusive when (error) {
+                is EntryNotFound -> error.err()
+                is StoreIoFailure -> error.err()
+            }
+        }
+        val changes = listOf(FileChange(from.file, content = null), FileChange(to.file, content))
+        save("Rename ${from.path} to ${to.path}.", changes, relyingOn = to.gpgIds())
     }
+
+    private fun StoreHistory.Scope.save(
+        message: String,
+        changes: List<FileChange>,
+        relyingOn: List<String> = emptyList(),
+    ): Outcome<Unit, SaveError> = change(message, changes, relyingOn).ifError { error ->
+        return when (error) {
+            is NotChanged -> StoreIoFailure("save", error.detail).err()
+            is GitIoFailure -> error.err()
+        }
+    }.ok()
+
+    private val EntryName.file: String get() = path + ENTRY_SUFFIX
+
+    /** Each `.gpg-id` that could apply to the entry, whether it exists or not: in its folder, and in all above. */
+    private fun EntryName.gpgIds(): List<String> =
+        generateSequence(parent) { it.substringBeforeLast('/', "").ifEmpty { null } }
+            .map { "$it/$GPG_ID" }.toList() + GPG_ID
 
     /** Key health of every recipient in the store's `.gpg-id` files, once each. */
     fun keyHealth(warnWithin: Duration = 60.days): Outcome<List<KeyHealth>, StoreIoFailure> =

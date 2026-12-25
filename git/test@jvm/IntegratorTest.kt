@@ -2,13 +2,16 @@ package no.rosbach.pass.git
 
 import kotlinx.coroutines.runBlocking
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.GitIoFailure
+import no.rosbach.pass.core.errors.NotChanged
 import no.rosbach.pass.core.errors.UnrepresentableNames
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.ConflictSide
 import no.rosbach.pass.core.sync.ConflictVersion
 import no.rosbach.pass.core.sync.ConflictedFile
+import no.rosbach.pass.core.sync.FileChange
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.git.ssh.KnownHosts
 import no.rosbach.pass.git.transport.GitAccess
@@ -122,7 +125,7 @@ class IntegratorTest {
     ): ObjectId {
         write(*changes)
         if (at == null) {
-            runBlocking { store.exclusive { commit(message) } }.throwIfError()
+            runBlocking { store.commitWritten(message) }.throwIfError()
         } else {
             val _ = git.add().addFilepattern(".").call()
             val _ = git.add().addFilepattern(".").setUpdate(true).call()
@@ -628,7 +631,7 @@ class IntegratorTest {
     }
 
     private fun tryCommit(message: String = "Save uncommitted changes.") =
-        runBlocking { store.exclusive { commit(message) } }
+        runBlocking { store.commitWritten(message) }
 
     @Test
     fun `what the remote undid after an interruption stays undone`() {
@@ -876,7 +879,7 @@ class IntegratorTest {
 
         // It can't be finished yet, so nothing is committed.
         write("a.gpg" to "a3")
-        assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(tryCommit()).error)
+        assertIs<Outcome.Err<*>>(tryCommit())
         assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(integrate()).error)
         assertEquals(before, head)
         lock.deleteExisting()
@@ -900,11 +903,11 @@ class IntegratorTest {
         val result = runBlocking {
             store.exclusive {
                 lock.deleteExisting()
-                commit("Edit a")
+                change("Edit a", listOf(FileChange("a.gpg", Ciphertext("a2".encodeToByteArray()))))
             }
         }
 
-        assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(result).error)
+        assertIs<NotChanged>(assertIs<Outcome.Err<*>>(result).error)
         assertEquals(before, head)
     }
 
@@ -925,7 +928,7 @@ class IntegratorTest {
             assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(GitStoreRepository.open(target, identity, access)).error)
             // Not to be taken for deleted files.
             personal.setPosixFilePermissions(PosixFilePermissions.fromString("---------"))
-            assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(tryCommit()).error)
+            assertIs<Outcome.Err<*>>(tryCommit())
             assertEquals(before, head)
         } finally {
             personal.setPosixFilePermissions(PosixFilePermissions.fromString("rwx------"))
@@ -1130,6 +1133,28 @@ class IntegratorTest {
         assertEquals(mine, head)
         assertEquals("mine", target.resolve("a.gpg").readText())
         assertClean()
+    }
+
+    @Test
+    fun `a clone that disappeared is an error`() {
+        start(file("a.gpg", "a"))
+        val tip = remote("a.gpg" to "a2")
+        val files = disk()
+        assertTrue(target.resolve(".git").toFile().deleteRecursively())
+
+        val integrator = Integrator(repository, identity, caseInsensitive = false)
+        assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(integrator.integrate(tip)).error)
+        assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(integrator.conflicts(tip)).error)
+        assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(store.conflicts()).error)
+        assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(store.unpushedCommits()).error)
+        assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(store.hasUncommittedFiles()).error)
+        assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(runBlocking { store.sync() }).error)
+        val change = listOf(FileChange("a.gpg", Ciphertext("a3".encodeToByteArray())))
+        val result = runBlocking { store.exclusive { change("Edit a", change) } }
+        assertIs<NotChanged>(assertIs<Outcome.Err<*>>(result).error)
+
+        assertEquals(files, disk())
+        assertTrue(Files.notExists(target.resolve(".git")))
     }
 
     @Test

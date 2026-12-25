@@ -6,6 +6,7 @@ import no.rosbach.pass.core.crypto.KeyHealth
 import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.errors.MalformedMessage
 import no.rosbach.pass.core.errors.StoreIoFailure
+import no.rosbach.pass.core.sync.PlainFiles
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.nio.file.Files
@@ -25,7 +26,7 @@ class PassServiceTest {
     private val root: Path = createTempDirectory("passkmp-service")
     private val store = PasswordStore(root)
     private val crypto = ScanCrypto()
-    private val service = PassService(store, crypto)
+    private val service = PassService(store, crypto, PlainFiles(store))
 
     @OptIn(ExperimentalPathApi::class)
     @AfterTest
@@ -84,7 +85,8 @@ class PassServiceTest {
         givenEntry("store/a")
 
         withLocked("store") {
-            val result = PassService(PasswordStore(root.resolve("store")), crypto).scanIntegrity()
+            val unreadable = PasswordStore(root.resolve("store"))
+            val result = PassService(unreadable, crypto, PlainFiles(unreadable)).scanIntegrity()
             assertIs<StoreIoFailure>(assertIs<Outcome.Err<*>>(result).error)
         }
     }

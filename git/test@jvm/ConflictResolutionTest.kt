@@ -20,6 +20,7 @@ import no.rosbach.pass.core.sync.ConflictSide.LOCAL
 import no.rosbach.pass.core.sync.ConflictSide.REMOTE
 import no.rosbach.pass.core.sync.ConflictVersion
 import no.rosbach.pass.core.sync.ConflictedFile
+import no.rosbach.pass.core.sync.FileChange
 import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.core.sync.SyncResult.Synced
 import no.rosbach.pass.core.throwIfError
@@ -36,7 +37,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.io.path.createDirectories
 import kotlin.io.path.createFile
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeBytes
@@ -81,6 +81,7 @@ class ConflictResolutionTest {
 
     /** Commits [changes] on this device. Null deletes the file, and the directories that leaves empty. */
     private suspend fun TestDevice.change(vararg changes: Pair<String, String?>) = store.exclusive {
+        // First on disk, as the app refuses to put a file where a directory is, or the other way around.
         for ([path, content] in changes) {
             if (content != null) {
                 write(path, content)
@@ -92,7 +93,7 @@ class ConflictResolutionTest {
                 .takeWhile { parent -> Files.list(parent).use { it.count() } == 0L }
                 .forEach { it.deleteExisting() }
         }
-        commit("Change files")
+        commitWritten(target, "Change files")
     }.throwIfError()
 
     /** Commits [changes] on the server. */
@@ -621,8 +622,7 @@ class ConflictResolutionTest {
             val encrypted = Plaintext(text.encodeToByteArray())
                 .use { crypto.encrypt(it, listOf(testKey.recipient), allowExpired = false) }.throwIfError()
             device.store.exclusive {
-                device.target.resolve(A).writeBytes(encrypted.bytes)
-                commit("Edit")
+                change("Edit", listOf(FileChange(A, encrypted)))
             }.throwIfError()
         }
         theirs.syncAll()
@@ -669,7 +669,7 @@ class ConflictResolutionTest {
     fun `conflictVersion of a file that is too large is an error`() = runBlocking<Unit> {
         val limit = 16 * 1024 * 1024
         for ([path, size] in listOf(A to limit, B to limit + 1)) {
-            theirs.target.resolve(path).apply { parent.createDirectories() }.writeBytes(ByteArray(size))
+            theirs.save(path, "\u0000".repeat(size))
         }
         theirs.syncAll()
         mine.change(A to "local", B to "local")

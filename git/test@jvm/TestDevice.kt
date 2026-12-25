@@ -6,12 +6,23 @@ import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKey
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.PassService
+import no.rosbach.pass.core.PasswordStore
+import no.rosbach.pass.core.crypto.Ciphertext
+import no.rosbach.pass.core.crypto.EntryCrypto
+import no.rosbach.pass.core.crypto.Plaintext
+import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.ChangeError
+import no.rosbach.pass.core.errors.OpenError
 import no.rosbach.pass.core.errors.SyncError
+import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.map
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.ConflictSide
 import no.rosbach.pass.core.sync.ConflictVersion
 import no.rosbach.pass.core.sync.ConflictedFile
+import no.rosbach.pass.core.sync.FileChange
+import no.rosbach.pass.core.sync.StoreHistory
 import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.CardSession
@@ -33,10 +44,12 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.io.path.isRegularFile
+import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.relativeTo
 import kotlin.io.path.writeText
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -73,10 +86,16 @@ internal class TestDevice(directory: Path, name: String, server: GitTestServer, 
     }
 
     /** As when the app is started again. */
-    fun reopen(uncommitted: UncommittedFiles = UncommittedFiles.COMMIT) {
+    fun reopen(beforeStep: (ChangeStep) -> Unit = {}) {
         store.close()
-        store = GitStoreRepository.open(target, author, access, uncommitted).throwIfError()
+        store = tryOpen(beforeStep).throwIfError()
     }
+
+    fun tryOpen(beforeStep: (ChangeStep) -> Unit = {}): Outcome<GitStoreRepository, OpenError> =
+        GitStoreRepository.open(target, author, access, beforeStep)
+
+    /** The entries, without encryption. */
+    val passwords: PassService get() = PassService(PasswordStore(target), NoCrypto, store)
 
     val head: ObjectId get() = inspect { repository.resolve("HEAD") }
     val tracked: ObjectId get() = inspect { repository.resolve("refs/remotes/origin/main") }
@@ -92,13 +111,16 @@ internal class TestDevice(directory: Path, name: String, server: GitTestServer, 
     @IgnorableReturnValue
     fun <T> inspect(block: Git.() -> T): T = Git.open(target.toFile()).use(block)
 
-    /** Changes a file without committing it. */
+    /** What the last commit has. */
+    val committed: Map<String, String>
+        get() = inspect { repository.files().mapValues { it.value.decodeToString() } }
+
+    /** Changes a file outside the app. */
     fun write(path: String, content: String) =
         target.resolve(path).apply { parent.createDirectories() }.writeText(content)
 
     suspend fun save(path: String, content: String) = store.exclusive {
-        write(path, content)
-        commit("Save $path")
+        change("Save $path", listOf(FileChange(path, Ciphertext(content.encodeToByteArray()))))
     }.throwIfError()
 
     /** The files in the last [SyncResult.Conflicted], by path. */
@@ -138,6 +160,32 @@ internal suspend fun sshPublicKey(key: TestKey): SshPublicKey {
         override suspend fun requestPin(request: PinRequest): Pin? = error("not needed")
     })
     return CardSshIdentity.read(session).throwIfError().publicKey
+}
+
+/**
+ * Gives every file that differs from the last commit to `change`, as if the app had changed them. Those that git ignores
+ * aren't among them.
+ */
+internal fun StoreHistory.Scope.commitWritten(directory: Path, message: String): Outcome<Unit, ChangeError> {
+    val changes = git("look for changes") {
+        Git.open(directory.toFile()).use { changedFiles(it.repository) }.map { path ->
+            val file = directory.resolve(path)
+            FileChange(path, if (file.isRegularFile()) Ciphertext(file.readBytes()) else null)
+        }
+    }.ifError { return it.err() }
+    return change(message, changes)
+}
+
+internal suspend fun GitStoreRepository.commitWritten(message: String): Outcome<Unit, ChangeError> =
+    exclusive { commitWritten(directory, message) }
+
+/** Doesn't encrypt, for tests that aren't about that. */
+internal object NoCrypto : EntryCrypto {
+    override suspend fun decrypt(ciphertext: Ciphertext, allowUnprotected: Boolean) = error("not used")
+    override fun isIntegrityProtected(ciphertext: Ciphertext) = error("not used")
+    override fun encrypt(plaintext: Plaintext, recipients: List<String>, allowExpired: Boolean) =
+        Ciphertext(plaintext.bytes.copyOf()).ok()
+    override fun keyHealth(recipients: List<String>, now: Instant, warnWithin: Duration) = error("not used")
 }
 
 @Suppress("RedundantSuspendModifier")

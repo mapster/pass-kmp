@@ -21,9 +21,9 @@ import kotlin.io.path.name
 
 /**
  * The files of a store's working tree, for staging them. No ignore rule applies to what the store is made of: entries
- * and `.gpg-id` files, wherever they are, and the app's directories at the root. An ignored entry would be saved but
- * never committed. The temp files of `PasswordStore` and of JGit's checkout are always ignored. Any other file is when
- * a rule says so.
+ * and `.gpg-id` files, wherever they are, and the app's directories at the root. A change to an ignored entry would go
+ * unnoticed. The temp files of the app and of JGit's checkout, and [system files][isSystemFile], are always ignored
+ * unless they are committed. Any other file is when a rule says so.
  *
  * A directory with a git repository of its own is like any other, but for its `.git`. JGit would make a submodule of
  * it, and leave out the entries in it. A submodule that is committed already stays as it is, without what
@@ -76,7 +76,7 @@ internal class StoreTreeIterator : FileTreeIterator {
         val path = entryPathString
         val name = path.substringAfterLast('/')
         return when {
-            TEMP_FILE.matches(name) || CHECKOUT_TEMP_FILE.matches(name) -> true
+            TEMP_FILE.matches(name) || CHECKOUT_TEMP_FILE.matches(name) || isSystemFile(name) -> true
             name.endsWith(".gpg") || name == ".gpg-id" || APP_DIRECTORIES.any { path.startsWith(it) } -> false
             else -> super.isEntryIgnored()
         }
@@ -123,8 +123,8 @@ private fun submodules(repository: Repository): List<String> {
 
 /**
  * The path of a submodule that has an entry or a `.gpg-id` file somewhere in its directory, or null. A clone makes an
- * ordinary directory of a submodule, so they can be saved there. But git can't have both the submodule and files in it,
- * so they would never be committed. What is in a `.git` doesn't count.
+ * ordinary directory of a submodule, so something else than the app can put them there. But git can't have both the
+ * submodule and files in it. What is in a `.git` doesn't count.
  *
  * Throws `IOException` when a directory can't be read completely, as an entry in it could be missed.
  */

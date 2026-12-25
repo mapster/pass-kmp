@@ -4,13 +4,18 @@ import kotlinx.coroutines.runBlocking
 import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.crypto.EntryCrypto
 import no.rosbach.pass.core.crypto.Plaintext
+import no.rosbach.pass.core.errors.ChangeError
 import no.rosbach.pass.core.errors.EncryptError
 import no.rosbach.pass.core.errors.EntryAlreadyExists
 import no.rosbach.pass.core.errors.EntryNotFound
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.NoGpgId
+import no.rosbach.pass.core.errors.NotChanged
 import no.rosbach.pass.core.errors.RecipientNotFound
 import no.rosbach.pass.core.errors.StoreIoFailure
+import no.rosbach.pass.core.sync.FileChange
+import no.rosbach.pass.core.sync.NoChanges
+import no.rosbach.pass.core.sync.PlainFiles
 import no.rosbach.pass.core.sync.StoreHistory
 import java.nio.file.Path
 import kotlin.io.path.ExperimentalPathApi
@@ -32,12 +37,12 @@ import kotlin.time.Instant
 class PassServiceHistoryTest {
     private val root: Path = createTempDirectory("passkmp-history")
     private val store = PasswordStore(root)
-    private val history = FakeHistory()
+    private val history = FakeHistory(PlainFiles(store))
     private val crypto = FakeCrypto()
     private val service = PassService(store, crypto, history)
     private val name = name("personal/example.com")
     private val other = name("work/example.org")
-    private val commitFailure = GitIoFailure("commit", "detail")
+    private val filesFailure = GitIoFailure("save", "detail")
 
     init {
         setRecipients("old@example.invalid")
@@ -116,9 +121,9 @@ class PassServiceHistoryTest {
     @Test
     fun `the change and its commit are in the same exclusive block`() = runBlocking<Unit> {
         val before = mutableListOf<List<EntryName>>()
-        val atCommit = mutableListOf<List<EntryName>>()
+        val after = mutableListOf<List<EntryName>>()
         history.beforeBlock = { before += store.list().throwIfError().names }
-        history.onCommit = { atCommit += store.list().throwIfError().names }
+        history.afterChange = { after += store.list().throwIfError().names }
 
         service.write(name, entry()).throwIfError()
         service.move(name, other).throwIfError()
@@ -126,7 +131,7 @@ class PassServiceHistoryTest {
 
         assertEquals(3, history.blocks)
         assertEquals(listOf(emptyList(), listOf(name), listOf(other)), before)
-        assertEquals(listOf(listOf(name), listOf(other), emptyList()), atCommit)
+        assertEquals(listOf(listOf(name), listOf(other), emptyList()), after)
     }
 
     @Test
@@ -183,40 +188,111 @@ class PassServiceHistoryTest {
     }
 
     @Test
-    fun `a failed commit is returned, and the saved entry stays`() = runBlocking<Unit> {
-        history.failure = commitFailure
+    fun `a change that is recorded but not finished is GitIoFailure`() = runBlocking<Unit> {
+        history.failure = filesFailure
 
-        assertEquals(commitFailure.err(), service.write(name, entry()))
+        assertEquals(filesFailure.err(), service.write(name, entry()))
         assertEquals(encrypted("pw"), content(name))
     }
 
     @Test
-    fun `a failed commit is returned, and the move and the removal stay`() = runBlocking<Unit> {
+    fun `a rename and a removal that are recorded but not finished are GitIoFailure`() = runBlocking<Unit> {
         givenEntry(name)
-        history.failure = commitFailure
+        history.failure = filesFailure
 
-        assertEquals(commitFailure.err(), service.move(name, other))
+        assertEquals(filesFailure.err(), service.move(name, other))
         assertFalse(service.exists(name))
         assertTrue(service.exists(other))
 
-        assertEquals(commitFailure.err(), service.delete(other))
+        assertEquals(filesFailure.err(), service.delete(other))
         assertFalse(root.resolve("work").exists())
     }
 
-    /** Records what is committed, and runs [beforeBlock] as a sync that held the store just before the block. */
-    private class FakeHistory : StoreHistory {
+    @Test
+    fun `a change that is refused is StoreIoFailure`() = runBlocking<Unit> {
+        givenEntry(name)
+        history.refusal = NotChanged("a file is in the way")
+        val refused = StoreIoFailure("save", "a file is in the way").err()
+
+        assertEquals(refused, service.write(name, entry("changed")))
+        assertEquals(refused, service.move(name, other))
+        assertEquals(refused, service.delete(name))
+
+        assertEquals(encrypted("pw"), content(name))
+        assertFalse(service.exists(other))
+    }
+
+    @Test
+    fun `an entry relies on every gpg-id that could apply to it`() = runBlocking<Unit> {
+        service.write(name("a/b/c"), entry()).throwIfError()
+        assertEquals(listOf("a/b/.gpg-id", "a/.gpg-id", ".gpg-id"), history.relyingOn)
+
+        service.write(name("top"), entry()).throwIfError()
+        assertEquals(listOf(".gpg-id"), history.relyingOn)
+
+        service.move(name("a/b/c"), name("d/e")).throwIfError()
+        assertEquals(listOf("d/.gpg-id", ".gpg-id"), history.relyingOn)
+    }
+
+    @Test
+    fun `without a repository, nothing can be changed`() = runBlocking<Unit> {
+        givenEntry(name)
+        val service = PassService(store, crypto, NoChanges("There is no repository."))
+        val refused = StoreIoFailure("save", "There is no repository.").err()
+
+        assertEquals(refused, service.write(name, entry("changed")))
+        assertEquals(refused, service.write(other, entry()))
+        assertEquals(refused, service.move(name, other))
+        assertEquals(refused, service.delete(name))
+
+        assertEquals(encrypted("pw"), content(name))
+        assertEquals(listOf(name), store.list().throwIfError().names)
+    }
+
+    @Test
+    fun `plain files refuse what they can't change, and change nothing`() = runBlocking<Unit> {
+        givenEntry(name)
+        val content = Ciphertext("content".encodeToByteArray())
+        val refused = listOf(
+            listOf(FileChange("missing.gpg", null)),
+            listOf(FileChange(".gpg-id", content)),
+            listOf(FileChange("../outside.gpg", content)),
+            listOf(FileChange("missing.gpg", null), FileChange("new.gpg", content)),
+        )
+        for (changes in refused) {
+            val result = PlainFiles(store).exclusive { change("Change", changes) }
+            assertIs<NotChanged>(assertIs<Outcome.Err<*>>(result).error)
+        }
+        assertEquals(listOf(name), store.list().throwIfError().names)
+    }
+
+    /** [plain], that records messages, and runs [beforeBlock] as a sync that held the store just before the block. */
+    private class FakeHistory(private val plain: PlainFiles) : StoreHistory {
         val messages = mutableListOf<String>()
+        var relyingOn = emptyList<String>()
         var blocks = 0
         var isHeld = false
         var beforeBlock: () -> Unit = {}
-        var onCommit: () -> Unit = {}
+        var afterChange: () -> Unit = {}
+
+        /** What a change that was made ends with. */
         var failure: GitIoFailure? = null
 
-        private val scope = object : StoreHistory.Scope {
-            override fun commit(message: String): Outcome<Unit, GitIoFailure> {
+        /** What a change ends with that isn't made. */
+        var refusal: NotChanged? = null
+
+        private inner class Recording(private val scope: StoreHistory.Scope) : StoreHistory.Scope {
+            override fun change(
+                message: String,
+                changes: List<FileChange>,
+                relyingOn: List<String>,
+            ): Outcome<Unit, ChangeError> {
                 assertTrue(isHeld)
+                refusal?.let { return it.err() }
+                scope.change(message, changes, relyingOn).ifError { return it.err() }
                 messages += message
-                onCommit()
+                this@FakeHistory.relyingOn = relyingOn
+                afterChange()
                 return failure?.err() ?: Unit.ok()
             }
         }
@@ -227,7 +303,7 @@ class PassServiceHistoryTest {
             beforeBlock()
             isHeld = true
             try {
-                return scope.block()
+                return plain.exclusive { Recording(this).block() }
             } finally {
                 isHeld = false
             }

@@ -20,6 +20,7 @@ import org.eclipse.jgit.lib.ObjectInserter
 import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.RefUpdate
 import org.eclipse.jgit.lib.Repository
+import org.eclipse.jgit.revwalk.RevCommit
 import org.eclipse.jgit.revwalk.RevWalk
 import org.eclipse.jgit.treewalk.TreeWalk
 import java.io.IOException
@@ -28,8 +29,10 @@ import java.nio.channels.FileChannel
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
 
 // What the classes that change a clone have in common.
 
@@ -113,7 +116,8 @@ internal fun moveBranch(
         isForceUpdate = force
         setRefLogMessage(reason, false)
     }.update()
-    forceDirectory(gitDirectory.resolve(checkNotNull(repository.fullBranch)).parent)
+    val branch = repository.fullBranch ?: throw IOException("The branch is gone")
+    forceDirectory(gitDirectory.resolve(branch).parent)
     return result
 }
 
@@ -132,10 +136,16 @@ internal fun replaceIndex(repository: Repository, tree: ObjectId) {
     force(repository.indexFile.toPath())
 }
 
+/** The last commit. Throws `IOException` when there is none, as in a clone that was deleted while it was open. */
+internal fun headOf(repository: Repository): RevCommit {
+    val head = repository.resolve(Constants.HEAD) ?: throw IOException("The repository has no commits, or is gone")
+    return RevWalk(repository).use { it.parseCommit(head) }
+}
+
 /** How many commits [from] has that [notIn] doesn't. */
-internal fun countCommits(repository: Repository, from: ObjectId?, notIn: ObjectId?): Int =
+internal fun countCommits(repository: Repository, from: ObjectId, notIn: ObjectId?): Int =
     RevWalk(repository).use { walk ->
-        if (from != null) walk.markStart(walk.parseCommit(from))
+        walk.markStart(walk.parseCommit(from))
         if (notIn != null) walk.markUninteresting(walk.parseCommit(notIn))
         walk.count()
     }
@@ -154,9 +164,24 @@ internal fun files(repository: Repository, tree: ObjectId): List<TreeFile> = bui
     }
 }
 
+/**
+ * Whether [path] is a file that macOS or Windows puts in any folder that someone looks at, whatever the case. What the
+ * system does with these is no change to the store.
+ */
+internal fun isSystemFile(path: String): Boolean = path.substringAfterLast('/').lowercase() in SYSTEM_FILES
+
+private val SYSTEM_FILES = setOf(".ds_store", "thumbs.db", "desktop.ini")
+
 /** The ID that git has for the content of [file], however large that is. */
 internal fun contentId(file: Path): ObjectId = Files.newInputStream(file).use { content ->
     ObjectInserter.Formatter().use { it.idFor(Constants.OBJ_BLOB, Files.size(file), content) }
+}
+
+/** What is at [path] itself. Null when nothing is. Throws when that can't be told, or a file could seem deleted. */
+internal fun attributesOf(path: Path): BasicFileAttributes? = try {
+    Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+} catch (_: NoSuchFileException) {
+    null
 }
 
 /** The directories that this path is in, outermost first. */

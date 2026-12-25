@@ -99,6 +99,28 @@ class ErrorsTest {
         assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
     }
 
+    private fun describe(error: ChangeError): String = when (error) {
+        is NotChanged -> "NotChanged"
+        is GitIoFailure -> "GitIoFailure"
+    }
+
+    @Test
+    fun `exhaustive when over ChangeError covers every leaf`() {
+        val leaves: List<ChangeError> = listOf(NotChanged("detail"), GitIoFailure("save", "detail"))
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
+
+    private fun describe(error: SaveError): String = when (error) {
+        is StoreIoFailure -> "StoreIoFailure"
+        is GitIoFailure -> "GitIoFailure"
+    }
+
+    @Test
+    fun `exhaustive when over SaveError covers every leaf`() {
+        val leaves: List<SaveError> = listOf(StoreIoFailure("save", "detail"), GitIoFailure("save", "detail"))
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
+
     private fun describe(error: StoreMoveError): String = when (error) {
         is EntryNotFound -> "EntryNotFound"
         is EntryAlreadyExists -> "EntryAlreadyExists"

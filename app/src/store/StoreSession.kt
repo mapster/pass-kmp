@@ -26,7 +26,7 @@ import no.rosbach.pass.core.errors.StoreIoFailure
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.map
 import no.rosbach.pass.core.ok
-import no.rosbach.pass.core.sync.NoHistory
+import no.rosbach.pass.core.sync.NoChanges
 import no.rosbach.pass.core.sync.SyncService
 import no.rosbach.pass.crypto.CardSession
 import no.rosbach.pass.crypto.PassCrypto
@@ -37,7 +37,6 @@ import no.rosbach.pass.git.CommitIdentity
 import no.rosbach.pass.git.GitCredentialProvider
 import no.rosbach.pass.git.GitStoreRepository
 import no.rosbach.pass.git.RemoteUrl
-import no.rosbach.pass.git.UncommittedFiles
 import no.rosbach.pass.git.ssh.CardSshIdentity
 import no.rosbach.pass.git.ssh.CardSshSigner
 import no.rosbach.pass.git.ssh.KnownHosts
@@ -56,12 +55,12 @@ import kotlin.time.Duration.Companion.days
  * The user's store while the app runs: its entries, its keys, and the sync of it. Can be used from several threads.
  *
  * Reading passwords needs no git. When the store can't be opened as a repository, [sync] is null, [syncProblem] says
- * why, and [passwords] has no history. The first of the trusted keys that has a usable user ID makes the commits, but
- * the key on the card goes before the others. That is decided when the store is opened.
+ * why, and [passwords] refuses every change, for the same reason. The first of the trusted keys that has a usable user
+ * ID makes the commits, but the key on the card goes before the others. That is decided when the store is opened.
  *
- * The app only reads the store as yet, so a file that differs from the last commit wasn't changed by it. A sync never
- * commits one, and so never pushes it: it does nothing, and ends with `FilesChangedOutside`. Once the app can save
- * entries, that has to change, since a save whose commit failed leaves such a file too.
+ * What the app saves is a commit before it is in the files, and a commit has nothing but that. So a file that differs
+ * from the last commit was changed by something else. It is never committed, and so never pushed: a sync does nothing
+ * then, and ends with `FilesChangedOutside`.
  */
 class StoreSession private constructor(
     private val store: PasswordStore,
@@ -77,12 +76,14 @@ class StoreSession private constructor(
     // Without keys until they are loaded. That is enough for reading, which takes the card's key.
     private val crypto = ReloadingCrypto(passCrypto(PublicKeyring.of(), settings.current.value.trusted()))
 
-    val passwords: PassService = PassService(store, crypto, repository ?: NoHistory, clock)
+    val syncProblem: OpenError? = opened.errorOrNull()
+
+    val passwords: PassService = PassService(
+        store, crypto, repository ?: NoChanges(checkNotNull(syncProblem).asGitIoFailure().detail), clock,
+    )
 
     /** Null when [syncProblem] says why. */
     val sync: SyncService? = repository?.let { SyncService(it, clock) }
-
-    val syncProblem: OpenError? = opened.errorOrNull()
 
     private val mutableListing = MutableStateFlow(StoreListing(emptyList(), emptyList()))
     private val mutableProfiles = MutableStateFlow(emptyList<String>())
@@ -201,7 +202,7 @@ class StoreSession private constructor(
                     val credentials = CardCredentials(settings, card.session)
                     val access = GitAccess(credentials, knownHosts)
                     val opened = GitStoreRepository.open(
-                        paths.store, committer(store, settings.current.value), access, UncommittedFiles.REFUSE,
+                        paths.store, committer(store, settings.current.value), access,
                     )
                     val session = StoreSession(store, settings, card.session, credentials, opened, clock)
                     session.list().ifError {

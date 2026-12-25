@@ -6,15 +6,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import no.rosbach.pass.core.Outcome
-import no.rosbach.pass.core.andThen
 import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.ChangeError
 import no.rosbach.pass.core.errors.CloneError
 import no.rosbach.pass.core.errors.CloneTargetNotEmpty
 import no.rosbach.pass.core.errors.FilesChangedOutside
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.IntegrateError
 import no.rosbach.pass.core.errors.NotAClone
+import no.rosbach.pass.core.errors.NotChanged
 import no.rosbach.pass.core.errors.OpenError
 import no.rosbach.pass.core.errors.RemoteHasNoBranch
 import no.rosbach.pass.core.errors.SyncError
@@ -23,11 +24,11 @@ import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.ConflictSide
 import no.rosbach.pass.core.sync.ConflictedFile
+import no.rosbach.pass.core.sync.FileChange
 import no.rosbach.pass.core.sync.StoreHistory
 import no.rosbach.pass.core.sync.StoreRemote
 import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.git.transport.GitAccess
-import no.rosbach.pass.git.transport.printable
 import no.rosbach.pass.git.transport.withSshConnection
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.dircache.DirCache
@@ -36,9 +37,7 @@ import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.lib.NullProgressMonitor
 import org.eclipse.jgit.lib.ObjectId
 import org.eclipse.jgit.lib.ObjectInserter
-import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.Ref
-import org.eclipse.jgit.lib.RefUpdate
 import org.eclipse.jgit.lib.Repository
 import org.eclipse.jgit.lib.RepositoryCache
 import org.eclipse.jgit.storage.file.FileRepositoryBuilder
@@ -63,18 +62,6 @@ import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.name
 
-/** What a sync does with files that differ from the last commit, see [GitStoreRepository.open]. */
-enum class UncommittedFiles {
-    /** Commits them, as they are from a save whose commit failed. */
-    COMMIT,
-
-    /**
-     * Ends with [FilesChangedOutside], and changes nothing here or on the remote. It is for an app that saves nothing,
-     * so that something else must have changed them.
-     */
-    REFUSE,
-}
-
 /**
  * The app's own clone of a store, in [directory]. The app is the only one to change it, through at most one instance at
  * a time. Close it when nothing uses it any more.
@@ -88,41 +75,44 @@ class GitStoreRepository private constructor(
     private val identity: CommitIdentity,
     remote: RemoteUrl,
     access: GitAccess,
-    uncommitted: UncommittedFiles = UncommittedFiles.COMMIT,
+    beforeStep: (ChangeStep) -> Unit = {},
 ) : StoreHistory, StoreRemote, AutoCloseable {
     private val mutex = Mutex()
     private val caseInsensitive = repository.isWorkTreeCaseInsensitive
-    private val interrupted = InterruptedIntegration(repository, caseInsensitive)
+    private val interrupted = InterruptedIntegration(repository, caseInsensitive, beforeStep)
     private val integrator = Integrator(repository, identity, caseInsensitive)
-    private val sync = GitSync(
-        repository, remote, branch, trackingRef(branch), access, history = this, integrator,
-        refuseChanges = when (uncommitted) {
-            UncommittedFiles.COMMIT -> null
-            UncommittedFiles.REFUSE -> ::refuseChanges
-        },
-    )
+    private val sync =
+        GitSync(repository, remote, branch, trackingRef(branch), access, history = this, integrator, ::refuseChanges)
+    private val ownChange = OwnChange(repository, identity, caseInsensitive, interrupted, beforeStep)
 
     /** [recovery] is what came of finishing an interrupted integration before the block. */
     private inner class ExclusiveScope(private val recovery: Outcome<Unit, GitIoFailure>) : StoreHistory.Scope {
-        // Again before the commit, as an integration in the same block may have failed.
-        override fun commit(message: String): Outcome<Unit, GitIoFailure> =
-            recovery.andThen { interrupted.finish() }.andThen { commitAll(message) }
+        // Not tried again, as the caller has already looked at the files.
+        override fun change(
+            message: String,
+            changes: List<FileChange>,
+            relyingOn: List<String>,
+        ): Outcome<Unit, ChangeError> {
+            recovery.ifError { return NotChanged("an earlier change can't be finished: ${it.detail}").err() }
+            return ownChange.make(message, changes, relyingOn)
+        }
     }
 
     /**
-     * Before [block], this finishes an integration that was interrupted. When that fails, [block] still runs, but can't
-     * commit anything.
+     * Before [block], this finishes an integration or a change that was interrupted. When that fails, [block] still
+     * runs, but can't change anything.
      */
     // A block that has started isn't interrupted, and withContext waits for it, so the lock is held until it has ended.
     override suspend fun <T> exclusive(block: StoreHistory.Scope.() -> T): T =
         mutex.withLock { withContext(Dispatchers.IO) { ExclusiveScope(interrupted.finish()).block() } }
 
     /**
-     * Commits what wasn't yet, also when this fails later. [exclusive] is free while this waits for the remote, the
-     * PIN or a touch, so entries can be saved then. They are in this sync or the next.
+     * [exclusive] is free while this waits for the remote, the PIN or a touch, so entries can be saved then. They are in
+     * this sync or the next.
      *
-     * With [UncommittedFiles.REFUSE], it commits nothing, and ends with [FilesChangedOutside] when there is something
-     * to commit. It looks for that before anything else, and again before it integrates.
+     * When a file differs from the last commit, something else than the app has changed it. This never commits one. It
+     * ends with [FilesChangedOutside] then, and changes nothing here or on the remote. It looks for that before anything
+     * else, and again before it integrates.
      */
     override suspend fun sync(): Outcome<SyncResult, SyncError> = sync.run()
 
@@ -136,19 +126,19 @@ class GitStoreRepository private constructor(
         sync.conflictVersion(file, side)
 
     override fun unpushedCommits(): Outcome<Int, GitIoFailure> = git("unpushed commits") {
-        countCommits(repository, repository.resolve(Constants.HEAD), repository.resolve(trackingRef(branch)))
+        countCommits(repository, headOf(repository), repository.resolve(trackingRef(branch)))
     }
 
     /**
      * Whether the directory has any file that isn't exactly as in the last commit, ignored files and links included. A
-     * file that was deleted isn't one. Reads every file. When a `.gitattributes` made the checkout change a file, that
-     * counts too.
+     * file that was deleted isn't one, nor is a [system file][isSystemFile]. Reads every file. When a `.gitattributes`
+     * made the checkout change a file, that counts too.
      */
     fun hasUncommittedFiles(): Outcome<Boolean, GitIoFailure> = git("look for changes") {
         val committed = mutableMapOf<String, ObjectId>()
         TreeWalk(repository).use { walk ->
             walk.isRecursive = true
-            val _ = walk.addTree(repository.resolve("${Constants.HEAD}^{tree}"))
+            val _ = walk.addTree(headOf(repository).tree)
             while (walk.next()) committed[walk.pathString] = walk.getObjectId(0)
         }
         val gitDirectory = directory.resolve(Constants.DOT_GIT)
@@ -162,7 +152,7 @@ class GitStoreRepository private constructor(
                 val isCommitted = attrs.isRegularFile && ObjectInserter.Formatter().use {
                     it.idFor(Constants.OBJ_BLOB, Files.readAllBytes(file)) == committed[path]
                 }
-                if (isCommitted) return FileVisitResult.CONTINUE
+                if (isCommitted || isSystemFile(path)) return FileVisitResult.CONTINUE
                 found = true
                 return FileVisitResult.TERMINATE
             }
@@ -196,44 +186,13 @@ class GitStoreRepository private constructor(
 
     override fun close() = repository.close()
 
-    /**
-     * Stages everything and commits it, unless that gives the tree of the last commit. This makes the commit from its
-     * parts, because JGit's `CommitCommand` always runs the `post-commit` hook.
-     *
-     * While the directory of a submodule holds an entry, this fails and stages nothing. The entry could never be
-     * committed, and nothing else would tell. It is an error until the entry is deleted or moved elsewhere.
-     *
-     * When this returns, the commit is on disk. JGit syncs the objects and the ref, as [writeSettings] tells it to.
-     */
-    private fun commitAll(message: String): Outcome<Unit, GitIoFailure> {
-        val result = git("commit") {
-            submoduleWithEntry(repository)?.let { path ->
-                val reason = "because it belongs to another repository"
-                return GitIoFailure("commit", "entries can't be saved in ${printable(path)}, $reason").err()
-            }
-            val index = stageAll()
-            val head = repository.resolve(Constants.HEAD)
-            repository.newObjectInserter().use { inserter ->
-                val tree = index.writeTree(inserter)
-                if (tree == repository.resolve("${Constants.HEAD}^{tree}")) return Unit.ok()
-                val person = PersonIdent(identity.name, identity.email)
-                val commit = insertCommit(inserter, tree, listOf(head), message, author = person, committer = person)
-                inserter.flush()
-                moveBranch(repository, from = head, to = commit, reason = "commit")
-            }
-        }.ifError { return it.err() }
-        return if (result == RefUpdate.Result.FAST_FORWARD) Unit.ok()
-        else GitIoFailure("commit", "the branch could not be updated: $result").err()
-    }
-
     private fun stageAll(): DirCache =
         Git(repository).add().setAll(true).setWorkingTreeIterator(StoreTreeIterator(repository)).call()
             .also { force(repository.indexFile.toPath()) }
 
     /**
-     * Finishes an interrupted integration, as [commitAll] does before it. After that, any file that [commitAll] would
-     * commit is an error, and stays as it is. When there is none, the index is brought up to date, as integrating
-     * needs it to be.
+     * Finishes an interrupted integration. After that, any file that differs from the last commit is an error, and stays
+     * as it is. When there is none, the index is brought up to date, as integrating needs it to be.
      */
     private fun refuseChanges(): Outcome<Unit, IntegrateError> {
         interrupted.finish().ifError { return it.err() }
@@ -246,13 +205,13 @@ class GitStoreRepository private constructor(
 
     /** Returns the files that were changed just before this. The index is as in the last commit in any case. */
     private fun refreshIndex(): List<String> {
-        val head = repository.resolve("${Constants.HEAD}^{tree}")
+        val head = headOf(repository).tree
         val index = stageAll()
         val staged = (0 until index.entryCount).map(index::getEntry)
             .map { TreeFile(it.pathString, it.objectId, it.fileMode) }
         val changed = changedPaths(repository, head, staged)
-        // Or `git restore` would bring back what was staged.
-        if (changed.isNotEmpty()) replaceIndex(repository, head)
+        // Or `git restore` would bring back what was staged. It may also be a system file, which is no change.
+        if (staged.toSet() != files(repository, head).toSet()) replaceIndex(repository, head)
         return changed
     }
 
@@ -304,14 +263,19 @@ class GitStoreRepository private constructor(
          * Opens the clone in [directory]. Settings that are missing are written again, locks left by a crash are
          * removed, a damaged index is replaced, and an interrupted integration is finished. Other than that, the files
          * of the store are left as they are. What isn't a clone made by [clone] is an error, and left alone.
-         *
-         * [uncommitted] is for syncs only. [exclusive] commits what it is told to either way.
          */
         fun open(
             directory: Path,
             identity: CommitIdentity,
             access: GitAccess,
-            uncommitted: UncommittedFiles = UncommittedFiles.COMMIT,
+        ): Outcome<GitStoreRepository, OpenError> = open(directory, identity, access, beforeStep = {})
+
+        /** [beforeStep] is called before each step of a change, for tests to stop it there. */
+        internal fun open(
+            directory: Path,
+            identity: CommitIdentity,
+            access: GitAccess,
+            beforeStep: (ChangeStep) -> Unit,
         ): Outcome<GitStoreRepository, OpenError> {
             GitEnvironment.install()
             if (!isRepository(directory)) return NotAClone("There is no repository.").err()
@@ -328,14 +292,14 @@ class GitStoreRepository private constructor(
                     removeLocks(directory)
                     writeSettings(repository, branch)
                     if (!isIndexReadable(repository)) {
-                        // What was staged is in the working tree too, so the next commit finds it.
-                        replaceIndex(repository, repository.resolve("${Constants.HEAD}^{tree}"))
+                        // What was staged is in the working tree too.
+                        replaceIndex(repository, headOf(repository).tree)
                     }
                 }.ifError { return it.err() }
-                InterruptedIntegration(repository, repository.isWorkTreeCaseInsensitive).finish()
+                InterruptedIntegration(repository, repository.isWorkTreeCaseInsensitive, beforeStep).finish()
                     .ifError { return it.err() }
                 opened = true
-                return GitStoreRepository(directory, repository, branch, identity, remote, access, uncommitted).ok()
+                return GitStoreRepository(directory, repository, branch, identity, remote, access, beforeStep).ok()
             } finally {
                 if (!opened) repository.close()
             }
@@ -376,8 +340,9 @@ class GitStoreRepository private constructor(
                     repository.config.setString(REMOTE_SECTION, ORIGIN, "url", remote.toUrl())
                     repository.config.save()
                     writeSettings(repository, branch)
-                    val tree = repository.resolve("${Constants.HEAD}^{tree}")
-                    val names = unrepresentableNames(repository, tree, repository.isWorkTreeCaseInsensitive)
+                    val tree = headOf(repository).tree
+                    val paths = files(repository, tree).map { it.path }
+                    val names = unrepresentableNames(repository, paths, repository.isWorkTreeCaseInsensitive)
                     if (names.isNotEmpty()) return UnrepresentableNames(names).err()
                     // Only now, since the settings decide what the files become.
                     checkOut(repository)
@@ -403,7 +368,7 @@ class GitStoreRepository private constructor(
         }
 
         private fun checkOut(repository: Repository) {
-            val tree = repository.resolve("${Constants.HEAD}^{tree}")
+            val tree = headOf(repository).tree
             val checkout = DirCacheCheckout(repository, null, repository.lockDirCache(), tree)
             checkout.setFailOnConflict(true)
             if (!checkout.checkout()) throw IOException("Not everything could be checked out")
@@ -544,7 +509,7 @@ class GitStoreRepository private constructor(
         private const val REMOTE_SECTION = "remote"
 
         /**
-         * With `core.filemode`, JGit would start `sh`. The index isn't covered by a setting, see [commitAll]. With
+         * With `core.filemode`, JGit would start `sh`. The index isn't covered by a setting, see [stageAll]. With
          * `fetch.autogc`, JGit would collect garbage outside [exclusive]. `gc.auto` wouldn't stop that when there are
          * many packs. With `gc.autoDetach`, [tidy] would do its work on another thread, after [exclusive] has ended.
          */

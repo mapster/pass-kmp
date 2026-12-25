@@ -38,6 +38,7 @@ import no.rosbach.pass.core.errors.StoreIoFailure
 import no.rosbach.pass.core.errors.UnsupportedMessage
 import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.sync.PlainFiles
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.keys.PublicKeyring
 import no.rosbach.pass.crypto.keys.TEST_KEY_BITS
@@ -99,7 +100,7 @@ class PassServiceEndToEndTest {
             setOf(key.primaryFingerprint),
             CardSession(SimCardConnector(SoftwareOpenPgpCard(key)), pins),
         )
-        return PassService(store, crypto)
+        return PassService(store, crypto, PlainFiles(store))
     }
 
     private fun entry() = Entry.new("pw".toCharArray(), "alice", "https://example.com")
@@ -224,7 +225,7 @@ class PassServiceEndToEndTest {
         val real = service()
         val service = PassService(store, object : EntryCrypto by unusedCrypto {
             override suspend fun decrypt(ciphertext: Ciphertext, allowUnprotected: Boolean) = decrypted.ok()
-        })
+        }, PlainFiles(store))
         real.writeNow(name, entry()).throwIfError()
 
         assertExampleEntry(service.readNow(name).throwIfError())
@@ -252,7 +253,7 @@ class PassServiceEndToEndTest {
                     captured = plaintext.bytes
                     return outcome()
                 }
-            })
+            }, PlainFiles(store))
 
             when (i) {
                 0 -> service.writeNow(name, entry()).throwIfError()

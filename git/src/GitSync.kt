@@ -11,7 +11,6 @@ import no.rosbach.pass.core.errors.RemoteHistoryRewritten
 import no.rosbach.pass.core.errors.RemoteRejected
 import no.rosbach.pass.core.errors.SyncError
 import no.rosbach.pass.core.ifError
-import no.rosbach.pass.core.map
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.ConflictSide
 import no.rosbach.pass.core.sync.ConflictedFile
@@ -36,8 +35,8 @@ import org.eclipse.jgit.transport.URIish
  * Syncs a clone with the branch of [remote] that it is for. [trackingRef] is where the clone keeps what the remote had
  * last. [history] is only locked while files may change, never while waiting for the remote or the user.
  *
- * Files that aren't committed yet are committed first. With [refuseChanges], they never are: it is called instead,
- * inside `exclusive`, and says which error they are.
+ * Files that differ from the last commit are never committed. [refuseChanges] looks for them, inside `exclusive`, and
+ * says which error they are. After it has found none, the files and the index are as in the last commit.
  */
 internal class GitSync(
     private val repository: Repository,
@@ -47,7 +46,7 @@ internal class GitSync(
     private val access: GitAccess,
     private val history: StoreHistory,
     private val integrator: Integrator,
-    private val refuseChanges: (() -> Outcome<Unit, IntegrateError>)? = null,
+    private val refuseChanges: () -> Outcome<Unit, IntegrateError>,
 ) {
     private val remoteRef = "${Constants.R_HEADS}$branch"
 
@@ -72,7 +71,10 @@ internal class GitSync(
 
     /** What is in conflict with what the remote had last. */
     fun conflicts(): Outcome<List<ConflictedFile>, GitIoFailure> {
-        val remoteTip = git("conflicts") { repository.resolve(trackingRef) }.ifError { return it.err() }
+        val remoteTip = git("conflicts") {
+            val _ = headOf(repository) // or a clone that is gone would look like one without conflicts
+            repository.resolve(trackingRef)
+        }.ifError { return it.err() }
         return if (remoteTip == null) emptyList<ConflictedFile>().ok() else integrator.conflicts(remoteTip)
     }
 
@@ -93,7 +95,7 @@ internal class GitSync(
 
     private suspend fun run(resolution: Resolution?): Outcome<SyncResult, SyncError> = mutex.withLock {
         // Before anything that can fail without a network or a card.
-        history.exclusive { settleFiles() }.ifError { return it.err() }
+        history.exclusive { refuseChanges() }.ifError { return it.err() }
         val [integration, pushed] = withSshConnection(remote, access) { exchange(it, resolution) }
             .ifError { return it.err() }
             .ifError { return it.err() }
@@ -102,10 +104,6 @@ internal class GitSync(
             is Integration.Done -> SyncResult.Synced(integration.pulled, pushed)
         }.ok()
     }
-
-    /** Commits the files that aren't yet, or refuses them. After this, the files are as in the last commit. */
-    private fun StoreHistory.Scope.settleFiles(): Outcome<Unit, IntegrateError> =
-        if (refuseChanges != null) refuseChanges() else commit(LEFTOVERS_MESSAGE)
 
     /** Returns what came of integrating, in all rounds, and how many commits were pushed. */
     private suspend fun exchange(
@@ -154,10 +152,10 @@ internal class GitSync(
         resolution: Resolution?,
     ): Outcome<Pair<Integration, ObjectId>, IntegrateError> =
         history.exclusive {
-            // Again, since a save whose commit failed, or another change, may have come in between.
-            settleFiles().ifError { return@exclusive it.err() }
+            // Again, since files may have been changed in between.
+            refuseChanges().ifError { return@exclusive it.err() }
             val integration = integrator.integrate(remoteTip, resolution).ifError { return@exclusive it.err() }
-            git("sync") { repository.resolve(Constants.HEAD) }.map { integration to it }
+            git("sync") { integration to headOf(repository) }
         }
 
     /**
@@ -195,8 +193,6 @@ internal class GitSync(
         Transport.open(repository, URIish(remote.toUrl())).also { connection.configure(it) }
 
     private companion object {
-        const val LEFTOVERS_MESSAGE = "Save uncommitted changes."
-
         /** How often to fetch, integrate and push, when others push at the same time. */
         const val MAX_ROUNDS = 3
 

@@ -320,13 +320,15 @@ class PasswordStore internal constructor(
     }
 
     private companion object {
-        const val GPG_ID = ".gpg-id"
         const val IDENTITIES_DIR = ".gpg-identities"
     }
 }
 
 /** What an entry's file name has after the entry name. */
 internal const val ENTRY_SUFFIX = ".gpg"
+
+/** The file with the recipients of the entries in its directory, and below. */
+internal const val GPG_ID = ".gpg-id"
 
 /**
  * The entries in a store, sorted. [unreadable] are the store-relative directories that couldn't be listed, sorted, so

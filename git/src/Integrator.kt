@@ -99,7 +99,7 @@ internal class Integrator(
      * commit keeps the others in the history.
      *
      * The files change before the branch does. If this fails or is interrupted after the first change, the files are a
-     * mix of old and new that must not be committed as local changes. [InterruptedIntegration] finishes it then,
+     * mix of old and new that isn't a change by anyone. [InterruptedIntegration] finishes it then,
      * before anything else is done: when the clone is opened, at the start of `exclusive`, and here.
      */
     fun integrate(remoteTip: ObjectId, resolution: Resolution? = null): Outcome<Integration, IntegrateError> {
@@ -111,17 +111,18 @@ internal class Integrator(
         remoteTip: ObjectId,
         resolution: Resolution?,
     ): Outcome<Integration, IntegrateError> = git(OPERATION) {
-        val local = parse(repository.resolve(Constants.HEAD))
+        val local = headOf(repository)
         val remote = parse(remoteTip)
         val incoming = commits(from = remote, notIn = local)
         if (incoming.isEmpty()) return Integration.Done(pulled = 0).ok()
 
+        interrupted.restoreSystemFiles(local.tree)
         val status = IndexDiff(repository, local, StoreTreeIterator(repository))
         status.setIgnoreSubmoduleMode(IgnoreSubmoduleMode.ALL)
         if (status.diff()) return failure("there are uncommitted changes")
 
         // These can't be in the clone already, so they would be in the result too. JGit can't handle some of them.
-        val invalid = unrepresentableNames(repository, remote.tree, caseInsensitive = false)
+        val invalid = unrepresentableNames(repository, pathsIn(remote.tree), caseInsensitive = false)
         if (invalid.isNotEmpty()) return UnrepresentableNames(invalid).err()
 
         val bases = mergeBases(local, remote).map { it.tree }
@@ -138,7 +139,7 @@ internal class Integrator(
         val chosen = sides.mapValues { [_, side] -> if (side == ConflictSide.LOCAL) local.tree else remote.tree }
         val [base, ours, theirs] = listOf(bases.first(), local.tree, remote.tree).map { replace(it, chosen) }
         val tree = merge(base, ours, theirs)
-        val names = unrepresentableNames(repository, tree, caseInsensitive)
+        val names = unrepresentableNames(repository, pathsIn(tree), caseInsensitive)
         if (names.isNotEmpty()) return UnrepresentableNames(names).err()
         if (isSomethingInTheWay(local.tree, tree)) return failure("an untracked file is in the way")
 
@@ -149,6 +150,7 @@ internal class Integrator(
             message = if (clashes.isEmpty()) MERGE_MESSAGE else resolvedMessage(clashes, files, sides),
             author = PersonIdent(identity.name, identity.email),
         )
+        deleteSystemFilesInTheWay(local.tree, tree)
         interrupted.begin(tip)
         checkOut(local.tree, tree)
         interrupted.end(from = local, tip)
@@ -157,7 +159,7 @@ internal class Integrator(
 
     /** The files in conflict between the branch and [remoteTip], which has been fetched. This changes nothing. */
     fun conflicts(remoteTip: ObjectId): Outcome<List<ConflictedFile>, GitIoFailure> = git("conflicts") {
-        val local = parse(repository.resolve(Constants.HEAD))
+        val local = headOf(repository)
         val remote = parse(remoteTip)
         val incoming = commits(from = remote, notIn = local)
         val unpushed = commits(from = local, notIn = remote)
@@ -168,6 +170,8 @@ internal class Integrator(
     }
 
     private fun failure(detail: String) = GitIoFailure(OPERATION, detail).err()
+
+    private fun pathsIn(tree: ObjectId): List<String> = files(repository, tree).map { it.path }
 
     private fun parse(commit: ObjectId): RevCommit = RevWalk(repository).use { it.parseCommit(commit) }
 
@@ -372,10 +376,21 @@ internal class Integrator(
                         isOtherThanDirectory(it) && !isTracked(it.relativeTo(root).invariantSeparatorsPathString)
                     }
                 }
-                else -> !isTracked(path) && !hasContent(file, id)
+                else -> !isTracked(path) && !hasContent(file, id) && !isReplaceableSystemFile(path)
             }
         }
     }
+
+    /** Those that aren't committed here, and that [new] has a version of. JGit wouldn't replace them. */
+    private fun deleteSystemFilesInTheWay(old: ObjectId, new: ObjectId) {
+        val oldPaths = files(repository, old).map { it.path }.toSet()
+        for ([path] in files(repository, new)) if (path !in oldPaths && isReplaceableSystemFile(path)) {
+            Files.delete(repository.workTree.toPath().resolve(path))
+        }
+    }
+
+    private fun isReplaceableSystemFile(path: String) = isSystemFile(path) &&
+        Files.isRegularFile(repository.workTree.toPath().resolve(path), LinkOption.NOFOLLOW_LINKS)
 
     private fun isOtherThanDirectory(path: Path) =
         Files.exists(path, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)
@@ -405,20 +420,23 @@ internal class Integrator(
 }
 
 /**
- * The names in [tree] that this system can't have, or can't have at the same time, sorted. For directories that are the
- * same to it, those are the names of the directories, not of what is in them.
+ * Those of [paths], the files of a tree, that this system can't have, or can't have at the same time, sorted. For
+ * directories that are the same to it, those are the names of the directories, not of what is in them.
  *
  * Git's `core.protectNTFS` and `core.protectHFS` make this as strict as Windows and macOS are. Unlike in git, they are
  * off by default elsewhere, because such names are valid entries there.
  */
-internal fun unrepresentableNames(repository: Repository, tree: ObjectId, caseInsensitive: Boolean): List<String> {
+internal fun unrepresentableNames(
+    repository: Repository,
+    paths: Collection<String>,
+    caseInsensitive: Boolean,
+): List<String> {
     val system = SystemReader.getInstance()
     val config = repository.config
     val checker = ObjectChecker()
         .setSafeForWindows(system.isWindows || config.getBoolean("core", "protectNTFS", false))
         .setSafeForMacOS(system.isMacOS || config.getBoolean("core", "protectHFS", false))
     val root = repository.workTree.toPath()
-    val paths = files(repository, tree).map { it.path }
 
     val invalid = paths.filterNot { path ->
         try {
