@@ -142,6 +142,10 @@ fun ChangeState.failure(): String? = when (this) {
     is ChangeState.Deleting -> error?.let { "${name.path.forDisplay()} wasn't deleted. ${it.message()}" }
 }
 
+/** For the entry [name], which was to be repaired. */
+fun EditEntryError.notRepaired(name: EntryName): String =
+    "${name.path.forDisplay()} wasn't repaired. ${message()}"
+
 /** For what both a new entry and a changed one can fail with. */
 fun WriteEntryError.message(): String = when (this) {
     is EncryptError -> message()
@@ -163,7 +167,8 @@ fun DecryptError.message(): String = when (this) {
     IntegrityCheckFailed ->
         "This entry was damaged or changed after it was encrypted. Get an earlier version of it from the git history."
     NotIntegrityProtected ->
-        "This entry isn't protected against tampering, so it wasn't opened. Encrypt it again with a newer gpg."
+        "This entry isn't protected against tampering, so it wasn't opened. Check and repair it with Store health in " +
+            "the settings."
     is UnsupportedMessage -> "This entry is encrypted in a way that the app doesn't support. ${detail.sentence()}"
     is MalformedMessage -> "This entry isn't a readable encrypted file. ${detail.sentence()}"
 }

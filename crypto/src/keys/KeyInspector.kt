@@ -124,6 +124,10 @@ object KeyInspector {
     internal fun hasBoundSubkey(ring: PGPPublicKeyRing, keyId: Long): Boolean =
         ring.subkeys().any { it.keyID == keyId && ring.publicKey.newestBinding(it) != null }
 
+    /** Whether the key with this ID is the primary of [ring], or a subkey that is bound to it. */
+    internal fun hasKey(ring: PGPPublicKeyRing, keyId: Long): Boolean =
+        ring.publicKey.keyID == keyId || hasBoundSubkey(ring, keyId)
+
     private fun SubkeyStatus.state(now: Instant, warnWithin: Duration): SubkeyState {
         val expiry = expiresAt
         return when {

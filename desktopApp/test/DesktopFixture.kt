@@ -153,13 +153,15 @@ internal class DesktopFixture(
         return GitTestServer(directory, identity.publicKey).also { server = it }
     }
 
-    /** Has another device push a commit, after which the store has exactly [entries], from names to contents. */
-    fun push(entries: Map<String, String>): ObjectId = checkNotNull(server).repository.commitFiles(
-        "main",
-        file(".gpg-id", testKey.recipient + "\n"),
-        file(".gpg-identities/test.asc", testKey.publicArmored().decodeToString()),
-        *entries.map { [name, content] -> RemoteFile("$name.gpg", encrypt(content).bytes) }.toTypedArray(),
-    )
+    /** Has another device push a commit. The store then has exactly [entries], from names to contents, and [files]. */
+    fun push(entries: Map<String, String>, vararg files: RemoteFile): ObjectId =
+        checkNotNull(server).repository.commitFiles(
+            "main",
+            file(".gpg-id", testKey.recipient + "\n"),
+            file(".gpg-identities/test.asc", testKey.publicArmored().decodeToString()),
+            *entries.map { [name, content] -> RemoteFile("$name.gpg", encrypt(content).bytes) }.toTypedArray(),
+            *files,
+        )
 
     /** Makes a store that is a clone from a new server, which the app only knows if it [isHostKnown]. */
     fun setUpClone(isHostKnown: Boolean) {
@@ -260,7 +262,7 @@ internal class DesktopFixture(
             override suspend fun requestPin(request: PinRequest) = error("No PIN is needed")
         }
         private val SETUP = CommitIdentity("setup", "setup@example.invalid")
-        private val testKey = TestKeys.rsa()
+        val testKey = TestKeys.rsa()
 
         fun hasFocus(title: String): Boolean =
             java.awt.Window.getWindows().any { (it as? java.awt.Frame)?.title == title && it.isFocused }

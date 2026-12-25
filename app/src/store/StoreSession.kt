@@ -14,6 +14,7 @@ import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.core.Entry
+import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.ExpiredRecipient
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.PassService
@@ -26,6 +27,7 @@ import no.rosbach.pass.core.errors.EntryNotFound
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.OpenError
 import no.rosbach.pass.core.errors.ReadEntryError
+import no.rosbach.pass.core.errors.RecipientExpired
 import no.rosbach.pass.core.errors.StoreIoFailure
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.map
@@ -148,7 +150,7 @@ class StoreSession private constructor(
     /** The IDs of the expired keys that the user said yes to. */
     private val confirmed = ConcurrentHashMap.newKeySet<String>()
 
-    /** What [PassService.create] and [PassService.edit] may encrypt to although it has expired. */
+    /** What [PassService.create], [PassService.edit] and [PassService.repair] may encrypt to although it has expired. */
     internal val confirmedKeys: Set<String> get() = confirmed.toSet()
 
     /** The user has seen that the keys with these IDs have expired, and wants to encrypt to them until the app ends. */
@@ -158,6 +160,14 @@ class StoreSession private constructor(
 
     /** Those of [keys] that the user must be asked about first. */
     fun unconfirmed(keys: List<ExpiredRecipient>): List<ExpiredRecipient> = keys.filter { it.keyId !in confirmed }
+
+    /** All keys to ask about when [name] can't be encrypted because of [error], which has only the first of them. */
+    internal suspend fun toConfirm(error: RecipientExpired, name: EntryName): List<ExpiredRecipient> {
+        val expired = withContext(Dispatchers.IO) { passwords.expiredRecipients(name) }.ifError { emptyList() }
+        val unconfirmed = unconfirmed(expired)
+        if (unconfirmed.any { it.keyId == error.keyId }) return unconfirmed
+        return unconfirmed + ExpiredRecipient(error.spec, error.keyId, error.expiredAt)
+    }
 
     private val mutableRefreshes = MutableStateFlow(0)
 

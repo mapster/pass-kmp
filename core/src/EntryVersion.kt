@@ -18,5 +18,8 @@ value class EntryVersion internal constructor(val sha256: String) {
     }
 }
 
-/** A decrypted entry, and the version of the file that it was in. The caller clears [entry]. */
-class OpenedEntry(val entry: Entry, val version: EntryVersion)
+/**
+ * A decrypted entry, and the version of the file that it was in. The caller clears [entry]. [lacksProtection] is whether
+ * that had no integrity protection, so that anyone may have changed it. It can only be opened when that is allowed.
+ */
+class OpenedEntry(val entry: Entry, val version: EntryVersion, val lacksProtection: Boolean = false)

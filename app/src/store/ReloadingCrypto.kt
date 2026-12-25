@@ -23,6 +23,11 @@ internal class ReloadingCrypto(@Volatile var current: PassCrypto) : EntryCrypto 
     override fun isIntegrityProtected(ciphertext: Ciphertext): Outcome<Boolean, MalformedMessage> =
         current.isIntegrityProtected(ciphertext)
 
+    override fun matchesRecipients(
+        ciphertext: Ciphertext,
+        recipients: List<String>,
+    ): Outcome<Boolean?, MalformedMessage> = current.matchesRecipients(ciphertext, recipients)
+
     override fun encrypt(
         plaintext: Plaintext,
         recipients: List<String>,

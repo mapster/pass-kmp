@@ -49,7 +49,12 @@ import no.rosbach.pass.ui.components.ScrollArea
 import no.rosbach.pass.ui.components.onEnter
 
 @Composable
-internal fun SettingsPanel(model: MainModel, guard: PinGuard, onQuit: () -> Unit) = ScrollArea(Modifier.fillMaxSize()) {
+internal fun SettingsPanel(
+    model: MainModel,
+    guard: PinGuard,
+    onHealth: () -> Unit,
+    onQuit: () -> Unit,
+) = ScrollArea(Modifier.fillMaxSize()) {
     val settings by model.settings.collectAsState()
     Title("Times")
     NumberSetting(
@@ -80,6 +85,11 @@ internal fun SettingsPanel(model: MainModel, guard: PinGuard, onQuit: () -> Unit
     Title("Trusted keys")
     NoteText("New passwords are only encrypted to these.")
     for (key in settings.trustedKeys.sorted()) ExactlyText(Fingerprint(key).forDisplay())
+
+    HorizontalDivider()
+    Title("Entries")
+    NoteText("Finds those that aren't protected against tampering, or have other problems.")
+    OutlinedButton(onHealth) { Text("Store health") }
 
     HorizontalDivider()
     val isPinCached by model.pinCached.collectAsState()

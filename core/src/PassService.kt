@@ -1,5 +1,7 @@
 package no.rosbach.pass.core
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.crypto.EntryCrypto
 import no.rosbach.pass.core.crypto.KeyHealth
@@ -61,37 +63,63 @@ class PassService(
     /** As [read], with the version that was decrypted, which [edit] and [delete] need. */
     suspend fun open(name: EntryName, allowUnprotected: Boolean = false): Outcome<OpenedEntry, ReadEntryError> {
         val ciphertext = store.read(name).ifError { return it.err() }
-        return crypto.decrypt(ciphertext, allowUnprotected).ifError { return it.err() }
-            .use { plaintext -> OpenedEntry(Entry.parse(plaintext), EntryVersion.of(ciphertext)).ok() }
+        return crypto.decrypt(ciphertext, allowUnprotected).ifError { return it.err() }.use { plaintext ->
+            OpenedEntry(
+                Entry.parse(plaintext),
+                EntryVersion.of(ciphertext),
+                lacksProtection = allowUnprotected && lacksProtection(ciphertext),
+            ).ok()
+        }
     }
+
+    private fun lacksProtection(ciphertext: Ciphertext): Boolean =
+        crypto.isIntegrityProtected(ciphertext) == Outcome.Ok(false)
 
     /** The version that the entry has now. This reads its file, but needs no card. */
     fun versionOf(name: EntryName): Outcome<EntryVersion, StoreAccessError> = store.read(name).map(EntryVersion::of)
 
     /**
-     * Finds entries that lack integrity protection or can't be parsed as encrypted messages. Judges by the packets
-     * only, so it needs no card. An entry deleted during the scan is left out, and what can't be read is reported in
-     * the result. An error only when the store's root can't be read.
+     * Finds entries that lack integrity protection, can't be parsed as encrypted messages, or aren't encrypted to those
+     * in the `.gpg-id` of their folder. Judges by the packets only, so it needs no card. An entry deleted during the
+     * scan is left out, and what can't be read is reported in the result. An error only when the store's root can't be
+     * read. This reads every entry, and can be cancelled between two of them.
      */
-    fun scanIntegrity(): Outcome<IntegrityScan, StoreIoFailure> {
+    suspend fun scanIntegrity(): Outcome<IntegrityScan, StoreIoFailure> {
         val unprotected = mutableListOf<EntryName>()
         val malformed = mutableListOf<EntryName>()
+        val otherRecipients = mutableListOf<EntryName>()
         val listing = store.list().ifError { return it.err() }
         val unreadable = listing.unreadable.toMutableList()
+        var entries = listing.names.size
+        // By folder, as they are the same for all that is in one.
+        val recipients = mutableMapOf<String?, Outcome<List<String>, RecipientsError>>()
         for (name in listing.names) {
+            currentCoroutineContext().ensureActive()
             val ciphertext = store.read(name).ifError { error ->
                 when (error) {
-                    is EntryNotFound -> Unit
+                    is EntryNotFound -> entries--
                     is StoreIoFailure -> unreadable += name.path + ENTRY_SUFFIX
                 }
                 continue
             }
             when (val isProtected = crypto.isIntegrityProtected(ciphertext)) {
                 is Outcome.Ok -> if (!isProtected.value) unprotected += name
-                is Outcome.Err -> malformed += name
+                is Outcome.Err -> {
+                    malformed += name
+                    continue
+                }
             }
+            val expected = recipients.getOrPut(name.parent) { store.recipientsFor(name) }.ifError { error ->
+                when (error) {
+                    // There is nobody to compare with.
+                    is NoGpgId -> Unit
+                    is StoreIoFailure -> unreadable += name.path + ENTRY_SUFFIX
+                }
+                continue
+            }
+            if (crypto.matchesRecipients(ciphertext, expected) == Outcome.Ok(false)) otherRecipients += name
         }
-        return IntegrityScan(unprotected, malformed, unreadable.sorted()).ok()
+        return IntegrityScan(unprotected, malformed, unreadable.sorted(), otherRecipients, entries).ok()
     }
 
     /**
@@ -125,14 +153,45 @@ class PassService(
         entry: Entry,
         from: EntryVersion,
         acceptedExpired: Set<String> = emptySet(),
+    ): Outcome<Unit, EditEntryError> =
+        replace(name, entry, acceptedExpired, "Edit password for ${name.path} using passkmp.") {
+            checkVersion(name, from)
+        }
+
+    /**
+     * As [edit], with the commit message of a repair. [name] must still lack integrity protection, or it is
+     * [EntryChanged]. The user must have seen what is in [entry] and accepted it, as anyone may have written it.
+     */
+    suspend fun repair(
+        name: EntryName,
+        entry: Entry,
+        from: EntryVersion,
+        acceptedExpired: Set<String> = emptySet(),
+    ): Outcome<Unit, EditEntryError> =
+        replace(name, entry, acceptedExpired, "Re-encrypt ${name.path} with integrity protection.") {
+            checkUnprotected(name, from)
+        }
+
+    /** Encrypts [entry], and saves it by [name] if [check], which runs inside `exclusive`, finds nothing wrong. */
+    private suspend fun replace(
+        name: EntryName,
+        entry: Entry,
+        acceptedExpired: Set<String>,
+        message: String,
+        check: () -> Outcome<Unit, EditEntryError>,
     ): Outcome<Unit, EditEntryError> {
-        // Only so that nobody is asked about a key for an edit that can't be saved. The check that counts is below.
-        checkVersion(name, from).ifError { return it.err() }
+        // Only so that nobody is asked about a key for what can't be saved. The check that counts is below.
+        check().ifError { return it.err() }
         return encrypted(name, entry, acceptedExpired) { ciphertext ->
-            checkVersion(name, from).ifError { return@encrypted it.err() }
-            val message = "Edit password for ${name.path} using passkmp."
+            check().ifError { return@encrypted it.err() }
             save(message, listOf(FileChange(name.file, ciphertext)), relyingOn = name.gpgIds())
         }.ifError { return it.err() }
+    }
+
+    private fun checkUnprotected(name: EntryName, expected: EntryVersion): Outcome<Unit, EditEntryError> {
+        val current = store.read(name).ifError { return it.err() }
+        val isAsSeen = EntryVersion.of(current) == expected && lacksProtection(current)
+        return if (isAsSeen) Unit.ok() else EntryChanged(name.path).err()
     }
 
     private fun checkVersion(name: EntryName, expected: EntryVersion): Outcome<Unit, EditEntryError> {
@@ -241,13 +300,17 @@ class PassService(
 
 /**
  * Entries that need attention: [unprotected] ones can be repaired by re-encrypting, and [malformed] ones aren't
- * messages that can be read. [unreadable] are the store-relative paths of the directories and entry files (with
- * `.gpg`) that the filesystem wouldn't let us read, sorted, so nothing is known about what is in them.
+ * messages that can be read. [otherRecipients] aren't encrypted to exactly those that the `.gpg-id` for their folder
+ * has, as far as can be told. [unreadable] are the store-relative paths of the directories and entry files (with
+ * `.gpg`) that the filesystem wouldn't let us read, sorted. So nothing is known about what is in them, or for an entry
+ * whose `.gpg-id` it is that can't be read, about its recipients. [entries] is how many there are, whatever their state.
  */
 data class IntegrityScan(
     val unprotected: List<EntryName>,
     val malformed: List<EntryName>,
     val unreadable: List<String>,
+    val otherRecipients: List<EntryName>,
+    val entries: Int,
 )
 
 /** The `.gpg-id` line [spec] stands for a key whose encryption subkey [keyId] has expired. */

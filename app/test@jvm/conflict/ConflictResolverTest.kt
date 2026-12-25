@@ -13,6 +13,7 @@ import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.store.ClonedStore
 import no.rosbach.pass.app.store.ClonedStore.Companion.testKey
+import no.rosbach.pass.cardsim.encryptUnprotected
 import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.crypto.Plaintext
@@ -29,12 +30,6 @@ import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.core.sync.FileChange
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.pin.Pin
-import org.bouncycastle.bcpg.SymmetricKeyAlgorithmTags
-import org.bouncycastle.openpgp.PGPEncryptedDataGenerator
-import org.bouncycastle.openpgp.PGPLiteralData
-import org.bouncycastle.openpgp.PGPLiteralDataGenerator
-import org.bouncycastle.openpgp.operator.bc.BcPGPDataEncryptorBuilder
-import org.bouncycastle.openpgp.operator.bc.BcPublicKeyKeyEncryptionMethodGenerator
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.lib.ObjectInserter
@@ -42,9 +37,7 @@ import org.eclipse.jgit.treewalk.TreeWalk
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import java.io.ByteArrayOutputStream
 import java.nio.file.Path
-import java.util.Date
 import java.util.concurrent.CountDownLatch
 import kotlin.io.path.exists
 import kotlin.io.path.readBytes
@@ -397,7 +390,7 @@ class ConflictResolverTest {
     fun `a version without integrity protection isn't shown, and can be chosen`() = runBlocking {
         start()
         save(MAIL, "mine\n")
-        val unprotected = unprotected("theirs\n")
+        val unprotected = listOf(testKey).encryptUnprotected("theirs\n".encodeToByteArray())
         clone.commitFile("$MAIL.gpg", unprotected)
         find(1)
         resolver.show(conflict("$MAIL.gpg"), REMOTE)
@@ -447,21 +440,6 @@ class ConflictResolverTest {
         assertTrue(moved.directory.resolve("notes.txt").exists())
         resolve()
         assertEquals("theirs of $MAIL\n", clone.content(MAIL))
-    }
-
-    /** As old versions of gpg encrypt. */
-    private fun unprotected(content: String): ByteArray {
-        val literal = ByteArrayOutputStream()
-        val bytes = content.encodeToByteArray()
-        PGPLiteralDataGenerator().open(literal, PGPLiteralData.BINARY, "", bytes.size.toLong(), Date())
-            .use { it.write(bytes) }
-        val cipher = BcPGPDataEncryptorBuilder(SymmetricKeyAlgorithmTags.AES_256).setWithIntegrityPacket(false)
-        val generator = PGPEncryptedDataGenerator(cipher)
-        val key = testKey.publicRing.getPublicKey(testKey.encryptionKeyId)
-        generator.addMethod(BcPublicKeyKeyEncryptionMethodGenerator(key))
-        val message = ByteArrayOutputStream()
-        generator.open(message, literal.size().toLong()).use { it.write(literal.toByteArray()) }
-        return message.toByteArray()
     }
 
     private companion object {

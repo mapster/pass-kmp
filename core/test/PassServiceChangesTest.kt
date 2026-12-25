@@ -30,6 +30,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 /** What [PassService] refuses to change. What it does to a real clone is in `EntryChangesTest`, in `git`. */
@@ -175,6 +176,49 @@ class PassServiceChangesTest {
         service.edit(name, entry(), version(name)).throwIfError()
 
         assertEquals(mapOf(name.path to "$BOB:new\n"), entries())
+    }
+
+    @Test
+    fun `a repair replaces the version that was seen, with a message of its own`() = runBlocking {
+        givenEntry(name, "${UNPROTECTED}old")
+
+        service.repair(name, entry(), version(name)).throwIfError()
+
+        assertEquals(mapOf(name.path to "$ALICE:new\n"), entries())
+        assertEquals(listOf("Re-encrypt ${name.path} with integrity protection."), history.messages)
+        assertEquals(listOf("personal/.gpg-id", ".gpg-id"), history.relyingOn)
+    }
+
+    @Test
+    fun `a repair of an entry that has changed, also during the encryption, or is gone, changes nothing`() {
+        givenEntry(name, "${UNPROTECTED}old")
+        val seen = version(name)
+        givenEntry(name, "${UNPROTECTED}theirs")
+        assertRefused(EntryChanged(name.path)) { service.repair(name, entry(), seen) }
+        assertEquals(emptyList(), crypto.encryptedTo)
+
+        val newer = version(name)
+        history.beforeBlock = { givenEntry(name, "${UNPROTECTED}newest") }
+        runBlocking { assertEquals(EntryChanged(name.path).err(), service.repair(name, entry(), newer)) }
+        assertEquals(mapOf(name.path to "${UNPROTECTED}newest"), entries())
+
+        history.beforeBlock = {}
+        store.delete(name).throwIfError()
+        assertRefused(EntryNotFound(name.path)) { service.repair(name, entry(), newer) }
+    }
+
+    @Test
+    fun `an entry that is protected isn't repaired`() {
+        givenEntry(name)
+        assertRefused(EntryChanged(name.path)) { service.repair(name, entry(), version(name)) }
+    }
+
+    @Test
+    fun `an entry that was opened tells whether it lacks protection, if that is allowed`() = runBlocking {
+        givenEntry(name, "$UNPROTECTED:old\n")
+        assertTrue(service.open(name, allowUnprotected = true).throwIfError().lacksProtection)
+        givenEntry(name, "$ALICE:old\n")
+        assertFalse(service.open(name, allowUnprotected = true).throwIfError().lacksProtection)
     }
 
     @Test

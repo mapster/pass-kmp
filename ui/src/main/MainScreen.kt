@@ -40,11 +40,13 @@ import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.edit.EditorPhase
+import no.rosbach.pass.app.health.StoreHealth
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.app.text.failure
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
+import no.rosbach.pass.app.text.notRepaired
 import no.rosbach.pass.app.text.recordedMessage
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.GitIoFailure
@@ -62,8 +64,9 @@ import no.rosbach.pass.ui.edit.EditScreen
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The entries on the left, and on the right the selected one, the form for the draft, the settings, or the entries in
- * conflict, with the sync below it. Esc goes back from what is going on, then from a question, the form and the others.
+ * The entries on the left, and on the right the selected one, the form for the draft, the settings, the entries in
+ * conflict, or the health of the store, with the sync below it. Esc goes back from what is going on, then from a
+ * question, the form and the others.
  *
  * For [waitingCopy], see `AppScreen`. [onQuit] ends the app. While [isQuitWanted], it is called if there is no changed
  * draft, or when the user has discarded that. Otherwise [onStay] is.
@@ -79,6 +82,7 @@ internal fun MainScreen(
     val browser = model.browser
     val editor = model.editor
     val conflicts = model.conflicts
+    val health = model.health
     var panel by remember { mutableStateOf(Panel.ENTRY) }
     var isPuttingBack by remember { mutableStateOf(false) }
     val draft by editor.state.collectAsState()
@@ -149,15 +153,19 @@ internal fun MainScreen(
         }
     }
 
-    /** What goes on for the entry, or for the versions of one, whichever is shown. */
-    fun phase(): QuickPhase =
-        if (panel == Panel.CONFLICTS) conflicts.state.value.phase else browser.state.value.phase
+    /** What goes on for the entry, for the versions of one, or for a repair, whichever is shown. */
+    fun phase(): QuickPhase = when (panel) {
+        Panel.CONFLICTS -> conflicts.state.value.phase
+        Panel.HEALTH -> health.state.value.phase
+        Panel.ENTRY, Panel.SETTINGS -> browser.state.value.phase
+    }
 
     fun back(): Boolean {
         val editing = draft?.phase
         when {
             isPuttingBack && phase().isResting -> isPuttingBack = false
             panel == Panel.CONFLICTS && conflicts.back() -> {}
+            panel == Panel.HEALTH && health.back() -> {}
             browser.back() -> {}
             // It can't be stopped.
             editing == EditorPhase.Saving -> {}
@@ -198,9 +206,13 @@ internal fun MainScreen(
     LaunchedEffect(hasConflicts) { if (!hasConflicts && panel == Panel.CONFLICTS) panel = Panel.ENTRY }
     val onPutBack = remember { { isAsking: Boolean -> isPuttingBack = isAsking } }
 
-    val phases = remember(browser, conflicts) {
-        combine(snapshotFlow { panel }, browser.state, conflicts.state) { shown, entry, versions ->
-            if (shown == Panel.CONFLICTS) versions.phase else entry.phase
+    val phases = remember(browser, conflicts, health) {
+        combine(snapshotFlow { panel }, browser.state, conflicts.state, health.state) { shown, entry, versions, repair ->
+            when (shown) {
+                Panel.CONFLICTS -> versions.phase
+                Panel.HEALTH -> repair.phase
+                Panel.ENTRY, Panel.SETTINGS -> entry.phase
+            }
         }
     }
     Box(Modifier.onPreviewKeyEvent(::onKey)) {
@@ -236,7 +248,10 @@ internal fun MainScreen(
                     Column(Modifier.weight(1f).fillMaxWidth()) {
                         val edited = draft
                         when {
-                            panel == Panel.SETTINGS -> SettingsPanel(model, guard, onQuit)
+                            panel == Panel.SETTINGS -> SettingsPanel(
+                                model, guard, onHealth = { goTo { panel = Panel.HEALTH } }, onQuit = onQuit,
+                            )
+                            panel == Panel.HEALTH -> HealthScreen(model, guard)
                             panel == Panel.CONFLICTS -> ConflictScreen(conflicts, guard)
                             edited != null && fields != null -> key(edited.draftNumber) {
                                 EditScreen(model, edited, fields, leaving != null, actions, guard)
@@ -245,6 +260,7 @@ internal fun MainScreen(
                         }
                     }
                     FailedChange(browser)
+                    FailedRepairs(health)
                     FilesPutBack(model)
                     ChangeNote(model.changeNote.collectAsState().value)
                     ClipboardNote(model.clipboard, waitingCopy)
@@ -269,7 +285,7 @@ internal fun MainScreen(
 }
 
 /** What is on the right, when there is no form. */
-private enum class Panel { ENTRY, SETTINGS, CONFLICTS }
+private enum class Panel { ENTRY, SETTINGS, CONFLICTS, HEALTH }
 
 /** Whether nothing goes on, although the last thing may have failed. */
 private val QuickPhase.isResting: Boolean get() = this == QuickPhase.Searching || this is QuickPhase.Failed
@@ -288,6 +304,20 @@ private fun FailedChange(browser: Browser) {
     Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         ScrollArea(Modifier.weight(1f).heightIn(max = 96.dp), PaddingValues(vertical = 8.dp)) { ErrorText(failure) }
         TextButton(browser::dismissFailure) { Text("Dismiss") }
+    }
+}
+
+/** Tells which entries weren't repaired although the user wanted that, until the user has read it. */
+@Composable
+private fun FailedRepairs(health: StoreHealth) {
+    val failed = health.state.collectAsState().value.failed
+    if (failed.isEmpty()) return
+    HorizontalDivider()
+    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        ScrollArea(Modifier.weight(1f).heightIn(max = 96.dp), PaddingValues(vertical = 8.dp)) {
+            for ([name, error] in failed) ErrorText(error.notRepaired(name))
+        }
+        TextButton(health::dismissFailures) { Text("Dismiss") }
     }
 }
 

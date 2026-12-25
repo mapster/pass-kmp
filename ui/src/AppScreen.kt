@@ -32,7 +32,8 @@ import no.rosbach.pass.ui.setup.SetupScreen
  * 720x480 dp.
  *
  * [main] is made by the caller once [app] is [AppState.Ready]. Until then it is null, and the app seems to be starting.
- * When the window is closed or minimised, the caller calls `main.browser.hide()` and `main.editor.hide()`.
+ * When the window is closed or minimised, the caller hides what is in `main`: the `browser`, `conflicts`, `health` and
+ * `editor`.
  * [card] and [clipboard] are the ones of the app; [clipboard] is null until the settings have been read. The setup
  * works in [scope], so that it goes on when the window is closed; cancel and join it before closing the app.
  * [waitingCopy] is what was copied, when other programs only get it once this window has the focus.

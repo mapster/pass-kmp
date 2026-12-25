@@ -285,13 +285,14 @@ class DesktopApp(
     }
 
     /**
-     * Locks the entry in the main window, and a version of one in conflict. Hides the password and the other lines of
-     * the draft, which stays.
+     * Locks the entry in the main window, a version of one in conflict, and one that is being repaired. Hides the
+     * password and the other lines of the draft, which stays.
      */
     internal fun hideSecrets() {
         val main = main ?: return
         main.browser.hide()
         main.conflicts.hide()
+        main.health.hide()
         main.editor.hide()
     }
 

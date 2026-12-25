@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import no.rosbach.pass.app.GeneratorSettings
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.store.StoreSession
@@ -419,16 +418,10 @@ class EntryEditor(
         }
     }
 
-    /** Asks about all keys at once that have expired, although only the first of them is the [error]. */
-    private suspend fun phaseAfter(error: EditorError, name: EntryName): EditorPhase {
-        if (error !is RecipientExpired) return EditorPhase.Failed(error)
-        val expired = withContext(Dispatchers.IO) { store.passwords.expiredRecipients(name) }.ifError { emptyList() }
-        val unconfirmed = store.unconfirmed(expired)
-        if (unconfirmed.any { it.keyId == error.keyId }) return EditorPhase.ConfirmExpired(unconfirmed)
-        return EditorPhase.ConfirmExpired(
-            unconfirmed + ExpiredRecipient(error.spec, error.keyId, error.expiredAt),
-        )
-    }
+    /** Asks about all keys at once that have expired. */
+    private suspend fun phaseAfter(error: EditorError, name: EntryName): EditorPhase =
+        if (error is RecipientExpired) EditorPhase.ConfirmExpired(store.toConfirm(error, name))
+        else EditorPhase.Failed(error)
 }
 
 /**

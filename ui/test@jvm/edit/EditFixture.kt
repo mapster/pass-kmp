@@ -138,6 +138,13 @@ internal class EditFixture(private val directory: Path, private val recipients: 
         val _ = sync.now().throwIfError()
     }
 
+    /** Has another device add files as they are, and syncs. */
+    fun addFiles(vararg added: Pair<String, ByteArray>) = runBlocking {
+        files += added
+        commit()
+        val _ = sync.now().throwIfError()
+    }
+
     /** Changes [entries] here, and to something else on another device, and has a sync find that. Null deletes. */
     fun changeOnBoth(vararg entries: Triple<String, String?, String?>) = runBlocking {
         for ([path, mine, _] in entries) {

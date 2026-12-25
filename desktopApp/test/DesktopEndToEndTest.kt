@@ -152,8 +152,8 @@ class DesktopEndToEndTest {
             key("Return")
         }
         assertTrue(app.desktop.app.card.pinCached.value)
-        // Past two more numbers and the SSH key.
-        press(tabs = 4)
+        // Past two more numbers, the SSH key and Store health.
+        press(tabs = 5)
         until("the PIN is forgotten") { !app.desktop.app.card.pinCached.value }
         val _ = run("swaymsg", "[title=\"^pass$\"] kill")
         until("the main window is closed") { !app.desktop.isMainOpen }

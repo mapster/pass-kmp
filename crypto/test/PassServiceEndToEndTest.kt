@@ -5,6 +5,7 @@ import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKey
 import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.cardsim.encryptUnprotected
 import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.ExpiredRecipient
@@ -51,16 +52,8 @@ import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinCachePolicy
 import no.rosbach.pass.crypto.pin.PinProvider
 import no.rosbach.pass.crypto.pin.PinRequest
-import org.bouncycastle.bcpg.SymmetricKeyAlgorithmTags
-import org.bouncycastle.openpgp.PGPEncryptedDataGenerator
-import org.bouncycastle.openpgp.PGPLiteralData
-import org.bouncycastle.openpgp.PGPLiteralDataGenerator
-import org.bouncycastle.openpgp.operator.bc.BcPGPDataEncryptorBuilder
-import org.bouncycastle.openpgp.operator.bc.BcPublicKeyKeyEncryptionMethodGenerator
-import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Date
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
@@ -122,6 +115,8 @@ class PassServiceEndToEndTest {
     private fun PassService.readNow(name: EntryName, allowUnprotected: Boolean = false) =
         runBlocking { read(name, allowUnprotected) }
 
+    private fun PassService.scanNow() = runBlocking { scanIntegrity() }
+
     private fun PassService.writeNow(name: EntryName, entry: Entry, acceptedExpired: Set<String> = emptySet()) =
         runBlocking {
             if (exists(name)) edit(name, entry, versionOf(name).throwIfError(), acceptedExpired)
@@ -142,7 +137,7 @@ class PassServiceEndToEndTest {
 
         assertExampleEntry(service.readNow(name).throwIfError())
         assertEquals(StoreListing(listOf(name), emptyList()).ok(), service.list())
-        assertEquals(IntegrityScan(emptyList(), emptyList(), emptyList()).ok(), service.scanIntegrity())
+        assertEquals(NOTHING_FOUND, service.scanNow())
     }
 
     @Test
@@ -288,14 +283,14 @@ class PassServiceEndToEndTest {
         val service = service()
         store.write(name, unprotectedMessage(validKey)).throwIfError()
 
-        assertEquals(listOf(name), service.scanIntegrity().throwIfError().unprotected)
+        assertEquals(listOf(name), service.scanNow().throwIfError().unprotected)
         assertEquals(NotIntegrityProtected.err(), service.readNow(name))
 
         val entry = service.readNow(name, allowUnprotected = true).throwIfError()
         assertExampleEntry(entry)
         service.writeNow(name, entry).throwIfError()
 
-        assertEquals(IntegrityScan(emptyList(), emptyList(), emptyList()).ok(), service.scanIntegrity())
+        assertEquals(NOTHING_FOUND, service.scanNow())
         assertExampleEntry(service.readNow(name).throwIfError())
     }
 
@@ -306,7 +301,8 @@ class PassServiceEndToEndTest {
         store.write(garbage, Ciphertext("not a message".encodeToByteArray())).throwIfError()
         store.write(name, unprotectedMessage(validKey)).throwIfError()
 
-        assertEquals(IntegrityScan(listOf(name), listOf(garbage), emptyList()).ok(), service.scanIntegrity())
+        val expected = IntegrityScan(listOf(name), listOf(garbage), emptyList(), emptyList(), entries = 2)
+        assertEquals(expected.ok(), service.scanNow())
     }
 
     @Test
@@ -358,22 +354,13 @@ class PassServiceEndToEndTest {
     }
 
     /** The example entry, encrypted to [key] without an MDC. */
-    private fun unprotectedMessage(key: TestKey): Ciphertext {
-        val content = entry().toBytes().bytes
-        val literal = ByteArrayOutputStream()
-        PGPLiteralDataGenerator().open(literal, PGPLiteralData.BINARY, "", content.size.toLong(), Date())
-            .use { it.write(content) }
-        val packets = literal.toByteArray()
-
-        val cipher = BcPGPDataEncryptorBuilder(SymmetricKeyAlgorithmTags.AES_256).setWithIntegrityPacket(false)
-        val generator = PGPEncryptedDataGenerator(cipher)
-        generator.addMethod(BcPublicKeyKeyEncryptionMethodGenerator(key.publicRing.getPublicKey(key.encryptionKeyId)))
-        val out = ByteArrayOutputStream()
-        generator.open(out, packets.size.toLong()).use { it.write(packets) }
-        return Ciphertext(out.toByteArray())
-    }
+    private fun unprotectedMessage(key: TestKey) =
+        Ciphertext(listOf(key).encryptUnprotected(entry().toBytes().bytes))
 
     private companion object {
+        /** In a store with one entry. */
+        val NOTHING_FOUND = IntegrityScan(emptyList(), emptyList(), emptyList(), emptyList(), entries = 1).ok()
+
         val validKey = TestKeys.rsa(bits = TEST_KEY_BITS)
         val expiredKey = expiredKey()
         val otherExpiredKey = expiredKey()
@@ -394,6 +381,7 @@ class PassServiceEndToEndTest {
         val unusedCrypto: EntryCrypto = object : EntryCrypto {
             override suspend fun decrypt(ciphertext: Ciphertext, allowUnprotected: Boolean) = error("unused")
             override fun isIntegrityProtected(ciphertext: Ciphertext) = error("unused")
+            override fun matchesRecipients(ciphertext: Ciphertext, recipients: List<String>) = error("unused")
             override fun encrypt(plaintext: Plaintext, recipients: List<String>, acceptedExpired: Set<String>) =
                 error("unused")
             override fun keyHealth(

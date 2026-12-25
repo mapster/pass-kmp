@@ -213,6 +213,7 @@ internal suspend fun GitStoreRepository.commitWritten(message: String): Outcome<
 internal object NoCrypto : EntryCrypto {
     override suspend fun decrypt(ciphertext: Ciphertext, allowUnprotected: Boolean) = error("not used")
     override fun isIntegrityProtected(ciphertext: Ciphertext) = error("not used")
+    override fun matchesRecipients(ciphertext: Ciphertext, recipients: List<String>) = error("not used")
     override fun encrypt(plaintext: Plaintext, recipients: List<String>, acceptedExpired: Set<String>) =
         Ciphertext(plaintext.bytes.copyOf()).ok()
     override fun keyHealth(recipients: List<String>, now: Instant, warnWithin: Duration) = error("not used")

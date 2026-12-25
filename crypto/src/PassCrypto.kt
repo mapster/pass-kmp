@@ -9,6 +9,7 @@ import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.errors.DecryptError
 import no.rosbach.pass.core.errors.EncryptError
 import no.rosbach.pass.core.errors.MalformedMessage
+import no.rosbach.pass.core.map
 import no.rosbach.pass.crypto.keys.KeyInspector
 import no.rosbach.pass.crypto.keys.PublicKeyring
 import kotlin.time.Clock
@@ -30,6 +31,26 @@ class PassCrypto(
 
     override fun isIntegrityProtected(ciphertext: Ciphertext): Outcome<Boolean, MalformedMessage> =
         decryptor.isIntegrityProtected(ciphertext)
+
+    override fun matchesRecipients(
+        ciphertext: Ciphertext,
+        recipients: List<String>,
+    ): Outcome<Boolean?, MalformedMessage> = decryptor.recipientKeyIds(ciphertext).map { keyIds ->
+        if (keyIds == null) return@map false
+        val rings = recipients.map(keyring::resolve)
+        val known = rings.filterNotNull()
+        val hasAllKeys = known.size == rings.size
+        val visible = keyIds - WILDCARD_KEY_ID
+        val hasHidden = WILDCARD_KEY_ID in keyIds
+        // Someone who isn't a recipient can read it, and a recipient can't.
+        val hasStranger = visible.any { id -> known.none { KeyInspector.hasKey(it, id) } }
+        val lacksRecipient = known.any { ring -> visible.none { KeyInspector.hasKey(ring, it) } }
+        when {
+            hasStranger && hasAllKeys || lacksRecipient && !hasHidden -> false
+            hasStranger || lacksRecipient || hasHidden || !hasAllKeys -> null
+            else -> true
+        }
+    }
 
     override fun encrypt(
         plaintext: Plaintext,

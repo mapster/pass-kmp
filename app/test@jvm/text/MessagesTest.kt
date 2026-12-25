@@ -97,6 +97,14 @@ class MessagesTest {
         assertEquals(listOf("work/a\uFFFDb", ".gpg-id"), titles)
     }
 
+    @Test
+    fun `an entry that wasn't repaired is named, through forDisplay`() {
+        val name = EntryName.parse("work/a\u202Eb").throwIfError()
+        val message = EntryChanged("work/a\u202Eb").notRepaired(name)
+        assertTrue(message.startsWith("work/a\uFFFDb wasn't repaired. "), message)
+        assertFalse('\u202E' in message)
+    }
+
     /** The classes in a sealed set. `KClass.sealedSubclasses` would need kotlin-reflect. */
     private fun leaves(set: Class<*>): Set<Class<*>> =
         if (set.isSealed) set.permittedSubclasses.flatMap(::leaves).toSet() else setOf(set)

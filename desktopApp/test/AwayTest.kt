@@ -1,15 +1,19 @@
 package no.rosbach.pass
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import no.rosbach.pass.DesktopFixture.Companion.testKey
 import no.rosbach.pass.DesktopFixture.Companion.until
 import no.rosbach.pass.app.AppState
 import no.rosbach.pass.app.copy.EntryField
+import no.rosbach.pass.app.health.RepairPhase
 import no.rosbach.pass.app.quick.QuickPhase
+import no.rosbach.pass.cardsim.encryptUnprotected
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.generator.GeneratorOptions
 import no.rosbach.pass.core.sync.ConflictSide
 import no.rosbach.pass.crypto.pin.Pin
+import no.rosbach.pass.gitsim.RemoteFile
 import no.rosbach.pass.ipc.Command
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
@@ -153,6 +157,29 @@ class AwayTest {
         assertNothingLeft()
         assertNull(conflicts.state.value.shown)
         assertEquals(QuickPhase.Searching, conflicts.state.value.phase)
+    }
+
+    @Test
+    fun `an entry that is being repaired is hidden, and the repair ends`() {
+        start { app.setUpClone(isHostKnown = true) }
+        val main = checkNotNull(desktop.main)
+        val old = listOf(testKey).encryptUnprotected("old\n".encodeToByteArray())
+        val _ = app.push(emptyMap(), RemoteFile("old.gpg", old))
+        main.syncNow()
+        until("the PIN is asked for") { card.prompt.value != null }
+        checkNotNull(card.prompt.value).submit(Pin("123456".toCharArray()))
+        until("it is synced") { main.listing.value.names.any { it.path == "old" } && !main.isSyncing.value }
+        main.health.scan()
+        until("it is scanned") { !main.health.state.value.isScanning }
+        main.health.repair(checkNotNull(main.health.state.value.scan).unprotected)
+        until("it is shown") { main.health.state.value.repair?.phase is RepairPhase.Shown }
+        val entry = (main.health.state.value.repair?.phase as RepairPhase.Shown).entry
+
+        desktop.onAway()
+
+        assertNull(main.health.state.value.repair)
+        assertTrue(entry.password.all { it == '\u0000' })
+        assertNothingLeft()
     }
 
     @Test

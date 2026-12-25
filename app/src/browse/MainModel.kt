@@ -24,6 +24,7 @@ import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.EntryField
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.edit.EntryEditor
+import no.rosbach.pass.app.health.StoreHealth
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
@@ -93,6 +94,9 @@ class MainModel(
 
     /** The entries that were changed on two devices, until the user has chosen. */
     val conflicts: ConflictResolver = ConflictResolver(store, sync, copier, card, scope)
+
+    /** Finds the entries that need attention, and repairs those that lack integrity protection. */
+    val health: StoreHealth = StoreHealth(store, sync, copier, card, scope)
 
     /** Where [putFilesBack] makes a directory for what it moves. */
     val setAsideFolder: Path get() = store.setAside

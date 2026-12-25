@@ -142,7 +142,8 @@ private fun LockedEntry(onUnlock: () -> Unit, onCopy: (EntryField) -> Unit) = Bu
 }
 
 /**
- * The content of [entry]. Without [onCopy], it can only be looked at. The password is only in what Compose knows while
+ * The content of [entry]. Without [onCopy], it can only be looked at. With [areLinesShown], the lines after the
+ * password are shown from the start, for when the user must see them. The password is only in what Compose knows while
  * it is shown, and so are the lines that aren't the login or the URL, as they may be secrets too.
  *
  * ## String exposure
@@ -157,7 +158,7 @@ private fun LockedEntry(onUnlock: () -> Unit, onCopy: (EntryField) -> Unit) = Bu
  * shown.
  */
 @Composable
-internal fun UnlockedEntry(entry: Entry, onCopy: ((EntryField) -> Unit)? = null) {
+internal fun UnlockedEntry(entry: Entry, areLinesShown: Boolean = false, onCopy: ((EntryField) -> Unit)? = null) {
     fun copying(field: EntryField): (() -> Unit)? = onCopy?.let { { it(field) } }
     var isPasswordShown by remember(entry) { mutableStateOf(false) }
     val password = remember(entry, isPasswordShown) {
@@ -172,7 +173,7 @@ internal fun UnlockedEntry(entry: Entry, onCopy: ((EntryField) -> Unit)? = null)
     if (!url.isNullOrEmpty()) EntryLine("URL", url.forExactDisplay(), copying(EntryField.URL))
 
     // The login and the URL are each on a line of their own.
-    if (entry.lines.size > listOfNotNull(login, url).size) AllLines(entry)
+    if (entry.lines.size > listOfNotNull(login, url).size) AllLines(entry, areLinesShown)
 }
 
 /** [text] is null while it is hidden. */
@@ -199,8 +200,8 @@ private fun EntryLine(
 }
 
 @Composable
-private fun AllLines(entry: Entry) {
-    var isShown by remember(entry) { mutableStateOf(false) }
+private fun AllLines(entry: Entry, isShownAtFirst: Boolean) {
+    var isShown by remember(entry) { mutableStateOf(isShownAtFirst) }
     TextButton(onClick = { isShown = !isShown }) { Text(if (isShown) "Hide all lines" else "Show all lines") }
     if (!isShown) return
     val lines = remember(entry) { entry.lines.map { it.forExactDisplay() } }

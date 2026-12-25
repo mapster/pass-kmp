@@ -72,6 +72,16 @@ class PassDecryptor(
             body is SymmetricEncIntegrityPacket || body is AEADEncDataPacket
         }
 
+    /**
+     * The IDs of the keys that [ciphertext] is encrypted to, with [WILDCARD_KEY_ID] for the hidden ones. Null when
+     * something else than a key opens it too, which is a password.
+     */
+    fun recipientKeyIds(ciphertext: Ciphertext): Outcome<Set<Long>?, MalformedMessage> =
+        parse(ciphertext).map { message ->
+            val keys = message.filterIsInstance<PGPPublicKeyEncryptedData>()
+            if (keys.size == message.size()) keys.mapTo(HashSet()) { it.keyId } else null
+        }
+
     /** Parses up to the encrypted data packet. Armor is read to its end, so a bad checksum is found here. */
     private fun parse(ciphertext: Ciphertext): Outcome<PGPEncryptedDataList, MalformedMessage> =
         try {

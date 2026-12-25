@@ -22,6 +22,13 @@ interface EntryCrypto {
     fun isIntegrityProtected(ciphertext: Ciphertext): Outcome<Boolean, MalformedMessage>
 
     /**
+     * Whether [ciphertext] is encrypted to exactly the keys of [recipients] (`.gpg-id` specs), judged by its packets
+     * only. Any subkey of a recipient's key will do, also an old one. Null when it can't be told, such as with a hidden
+     * recipient, or one whose key isn't there.
+     */
+    fun matchesRecipients(ciphertext: Ciphertext, recipients: List<String>): Outcome<Boolean?, MalformedMessage>
+
+    /**
      * Encrypts [plaintext], which the caller still owns, to [recipients] (`.gpg-id` specs). An expired key is refused
      * unless its ID is in [acceptedExpired], as [SubkeyState.Expired.keyId] has it. A revoked one always is.
      */

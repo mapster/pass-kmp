@@ -49,7 +49,7 @@ class SettingsPanelTest {
     private fun ComposeUiTest.show() {
         fixture.start(listOf("personal/mail"))
         val guard = PinGuard { QuickPhase.Searching }
-        setContent { AppTheme { SettingsPanel(fixture.main, guard) { quits++ } } }
+        setContent { AppTheme { SettingsPanel(fixture.main, guard, onHealth = {}) { quits++ } } }
         waitForIdle()
     }
 

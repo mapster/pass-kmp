@@ -19,6 +19,7 @@ import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.OpenedEntry
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.PassService
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.CardIoError
 import no.rosbach.pass.core.errors.CardStatusError
@@ -108,9 +109,13 @@ class EntryCopier(
     /**
      * Decrypts the entry and gives it to [onOpened], who clears it. Waits for a card in the same way as [copy], and in
      * the same queue. This isn't a use of the entry. After cancelling and joining a call, [onOpened] isn't called.
+     * [allowUnprotected] is only for repairing the entry, see [PassService.read].
      */
-    internal suspend fun open(name: EntryName, onOpened: (OpenedEntry) -> Unit): Outcome<Unit, CopyError> =
-        whenCardIsThere { read(name) { onOpened(it).ok() } }
+    internal suspend fun open(
+        name: EntryName,
+        allowUnprotected: Boolean = false,
+        onOpened: (OpenedEntry) -> Unit,
+    ): Outcome<Unit, CopyError> = whenCardIsThere { read(name, allowUnprotected) { onOpened(it).ok() } }
 
     /** As [open], for what [side] has in [file], which is an entry in conflict, and which that side hasn't deleted. */
     internal suspend fun openConflict(
@@ -169,8 +174,9 @@ class EntryCopier(
     /** Decrypts the entry and gives it to [use], who clears it. */
     private suspend fun <T> read(
         name: EntryName,
+        allowUnprotected: Boolean = false,
         use: (OpenedEntry) -> Outcome<T, CopyError>,
-    ): Outcome<T, CopyError> = decrypt({ store.passwords.open(name) }, { it.entry.clear() }, use)
+    ): Outcome<T, CopyError> = decrypt({ store.passwords.open(name, allowUnprotected) }, { it.entry.clear() }, use)
 
     /** Gives what [open] decrypts to [use], who clears it. If it doesn't get there, [clear] does. */
     private suspend fun <E : Any, T> decrypt(

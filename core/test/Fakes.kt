@@ -9,6 +9,7 @@ import no.rosbach.pass.core.errors.ChangeError
 import no.rosbach.pass.core.errors.DecryptError
 import no.rosbach.pass.core.errors.EncryptError
 import no.rosbach.pass.core.errors.GitIoFailure
+import no.rosbach.pass.core.errors.MalformedMessage
 import no.rosbach.pass.core.errors.NotChanged
 import no.rosbach.pass.core.sync.FileChange
 import no.rosbach.pass.core.sync.PlainFiles
@@ -62,6 +63,8 @@ internal class FakeHistory(private val plain: PlainFiles) : StoreHistory {
     }
 }
 
+const val UNPROTECTED = "unprotected "
+
 /** "Encrypts" to the recipients, a colon and the plaintext. */
 internal class FakeCrypto : EntryCrypto {
     val encryptedTo = mutableListOf<List<String>>()
@@ -91,7 +94,11 @@ internal class FakeCrypto : EntryCrypto {
         return Plaintext(bytes.copyOfRange(bytes.indexOf(':'.code.toByte()) + 1, bytes.size)).ok()
     }
 
-    override fun isIntegrityProtected(ciphertext: Ciphertext) = error("unused")
+    /** Those that lack integrity protection start with this. */
+    override fun isIntegrityProtected(ciphertext: Ciphertext): Outcome<Boolean, MalformedMessage> =
+        (!ciphertext.bytes.decodeToString().startsWith(UNPROTECTED)).ok()
+
+    override fun matchesRecipients(ciphertext: Ciphertext, recipients: List<String>) = error("unused")
     override fun keyHealth(recipients: List<String>, now: Instant, warnWithin: Duration): List<KeyHealth> =
         recipients.map { KeyHealth(it, null, encryption[it] ?: SubkeyState.Missing, SubkeyState.Missing) }
 }
