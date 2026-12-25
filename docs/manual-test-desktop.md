@@ -168,7 +168,7 @@ source ~/passkmp-test/env && SSH_AUTH_SOCK="$(gpgconf --list-dirs agent-ssh-sock
 ### A6. Forget PIN locks the YubiKey
 
 Firmware 5.6 and later has a command for this. `ykman info` shows the version. An older YubiKey is reset instead, as if it
-were unplugged for a moment. That has never been tried on a real one, so the last check here matters most.
+were unplugged for a moment. That works on firmware 4.3.7 (tested on 2026-12-25). The last check here shows it.
 
 - [x] First without forgetting. Copy an entry in the popup, with the PIN. Then run this twice:
 
@@ -378,6 +378,9 @@ Use it for some days instead of your old launcher.
 - [ ] A password that you add with `pass` on this or another computer, and push, is found by the popup after a sync. One
   starts by itself after a copy, when the last one is older than 10 minutes.
 - [ ] After sleep, or when the session is locked, the PIN is asked for again, and the clipboard is empty.
+- [ ] **Forget PIN** locks your own YubiKey too. Copy an entry, choose it in the tray's menu, wait a few seconds, and run
+  `scripts/check-card-lock.py`: it says `LOCKED`. It sends no PIN, and costs no attempt. If your key wants a touch to
+  decrypt, it may blink: leave it.
 - [ ] A login restarts it: the icon is in the tray, and no window opened.
 - [ ] After those days, **the store is unchanged**. In a terminal:
 
