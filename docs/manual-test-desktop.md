@@ -185,15 +185,17 @@ were unplugged for a moment. That has never been tried on a real one, so the las
   - *If gpg shows the password without asking:* the YubiKey wasn't locked. That is a fault worth reporting.
 - [ ] The same when the PIN's time runs out: in **Settings**, forget the PIN after 1 minute. Copy an entry, run the command
   until gpg doesn't ask, and use neither for 2 minutes. The popup and gpg both ask. Set it back to 15.
-- [x] To be sure, ask the YubiKey itself. This sends no PIN, and costs no attempt:
+- [ ] To be sure, ask the YubiKey itself. This sends no PIN, and costs no attempt:
 
   ```sh
-  source ~/passkmp-test/env && gpg-connect-agent --hex 'scd serialno openpgp' 'scd apdu 00 20 00 82' /bye
+  scripts/check-card-lock.py
   ```
 
-  The `D[0000]` line ends with `90 00` while the YubiKey is unlocked, and with something else, such as `63 C3`, when it is
-  locked. Run it right after a copy, and again after Forget PIN.
-  - *If it isn't `90 00` right after a copy:* asking locks this YubiKey, so this check can't show anything.
+  1. Unplug the YubiKey, plug it in, and run it: `LOCKED`.
+  2. Copy an entry, and run it: `UNLOCKED`.
+  3. Copy an entry, choose **Forget PIN**, wait a few seconds, and run it: `LOCKED`.
+  - *If 1 says `UNLOCKED`, or 2 says `LOCKED`:* the check can't tell on this YubiKey. Write down what it prints.
+  - *If only 3 is wrong:* the YubiKey wasn't locked. That is a fault worth reporting.
 
 ### A7. Touch
 
@@ -211,6 +213,8 @@ were unplugged for a moment. That has never been tried on a real one, so the las
   can be pasted.
 - [x] Once more, but come back with the popup's key instead of a click. The popup is ready for a new search, and the
   password can be pasted.
+  - If you come back before you have touched it and copy another entry, it takes two touches. The YubiKey can't drop what it
+    waits for, so the first touch ends the copy that you left, which copies nothing. The second is for the new one.
 - [x] The same in the main window: choose **Copy password**, and go to another window while the YubiKey blinks. Touch it.
   There is no notification yet, and the main window says "Ready to copy from", with the entry, and "Click this window to
   finish." Click it: now it says "Copied", a notification does too, and the password can be pasted.
