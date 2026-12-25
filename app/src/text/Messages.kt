@@ -4,6 +4,8 @@ import no.rosbach.pass.app.browse.ChangeState
 import no.rosbach.pass.app.conflict.Conflict
 import no.rosbach.pass.app.conflict.ConflictText
 import no.rosbach.pass.app.conflict.FailedVersion
+import no.rosbach.pass.app.edit.EditorPhase
+import no.rosbach.pass.app.edit.EditorState
 import no.rosbach.pass.app.store.ImportedKey
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.app.store.TrustedKey
@@ -76,6 +78,7 @@ import no.rosbach.pass.core.errors.UseCardError
 import no.rosbach.pass.core.errors.WriteEntryError
 import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.portabilityProblem
+import no.rosbach.pass.core.sync.ConflictSide
 import no.rosbach.pass.crypto.keys.SubkeyUsage
 import no.rosbach.pass.git.SetAside
 import java.nio.file.Path
@@ -296,8 +299,10 @@ fun ImportKeyError.message(): String = when (this) {
 fun ImportedKey.note(recipient: String): String? = when {
     unread != null ->
         "The key was imported, but the store can't be read now. ${unread.message()} Once it can be, the " +
-            "key still has to be trusted."
+            "app asks you to trust the key, unless you have done that already."
     isUsed -> null
+    !hasOther ->
+        "Your file's key was imported, but the app still finds no key for ${recipient.forDisplay()}. Import it again."
     else ->
         "Your file's key was imported, but it isn't used: there is another key for ${recipient.forDisplay()}, which " +
             "goes first."
@@ -386,6 +391,50 @@ fun FailedVersion.message(): String = "${file.path.forDisplay()} can't be shown.
 
 /** The name of the entry, or of the file when it is another one. */
 fun Conflict.title(): String = files.first().let { it.entry?.path ?: it.path }.forDisplay()
+
+/**
+ * Where the entry is now on [side], which has renamed it while the other changed it, or null when it hasn't, as far as
+ * known. [ago] is how long that is ago.
+ */
+fun Conflict.renamedNote(side: ConflictSide, ago: String): String? {
+    val names = renamedTo(side).ifEmpty { return null }
+    val other = when (side) {
+        ConflictSide.LOCAL -> "the other device"
+        ConflictSide.REMOTE -> "this device"
+    }
+    val has = if (names.size == 1) "It has" else "They have"
+    return "Renamed to ${names.entryNames()} $ago. $has the password from before the change on $other."
+}
+
+/** What the user loses by choosing [side], when that has renamed the entry, or null. [other] is the other choice. */
+fun Conflict.renamedWarning(side: ConflictSide, other: String): String? {
+    val names = renamedTo(side).ifEmpty { return null }.entryNames()
+    return "This keeps only $names, with the older password. The newer one will then only be in the git history. " +
+        "Choose \"$other\" to keep both entries: ${title()} with the newer password, and $names with the older one."
+}
+
+private fun List<ExpiredRecipient>.shownKeys(): String {
+    val which = if (size == 1) "the encryption key of" else "the encryption keys of"
+    return "$which ${map { it.spec }.shortList(" and ")} ${if (size == 1) "has" else "have"}"
+}
+
+private fun List<String>.entryNames() = map { it.removeSuffix(".gpg") }.shortList(" and ")
+
+/** For the question whether to discard a draft that couldn't be saved. Null when no save has failed. */
+fun EditorState.notSavedMessage(): String? = when (val phase = phase) {
+    is EditorPhase.Failed -> "Your changes couldn't be saved. ${phase.error.message()}"
+    // Not the question itself, as the buttons that answer it aren't there.
+    is EditorPhase.ConfirmExpired ->
+        "Your changes haven't been saved: ${phase.keys.shownKeys()} expired, and you haven't said whether to use " +
+            "${if (phase.keys.size == 1) "it" else "them"} anyway."
+    EditorPhase.Editing, EditorPhase.Saving ->
+        if (failedSaves > 0) "Your changes couldn't be saved the last time you tried." else null
+}
+
+/** For an entry that was copied from while its file may not have the last change yet. */
+fun EntryName.mayBeOldMessage(): String =
+    "The copy from ${path.forDisplay()} may be an old one. The last change to this entry is saved, but its file " +
+        "doesn't have that yet."
 
 /** For a new name that has a [portabilityProblem], or null. It can be used all the same. */
 fun EntryName.portabilityWarning(): String? = portabilityProblem()?.let { problem ->

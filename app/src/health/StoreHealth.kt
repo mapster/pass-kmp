@@ -9,17 +9,20 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.delayEvenAsleep
 import no.rosbach.pass.app.quick.EntryTask
 import no.rosbach.pass.app.quick.EntryTasks
 import no.rosbach.pass.app.quick.QuickPhase
+import no.rosbach.pass.app.store.ConfirmedChanges
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
 import no.rosbach.pass.app.store.isRecorded
 import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.EntryVersion
 import no.rosbach.pass.core.ExpiredRecipient
 import no.rosbach.pass.core.IntegrityScan
 import no.rosbach.pass.core.OpenedEntry
@@ -29,6 +32,8 @@ import no.rosbach.pass.core.errors.EditEntryError
 import no.rosbach.pass.core.errors.IntegrityCheckFailed
 import no.rosbach.pass.core.errors.RecipientExpired
 import no.rosbach.pass.core.errors.StoreIoFailure
+import no.rosbach.pass.core.ifError
+import no.rosbach.pass.core.ok
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 
@@ -62,7 +67,9 @@ class StoreHealth(
     private var scanning: Job? = null
     private var scan: IntegrityScan? = null
     private var scanError: StoreIoFailure? = null
-    private var damaged: List<EntryName> = emptyList()
+
+    /** With the version whose integrity check failed. */
+    private var damaged: Map<EntryName, EntryVersion> = emptyMap()
     private var failed: Map<EntryName, EditEntryError> = emptyMap()
     private var repair: Repair? = null
 
@@ -72,6 +79,9 @@ class StoreHealth(
 
     /** Whether something was repaired that no sync was asked for yet. */
     private var hasSaved = false
+
+    /** The repairs that go on. When one ends, [HealthState.failed] and [HealthState.repair] have what came of it. */
+    internal val confirmed = ConfirmedChanges()
     private val tasks: EntryTasks = EntryTasks(copier, card, scope, lock, onChange = ::update)
 
     private val mutableState = MutableStateFlow(currentState())
@@ -84,7 +94,8 @@ class StoreHealth(
     }
 
     /** Only while holding [lock]. */
-    private fun currentState() = HealthState(scanning != null, scan, scanError, damaged, repair, failed, tasks.phase)
+    private fun currentState() =
+        HealthState(scanning != null, scan, scanError, damaged.keys.toList(), repair, failed, tasks.phase)
 
     private fun update() = synchronized(lock) {
         tasks.followCard()
@@ -96,12 +107,16 @@ class StoreHealth(
         if (scanning != null || repair != null) return
         val job = scope.launch(Dispatchers.IO, CoroutineStart.LAZY) {
             val outcome = store.passwords.scanIntegrity()
+            // The scan can't tell, as that takes the card. But it stays so while the file is the same.
+            val stillDamaged = synchronized(lock) { damaged }
+                .filter { [name, version] -> store.passwords.versionOf(name) == version.ok() }
             val self = coroutineContext[Job]
             synchronized(lock) {
                 if (scanning !== self) return@launch
                 scan = (outcome as? Outcome.Ok)?.value
+                    ?.let { it.copy(unprotected = it.unprotected.filter { name -> name !in stillDamaged }) }
                 scanError = (outcome as? Outcome.Err)?.error
-                damaged = emptyList()
+                damaged = stillDamaged
             }
         }
         scanning = job
@@ -148,6 +163,7 @@ class StoreHealth(
         private var isProtected = false
 
         override suspend fun run(): Outcome<Unit, CopyError> {
+            val version = withContext(Dispatchers.IO) { store.passwords.versionOf(entry) }
             val outcome = copier.open(entry, allowUnprotected = true) { opened ->
                 synchronized(lock) {
                     // It may have been stopped after the last look at that.
@@ -158,8 +174,9 @@ class StoreHealth(
             }
             if ((outcome as? Outcome.Err)?.error == IntegrityCheckFailed) synchronized(lock) {
                 if (!tasks.isRunning(this)) return@synchronized
-                settled(entry)
-                damaged += entry
+                isProtected(entry)
+                // If a sync has replaced it since, the next scan finds that this is another version.
+                damaged += entry to version.ifError { return@synchronized }
             }
             return outcome
         }
@@ -167,7 +184,7 @@ class StoreHealth(
         /** Someone else has repaired it since the scan. */
         override fun onSuccess() {
             if (!isProtected) return
-            settled(entry)
+            isProtected(entry)
             next()
         }
     }
@@ -214,6 +231,7 @@ class StoreHealth(
     private fun save() {
         val taken = take(RepairPhase.Saving) ?: return
         val saving = checkNotNull(repair)
+        val result = confirmed.begin()
         var isKept = false
         val job = scope.launch {
             val outcome = sync.change { it.repair(saving.name, taken.entry, taken.version, store.confirmedKeys) }
@@ -225,7 +243,9 @@ class StoreHealth(
                     error == null -> {
                         hasSaved = true
                         failed -= saving.name
-                        settled(saving.name)
+                        isProtected(saving.name)
+                        // It was encrypted to those in .gpg-id.
+                        scan = scan?.let { it.copy(otherRecipients = it.otherRecipients - saving.name) }
                         if (isShown) next()
                     }
                     keys != null && isShown -> {
@@ -240,6 +260,7 @@ class StoreHealth(
                 syncSaved()
                 update()
             }
+            val _ = result.complete(error == null)
         }
         // However it ends, also when it never got to run.
         val _ = job.invokeOnCompletion {
@@ -249,12 +270,13 @@ class StoreHealth(
                 repair = saving.copy(phase = RepairPhase.Closed)
                 update()
             }
+            val _ = result.complete(false)
         }
     }
 
-    /** Takes [name] off the lists that it was found for. Only while holding [lock]. */
-    private fun settled(name: EntryName) {
-        scan = scan?.let { it.copy(unprotected = it.unprotected - name, otherRecipients = it.otherRecipients - name) }
+    /** Takes [name] off the list of those without protection. Only while holding [lock]. */
+    private fun isProtected(name: EntryName) {
+        scan = scan?.let { it.copy(unprotected = it.unprotected - name) }
     }
 
     /** Leaves the entry as it is, and opens the next. Does nothing while it is being saved. */
@@ -331,10 +353,10 @@ class StoreHealth(
 
 /**
  * [scan] is what the last scan found, without what was repaired since, or null when there was none, or [scanError] says
- * why it found nothing. [damaged] are those that failed the integrity check when they were opened since then. [failed]
- * are the entries that the user wanted repaired and that weren't, until the user has read it. [phase] is for opening the
- * entry of [repair]. It is [QuickPhase.Searching] when nothing goes on, and may be a [QuickPhase.Pin] for something else
- * in the app.
+ * why it found nothing. [damaged] are those that failed the integrity check when they were opened, while the app runs
+ * and as long as their files are the same, which each scan looks at. [failed] are the entries that the user wanted
+ * repaired and that weren't, until the user has read it. [phase] is for opening the entry of [repair]. It is
+ * [QuickPhase.Searching] when nothing goes on, and may be a [QuickPhase.Pin] for something else in the app.
  */
 data class HealthState(
     val isScanning: Boolean,

@@ -127,9 +127,13 @@ class MainModel(
     /** Why the password of this draft couldn't be copied the last time, or null. */
     val draftCopyError: StateFlow<ClipboardBusy?> = mutableDraftCopyError.asStateFlow()
 
-    /** Of the last copy from the draft. */
+    /** The last copy from a draft, and the number of that. */
     @Volatile
-    private var draftCopy: Copied? = null
+    private var draftCopy: Pair<Copied, Int>? = null
+
+    /** The number of the draft that [draftCopyError] is about. That and this are guarded by [draftErrors]. */
+    private var draftWithError: Int? = null
+    private val draftErrors = Any()
 
     /** Whether entries can be made, edited, renamed and deleted. When not, [syncProblem] says why. */
     val canChange: Boolean get() = store.sync != null
@@ -143,7 +147,12 @@ class MainModel(
             syncState?.map { it.running }?.distinctUntilChanged()?.collect { if (it) mutableSyncError.value = null }
         }
         scope.launch {
-            editor.state.map { it?.draftNumber }.distinctUntilChanged().collect { mutableDraftCopyError.value = null }
+            editor.state.map { it?.draftNumber }.distinctUntilChanged().collect {
+                synchronized(draftErrors) {
+                    // This may come late, when a copy from the newest draft has failed already.
+                    if (draftWithError != editor.state.value?.draftNumber) mutableDraftCopyError.value = null
+                }
+            }
         }
     }
 
@@ -154,22 +163,40 @@ class MainModel(
         val number = try {
             if (password.isEmpty()) return
             clipboard.copy(password, secret = true).ifError { error ->
-                mutableDraftCopyError.value = error
+                draftCopyFailed(state.draftNumber, error)
                 return
             }
         } finally {
             password.fill('\u0000')
         }
-        mutableDraftCopyError.value = null
+        synchronized(draftErrors) { mutableDraftCopyError.value = null }
         // Not the name of a new entry, as this ends up in a notification, and a draft is told to nobody.
         val copy = Copied(state.editing, EntryField.PASSWORD, number)
-        draftCopy = copy
+        draftCopy = copy to state.draftNumber
         check(mutableDraftCopied.tryEmit(copy))
     }
 
     /** As [Browser.notDelivered], for a copy from the entry or from the draft. */
     fun notDelivered(copy: Copied) {
-        if (copy == draftCopy) mutableDraftCopyError.value = ClipboardBusy else browser.notDelivered(copy)
+        val [last, draft] = draftCopy ?: return browser.notDelivered(copy)
+        if (copy == last) draftCopyFailed(draft, ClipboardBusy) else browser.notDelivered(copy)
+    }
+
+    private fun draftCopyFailed(draft: Int, error: ClipboardBusy) = synchronized(draftErrors) {
+        draftWithError = draft
+        mutableDraftCopyError.value = error
+    }
+
+    /** Whether a rename, a deletion or a repair goes on that the user has said yes to. */
+    val isChanging: Boolean get() = !browser.confirmed.isEmpty || !health.confirmed.isEmpty
+
+    /**
+     * Waits for those that go on now, and returns whether all of them were made. When not, the main window says what is
+     * wrong.
+     */
+    suspend fun awaitChanges(): Boolean {
+        val isDone = browser.confirmed.await()
+        return health.confirmed.await() && isDone
     }
 
     /**

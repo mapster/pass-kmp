@@ -26,6 +26,7 @@ import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.quick.SearchAnswer
 import no.rosbach.pass.app.quick.SearchRequest
 import no.rosbach.pass.app.quick.answerLatest
+import no.rosbach.pass.app.store.ConfirmedChanges
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
 import no.rosbach.pass.app.store.isRecorded
@@ -89,6 +90,9 @@ class Browser(
 
     /** The change that goes on, also when [changing] doesn't show it any more. */
     private var goingOn: ChangeState? = null
+
+    /** The one in [goingOn]. When it ends, [failedChange] and [changing] have what came of it. */
+    internal val confirmed = ConfirmedChanges()
     private val mutableChanging = MutableStateFlow<ChangeState?>(null)
 
     /** What the user is asked about the selected entry, or null. It stays while that is done, and when it failed. */
@@ -355,6 +359,7 @@ class Browser(
     ) {
         goingOn = busy
         mutableChanging.value = busy
+        val result = confirmed.begin()
         val job = scope.launch {
             val outcome = sync.change(make)
             synchronized(lock) {
@@ -376,6 +381,7 @@ class Browser(
                 // What a sync deleted meanwhile.
                 follow()
             }
+            val _ = result.complete(outcome.isRecorded())
             if (outcome.isRecorded()) sync.afterChange()
         }
         // Also when it was cancelled, or failed in a way that nobody expected.
@@ -386,6 +392,7 @@ class Browser(
                 if (mutableChanging.value === busy) cancelChange()
                 follow()
             }
+            val _ = result.complete(false)
         }
     }
 

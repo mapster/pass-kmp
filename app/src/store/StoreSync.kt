@@ -14,6 +14,7 @@ import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.BegunAt
 import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.PassService
 import no.rosbach.pass.core.err
@@ -32,6 +33,7 @@ import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.core.sync.SyncService
 import no.rosbach.pass.core.sync.SyncState
+import no.rosbach.pass.git.GitStoreRepository
 import no.rosbach.pass.git.SetAside
 import no.rosbach.pass.git.ssh.CardSshIdentity
 import no.rosbach.pass.git.ssh.KnownHosts
@@ -60,11 +62,16 @@ class StoreSync(
     private val settings: SettingsFile,
     private val knownHosts: KnownHosts,
 ) {
-    private val mutableChangeNote = MutableStateFlow<GitIoFailure?>(null)
+    private val mutableChangeNote = MutableStateFlow(store.repository?.unfinished?.takeIf { it.isChange }?.why)
+
+    /** Whether a sync from before the app started is still to be finished, see [GitStoreRepository.unfinished]. */
+    @Volatile
+    private var isSyncUnfinished = store.repository?.unfinished?.isChange == false
 
     /**
-     * Why the store's files don't have the last change yet, although it is recorded. Null once another change or a sync
-     * has worked, since they have it then.
+     * Why the store's files don't have the last change yet, although it is recorded. It may be from before the app
+     * started. Null once another change or a sync has worked, since they have it then, or once [inBackground] has tried
+     * again.
      */
     val changeNote: StateFlow<GitIoFailure?> = mutableChangeNote.asStateFlow()
 
@@ -87,9 +94,11 @@ class StoreSync(
      * Does nothing while another sync runs. When the PIN expires before the server wants it, this ends without a trace,
      * and the next call tries again. Any other error is in the state, as for a sync that the user asked for.
      *
+     * Whether or not it syncs, this first tries again to finish what was interrupted, which needs neither card nor PIN.
      * Afterwards this also tidies the clone, which [now] and the others leave to it, since someone waits for them.
      */
     suspend fun inBackground() {
+        settle()
         val sync = store.sync ?: return
         // The cheapest first. Looking for a card opens it, and waits while the user is asked for the PIN.
         if (syncing.isLocked || !isDue(sync) || !card.pinCached.value) return
@@ -147,7 +156,11 @@ class StoreSync(
      */
     internal suspend fun <E : Any> change(make: suspend (PassService) -> Outcome<Unit, E>): Outcome<Unit, E> {
         val outcome = withContext(Dispatchers.IO) { make(store.passwords) }
-        if (!outcome.isRecorded()) return outcome
+        if (!outcome.isRecorded()) {
+            // It may have finished the one before first.
+            settle()
+            return outcome
+        }
         synchronized(noting) {
             mutableChanges.value++
             mutableChangeNote.value = (outcome as? Outcome.Err)?.error as? GitIoFailure
@@ -156,6 +169,29 @@ class StoreSync(
         val _ = store.refresh()
         withContext(Dispatchers.IO) { store.sync?.refresh() }
         return outcome
+    }
+
+    /** Tries again to finish a change or a sync that couldn't be. Does nothing when there is none. */
+    private suspend fun settle() {
+        if (changeNote.value == null && !isSyncUnfinished) return
+        val before = changes.value
+        checkNotNull(store.repository).finishInterrupted().ifError { return }
+        forgetNote(before)
+        val _ = store.refresh()
+        val sync = checkNotNull(store.sync)
+        withContext(Dispatchers.IO) { if (isSyncUnfinished) sync.finished() else sync.refresh() }
+        isSyncUnfinished = false
+    }
+
+    /**
+     * Whether the file of [name] may have its old content, as [changeNote] is about a change to it. When it can't be
+     * told which entry that is about, it may be any.
+     */
+    internal suspend fun isWaiting(name: EntryName): Boolean {
+        if (changeNote.value == null) return false
+        val files = withContext(Dispatchers.IO) { checkNotNull(store.repository).waitingFiles() }
+            .ifError { return true }
+        return name.path + ENTRY_SUFFIX in files
     }
 
     /**
@@ -317,6 +353,7 @@ internal fun OpenError.asGitIoFailure(): GitIoFailure = when (this) {
 }
 
 private const val OPEN = "open the store"
+private const val ENTRY_SUFFIX = ".gpg"
 
 /** With this as the oldest that a sync may be, none is recent enough, not even one from this moment. */
 private val ANY_AGE = (-1).seconds

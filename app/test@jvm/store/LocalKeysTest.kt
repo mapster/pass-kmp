@@ -281,10 +281,14 @@ class LocalKeysTest {
         val bare = PGPPublicKeyRing(listOf(otherAlice.publicRing.publicKey))
         clone.commitFile(".gpg-identities/alice.gpg", bare.encoded)
         clone.syncNow()
-        assertEquals(ImportedKey(isUsed = false, unread = null).ok(), session.importKey(file(alice), SPEC))
+        assertEquals(
+            ImportedKey(isUsed = false, hasOther = true, unread = null).ok(), session.importKey(file(alice), SPEC),
+        )
         clone.commitFile(".gpg-identities/alice.gpg", null)
         clone.syncNow()
-        assertEquals(ImportedKey(isUsed = true, unread = null).ok(), session.importKey(file(alice), SPEC))
+        assertEquals(
+            ImportedKey(isUsed = true, hasOther = false, unread = null).ok(), session.importKey(file(alice), SPEC),
+        )
     }
 
     // The file.

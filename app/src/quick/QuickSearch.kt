@@ -112,6 +112,7 @@ class QuickSearch(
         val answer = own.answer
         return QuickState(
             answer?.hits.orEmpty(), own.selectedIndex, answer?.profile, copies.phase, store.keyWarnings.value,
+            own.outdated,
         )
     }
 
@@ -194,6 +195,7 @@ class QuickSearch(
         val failed = failure?.task as Copy?
         val isRetry = failed != null && failure.error !is FieldMissing && field == EntryField.PASSWORD
         val entry = if (failed != null) failed.entry else own.value.chosen
+        change { it.copy(outdated = null) }
         copies.start(Copy(entry, if (isRetry) failed.field else field))
     }
 
@@ -210,6 +212,7 @@ class QuickSearch(
         override var entry: EntryName? = entry
             private set
         private var copied: Copied? = null
+        private var mayBeOld = false
 
         override suspend fun run(): Outcome<Unit, CopyError>? {
             val name = entry ?: own.first { it.isAnswered }.selected ?: return null
@@ -217,11 +220,17 @@ class QuickSearch(
                 entry = name
                 it
             }
-            return copier.copy(name, field).map { copied = it }
+            // Before, as the file may get the change once it was read, and after, as the change may be newer than this.
+            val wasWaiting = sync.isWaiting(name)
+            return copier.copy(name, field).map {
+                copied = it
+                mayBeOld = wasWaiting || sync.isWaiting(name)
+            }
         }
 
         override fun onSuccess() {
-            check(mutableCopied.tryEmit(QuickCopy(checkNotNull(copied), mutableOpenings.value)))
+            if (mayBeOld) change { it.copy(outdated = entry) }
+            check(mutableCopied.tryEmit(QuickCopy(checkNotNull(copied), mutableOpenings.value, mayBeOld)))
             // On its own, so that nothing which stops a copy stops this.
             scope.launch { sync.inBackground() }
         }
@@ -261,6 +270,8 @@ class QuickSearch(
         val answer: SearchAnswer? = null,
         val anchor: EntryName? = null,
         val offset: Int = 0,
+        /** See [QuickState.outdated]. */
+        val outdated: EntryName? = null,
     ) {
         val isAnswered: Boolean get() = answer?.request === request
         val isNothingFound: Boolean get() = isAnswered && answer?.hits.isNullOrEmpty()
@@ -284,7 +295,7 @@ class QuickSearch(
                 answer?.request?.query == request.query && answer.request.profile == request.profile
             }
 
-        fun searching(request: SearchRequest) = copy(request = request, anchor = null, offset = 0)
+        fun searching(request: SearchRequest) = copy(request = request, anchor = null, offset = 0, outdated = null)
 
         /** When the entry that was selected is gone, the one that comes in its place is selected. */
         fun answered(answer: SearchAnswer): Own {
@@ -297,7 +308,7 @@ class QuickSearch(
         }
 
         fun moved(by: Int): Own {
-            val moved = copy(offset = offset + by)
+            val moved = copy(offset = offset + by, outdated = null)
             if (isAnswered) return moved.settled()
             return if (anchor == null) moved.copy(offset = moved.offset.coerceAtLeast(0)) else moved
         }
@@ -305,7 +316,8 @@ class QuickSearch(
         /** Keeps the selection when [name] is only among the hits of an earlier query. */
         fun selecting(name: EntryName): Own {
             val index = answer?.hits.orEmpty().indexOfFirst { it.name == name }
-            return if (isAnswered && index >= 0) copy(anchor = null, offset = index) else this
+            val chosen = copy(outdated = null)
+            return if (isAnswered && index >= 0) chosen.copy(anchor = null, offset = index) else chosen
         }
 
         private fun settled() = copy(anchor = null, offset = selectedIndex)
@@ -319,15 +331,20 @@ class QuickSearch(
     }
 }
 
-/** That something was [copied] when [QuickSearch.openings] was [opening]. */
-data class QuickCopy(val copied: Copied, val opening: Int) {
+/**
+ * That something was [copied] when [QuickSearch.openings] was [opening]. When it [mayBeOld], [QuickState.outdated] says
+ * so, and the user has to see that.
+ */
+data class QuickCopy(val copied: Copied, val opening: Int, val mayBeOld: Boolean = false) {
     // Only the password of a new entry can be without one.
     val entry: EntryName get() = checkNotNull(copied.entry)
 }
 
 /**
  * What the popup shows. [selected] is an index in [hits], or 0 when there are none. [profile] is the one that [hits]
- * are limited to, or null for all. [warnings] has the most urgent first.
+ * are limited to, or null for all. [warnings] has the most urgent first. [outdated] is the entry that was copied from
+ * last, if its file may not have the last change to it yet, see [StoreSync.changeNote]. That takes the place of the
+ * list, until the user goes on with the search or opens the popup again.
  */
 data class QuickState(
     val hits: List<SearchHit>,
@@ -335,6 +352,7 @@ data class QuickState(
     val profile: String?,
     val phase: QuickPhase,
     val warnings: List<KeyWarning>,
+    val outdated: EntryName? = null,
 )
 
 /** What takes the place of the list, which only shows while [Searching]. */

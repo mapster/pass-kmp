@@ -50,6 +50,23 @@ class SyncServiceTest {
     private fun <T> CoroutineScope.start(block: suspend () -> T): Deferred<T> =
         async(start = CoroutineStart.UNDISPATCHED) { block() }
 
+    @Test
+    fun `an unfinished sync from before is an error until it is finished or there is another attempt`() = runBlocking {
+        val unfinished = GitIoFailure("sync", "the disk is full")
+        val finished = SyncService(remote, clock, unfinished)
+        assertEquals(unfinished, finished.state.value.lastError)
+        finished.refresh()
+        assertEquals(unfinished, finished.state.value.lastError)
+        finished.finished()
+        assertNull(finished.state.value.lastError)
+
+        val synced = SyncService(remote, clock, unfinished)
+        remote.outcome = unreachable.err()
+        assertEquals(unreachable.err(), synced.sync())
+        synced.finished()
+        assertEquals(unreachable, synced.state.value.lastError, "that one is newer")
+    }
+
     // Staleness.
 
     @Test

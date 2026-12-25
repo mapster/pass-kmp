@@ -1,5 +1,7 @@
 package no.rosbach.pass.app.browse
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +25,7 @@ import no.rosbach.pass.app.copy.FakeClipboard
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.store.KeyWarning
+import no.rosbach.pass.app.store.SettableClock
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
 import no.rosbach.pass.cardsim.SimCardConnector
@@ -56,7 +59,10 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -67,6 +73,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 
 /** Against a real SSH server. */
@@ -82,6 +89,7 @@ class MainModelTest {
     private lateinit var server: GitTestServer
     private lateinit var card: CardAccess
     private lateinit var settings: SettingsFile
+    private lateinit var store: StoreSession
     private lateinit var model: MainModel
     private val clipboard = FakeClipboard()
 
@@ -93,7 +101,12 @@ class MainModelTest {
     }
 
     /** With a clone that hasn't been synced, no PIN cached, and a host that is known only if [trusted]. */
-    private suspend fun start(trusted: Boolean = true, prepare: (AppPaths) -> Unit = {}) {
+    private suspend fun start(
+        trusted: Boolean = true,
+        modelScope: CoroutineScope = scope,
+        clock: Clock = Clock.System,
+        prepare: (AppPaths) -> Unit = {},
+    ) {
         val paths = AppPaths(directory)
         settings = SettingsFile.open(paths).throwIfError()
         card = CardAccess(reader, settings.current, scope)
@@ -118,12 +131,13 @@ class MainModelTest {
         prepare(paths)
         val knownHosts = KnownHosts(paths.knownHosts)
         if (trusted) knownHosts.trust(server.hostKey("ssh-ed25519")).throwIfError()
-        val store = StoreSession.open(paths, settings, card, knownHosts).throwIfError().also { open += it }
+        val store = StoreSession.open(paths, settings, card, knownHosts, clock).throwIfError().also { open += it }
+        this.store = store
         val clipboard = SecretClipboard(clipboard, settings.current, scope)
         val copier = EntryCopier(store, card, clipboard, UsageFile(paths), scope)
         val sync = StoreSync(store, card, settings, knownHosts)
         val browser = Browser(store, sync, copier, card, scope)
-        model = MainModel(store, sync, browser, copier, settings, card, clipboard, scope)
+        model = MainModel(store, sync, browser, copier, settings, card, clipboard, modelScope)
     }
 
     private fun commit(vararg entries: String) {
@@ -389,6 +403,93 @@ class MainModelTest {
         assertFalse(model.canChange)
         assertIs<NotAClone>(model.syncProblem)
         Unit
+    }
+
+    @Test
+    fun `a failed copy from the draft isn't forgotten when the model is late to hear of that draft`() = runBlocking {
+        val late = LateDispatcher()
+        start(modelScope = CoroutineScope(scope.coroutineContext + late))
+        assertTrue(model.editor.create(null))
+        model.editor.typePassword(charArrayOf('a'), checkNotNull(model.editor.state.value).passwordNumber)
+        clipboard.busy = true
+        model.copyDraftPassword()
+        assertEquals(ClipboardBusy, model.draftCopyError.value)
+
+        late.catchUp()
+        assertEquals(ClipboardBusy, model.draftCopyError.value)
+
+        model.editor.discard()
+        late.catchUp()
+        assertNull(model.draftCopyError.value)
+        clipboard.busy = false
+        late.isEnding = true
+        late.catchUp()
+    }
+
+    /** Does nothing until [catchUp], as when the computer is busy, unless it [isEnding]. */
+    private class LateDispatcher : CoroutineDispatcher() {
+        private val waiting = ConcurrentLinkedQueue<Runnable>()
+
+        @Volatile
+        var isEnding = false
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            if (isEnding) Dispatchers.Default.dispatch(context, block) else waiting += block
+        }
+
+        fun catchUp() = generateSequence(waiting::poll).forEach(Runnable::run)
+    }
+
+    @Test
+    fun `an unusable set-aside folder is told once, whenever it is tried`() = runBlocking {
+        val clock = SettableClock()
+        start(clock = clock)
+        directory.resolve("store/personal/example.com.gpg").writeText("changed")
+        directory.resolve("set-aside").writeText("in the way")
+        repeat(3) {
+            clock.time += 1.seconds
+            model.putFilesBack()
+            awaitDone()
+        }
+        assertIs<Outcome.Err<*>>(model.setAside.value.single())
+        Unit
+    }
+
+    /** Has every change wait until the latch is let go. */
+    private suspend fun holdChanges(): CountDownLatch {
+        val [held, reached] = CountDownLatch(1) to CompletableDeferred<Unit>()
+        scope.launch(Dispatchers.IO) {
+            checkNotNull(store.repository).exclusive { reached.complete(Unit); held.await() }
+        }
+        reached.await()
+        return held
+    }
+
+    @Test
+    fun `it can be awaited whether a change that the user confirmed was made`() = runBlocking {
+        start()
+        assertFalse(model.isChanging)
+        assertTrue(model.awaitChanges())
+        for (isMade in listOf(true, false)) {
+            val name = model.listing.value.names.single()
+            model.browser.select(name)
+            model.browser.askRename()
+            assertFalse(model.isChanging, "the user hasn't said yes")
+            val held = holdChanges()
+            model.browser.confirmRename("work/$isMade")
+            assertTrue(model.isChanging)
+            // As when the window is closed.
+            model.browser.hide()
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) { model.awaitChanges() }
+            assertFalse(waiting.isCompleted)
+            // Someone else changes it meanwhile.
+            if (!isMade) directory.resolve("store/${name.path}.gpg").writeText("changed")
+            held.countDown()
+
+            assertEquals(isMade, withTimeout(10.seconds) { waiting.await() })
+            assertFalse(model.isChanging)
+            assertEquals(!isMade, model.browser.failedChange.value != null)
+        }
     }
 
     private companion object {

@@ -15,6 +15,8 @@ import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.errors.*
 import no.rosbach.pass.core.errors.FilesChangedOutside
+import no.rosbach.pass.core.sync.ConflictSide.LOCAL
+import no.rosbach.pass.core.sync.ConflictSide.REMOTE
 import no.rosbach.pass.core.sync.ConflictVersion
 import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.core.throwIfError
@@ -126,17 +128,50 @@ class MessagesTest {
     @Test
     fun `a key that was saved without the store being read says that it was`() {
         val unread = StoreIoFailure("list", "no\u202E access")
-        val imported = assertNotNull(ImportedKey(isUsed = false, unread).note("a@example.invalid"))
+        val imported = assertNotNull(ImportedKey(isUsed = false, hasOther = false, unread).note("a@example.invalid"))
         assertTrue(imported.startsWith("The key was imported, but the store can't be read now. "), imported)
         val trusted = assertNotNull(TrustedKey(unread).note())
         assertTrue(trusted.startsWith("The key is trusted now, but the store can't be read. "), trusted)
         for (note in listOf(imported, trusted)) assertContains(note, unread.message())
         assertNull(TrustedKey(unread = null).note())
-        assertNull(ImportedKey(isUsed = true, unread = null).note("a@example.invalid"))
+        assertNull(ImportedKey(isUsed = true, hasOther = false, unread = null).note("a@example.invalid"))
         assertEquals(
             "Your file's key was imported, but it isn't used: there is another key for a\uFFFD, which goes first.",
-            ImportedKey(isUsed = false, unread = null).note("a\u202E"),
+            ImportedKey(isUsed = false, hasOther = true, unread = null).note("a\u202E"),
         )
+        // It may have been trusted before, and there needn't be another one.
+        assertTrue(imported.endsWith("asks you to trust the key, unless you have done that already."), imported)
+        assertEquals(
+            "Your file's key was imported, but the app still finds no key for a\uFFFD. Import it again.",
+            ImportedKey(isUsed = false, hasOther = false, unread = null).note("a\u202E"),
+        )
+    }
+
+    @Test
+    fun `an entry that was renamed on one side says where it is, and what choosing that loses`() {
+        val changed = ConflictVersion("1", expiry)
+        val renamed = ConflictVersion(id = null, expiry, renamedTo = "work/\u202Enew.gpg")
+        val here = Conflict(listOf(ConflictedFile("work/a.gpg", local = renamed, remote = changed)))
+        val there = Conflict(listOf(ConflictedFile("work/a.gpg", local = changed, remote = renamed)))
+        assertEquals(
+            listOf(
+                "Renamed to work/\uFFFDnew just now. It has the password from before the change on the other device.",
+                "Renamed to work/\uFFFDnew just now. It has the password from before the change on this device.",
+            ),
+            listOf(here.renamedNote(LOCAL, "just now"), there.renamedNote(REMOTE, "just now")),
+        )
+        assertEquals(
+            "This keeps only work/\uFFFDnew, with the older password. The newer one will then only be in the git " +
+                "history. Choose \"Other device\" to keep both entries: work/a with the newer password, and " +
+                "work/\uFFFDnew with the older one.",
+            here.renamedWarning(LOCAL, "Other device"),
+        )
+        for (side in listOf(LOCAL, REMOTE)) {
+            val [renames, keeps] = if (side == LOCAL) here to there else there to here
+            assertNotNull(renames.renamedWarning(side, "x"))
+            assertNull(keeps.renamedWarning(side, "x"))
+            assertNull(keeps.renamedNote(side, "x"))
+        }
     }
 
     /** The classes in a sealed set. `KClass.sealedSubclasses` would need kotlin-reflect. */

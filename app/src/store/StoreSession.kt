@@ -110,7 +110,9 @@ class StoreSession private constructor(
     )
 
     /** Null when [syncProblem] says why. */
-    val sync: SyncService? = repository?.let { SyncService(it, clock) }
+    val sync: SyncService? = repository?.let {
+        SyncService(it, clock, unfinished = it.unfinished?.takeUnless { left -> left.isChange }?.why)
+    }
 
     private val mutableListing = MutableStateFlow(StoreListing(emptyList(), emptyList()))
     private val mutableProfiles = MutableStateFlow(emptyList<String>())
@@ -229,9 +231,9 @@ class StoreSession private constructor(
             val found = localKeys.find(file, recipient).ifError { return@withContext it.err() }
             localKeys.keep(found).map { found.fingerprint }
         }.ifError { return it.err() }
-        refresh().ifError { return ImportedKey(isUsed = false, unread = it).ok() }
+        refresh().ifError { return ImportedKey(isUsed = false, hasOther = false, unread = it).ok() }
         val used = refreshing.withLock { keyring }.resolve(recipient)?.publicKey?.fingerprint?.let(Fingerprint::of)
-        return ImportedKey(isUsed = used == imported, unread = null).ok()
+        return ImportedKey(isUsed = used == imported, hasOther = used != null && used != imported, unread = null).ok()
     }
 
     /**
@@ -382,10 +384,10 @@ data class UntrustedKey(
 
 /**
  * A key that was imported, which means that it is kept. [isUsed] is whether it is the one that there is now for the
- * recipient that it was imported for: another key can go before it. That isn't known when [unread] says why the store
- * couldn't be read afterwards.
+ * recipient that it was imported for. [hasOther] is whether another key goes before it. When neither is so, there is no
+ * key for the recipient after all. Nothing is known when [unread] says why the store couldn't be read afterwards.
  */
-data class ImportedKey(val isUsed: Boolean, val unread: StoreIoFailure?)
+data class ImportedKey(val isUsed: Boolean, val hasOther: Boolean, val unread: StoreIoFailure?)
 
 /**
  * A key that is trusted from now on. When [unread] says why the store couldn't be read afterwards, new passwords are

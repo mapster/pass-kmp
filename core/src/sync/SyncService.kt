@@ -38,12 +38,19 @@ data class SyncState(
 /**
  * Syncs a store with its [remote] when it is due, one sync at a time, and keeps the [state] of it for the UI.
  *
+ * [unfinished] is why a sync from before the app started couldn't be finished, if one couldn't. It is the
+ * [SyncState.lastError] until the next attempt, or until [finished].
+ *
  * The constructor counts the unpushed commits and looks for conflicts. That reads files, so it doesn't belong on a UI
  * thread.
  */
-class SyncService(private val remote: StoreRemote, private val clock: Clock = Clock.System) {
+class SyncService(
+    private val remote: StoreRemote,
+    private val clock: Clock = Clock.System,
+    private val unfinished: SyncError? = null,
+) {
     private val mutableState = MutableStateFlow(
-        SyncState(running = false, unpushed = 0, lastSynced = null, lastError = null, conflicts = emptyList()),
+        SyncState(running = false, unpushed = 0, lastSynced = null, lastError = unfinished, conflicts = emptyList()),
     )
 
     val state: StateFlow<SyncState> = mutableState.asStateFlow()
@@ -97,6 +104,9 @@ class SyncService(private val remote: StoreRemote, private val clock: Clock = Cl
 
     /** Recounts the unpushed commits, after a write. This reads files, so it doesn't belong on a UI thread. */
     fun refresh() = recount { it }
+
+    /** What was [unfinished] is finished now. An error of a later attempt stays. Otherwise as [refresh]. */
+    fun finished() = recount { if (it.lastError === unfinished) it.copy(lastError = null) else it }
 
     /** Runs [call] and puts what came of it in [state]. Only while holding [attempting]. */
     private suspend fun attempt(

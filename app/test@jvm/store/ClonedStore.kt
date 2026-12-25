@@ -110,10 +110,20 @@ class ClonedStore(private val directory: Path) : AutoCloseable {
         val setup = CommitIdentity("setup", "setup@example.invalid")
         GitStoreRepository.clone(server.remote, paths.store, setup, GitAccess(credentials, knownHosts))
             .throwIfError().close()
-        store = StoreSession.open(paths, settings, card, knownHosts, clock).throwIfError()
-        sync = StoreSync(store, card, settings, knownHosts)
+        open()
         check(card.pinCached.value)
         prompts.set(0)
+    }
+
+    private suspend fun open() {
+        store = StoreSession.open(paths, settings, card, knownHosts, clock).throwIfError()
+        sync = StoreSync(store, card, settings, knownHosts)
+    }
+
+    /** Opens the store again, as when the app was ended and started. */
+    suspend fun reopen() {
+        store.close()
+        open()
     }
 
     /** Commits [entries] on the server, as another device does. A null content deletes one. */

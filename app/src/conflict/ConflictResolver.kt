@@ -298,6 +298,10 @@ data class Conflict(val files: List<ConflictedFile>) {
     /** Whether that side has none of the files. */
     fun isDeleted(side: ConflictSide): Boolean = files.all { it.version(side).deleted }
 
+    /** What these were renamed to on [side], as far as known. Empty when it still has any of them. */
+    fun renamedTo(side: ConflictSide): List<String> =
+        if (isDeleted(side)) files.mapNotNull { it.version(side).renamedTo } else emptyList()
+
     fun changedAt(side: ConflictSide): Instant = files.maxOf { it.version(side).changedAt }
 
     /** The encrypted ones that [side] has. */

@@ -1,8 +1,14 @@
 package no.rosbach.pass.app.health
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import no.rosbach.pass.app.UsageFile
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.FakeClipboard
@@ -20,12 +26,15 @@ import no.rosbach.pass.core.errors.EntryChanged
 import no.rosbach.pass.core.errors.IntegrityCheckFailed
 import no.rosbach.pass.core.errors.NotIntegrityProtected
 import no.rosbach.pass.core.errors.RecipientRevoked
+import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.pin.Pin
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
 import kotlin.io.path.readBytes
+import kotlin.io.path.writeBytes
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -373,8 +382,83 @@ class StoreHealthTest {
         assertEquals(1001, state.scan?.entries)
     }
 
+    @Test
+    fun `a damaged entry stays marked while its file is the same`() = runBlocking {
+        start(OLD to "old\n")
+        scan()
+        val tampered = file(GOOD).also { it[it.lastIndex - 30] = (it[it.lastIndex - 30] + 1).toByte() }
+        clone.commitFile("$OLD.gpg", tampered)
+        clone.syncNow()
+        health.repair(listOf(clone.name(OLD)))
+        clone.until { state.damaged.isNotEmpty() }
+        health.stop()
+
+        repeat(2) {
+            scan()
+            assertEquals(listOf(OLD), state.damaged.map { it.path })
+            assertEquals(emptyList(), unprotected)
+        }
+
+        clone.commit(OLD to "new\n")
+        clone.syncNow()
+        scan()
+        assertEquals(emptyList(), state.damaged)
+    }
+
+    @Test
+    fun `an entry that is only opened is still for other recipients, and one that is repaired isn't`() = runBlocking {
+        start("a" to "a\n", "b" to "b\n")
+        // Everything so far is only for the first of these.
+        clone.commitFile(".gpg-identities/1.asc", other.publicArmored())
+        clone.commitFile(".gpg-id", "${testKey.recipient}\n${other.recipient}\n".encodeToByteArray())
+        clone.settings.update { it.copy(trustedKeys = it.trustedKeys + other.recipient) }.throwIfError()
+        clone.syncNow()
+        scan()
+        fun others() = checkNotNull(state.scan).otherRecipients.map { it.path }
+        assertEquals(listOf("a", "b", GOOD), others())
+        // Another device protects it, and still only for the first.
+        clone.commit("a" to "a\n")
+        clone.syncNow()
+
+        health.repair(listOf("a", "b").map(clone::name))
+        awaitShown("b")
+        assertEquals(listOf("b"), unprotected)
+        assertEquals(listOf("a", "b", GOOD), others())
+        health.confirm()
+        awaitEnd()
+
+        assertEquals(emptyList(), unprotected)
+        assertEquals(listOf("a", GOOD), others())
+        assertTrue(health.confirmed.isEmpty)
+    }
+
+    @Test
+    fun `it can be awaited how a repair that the user confirmed went, also after leaving`() = runBlocking {
+        start("a" to "a\n")
+        scanAndRepair("a")
+        awaitShown("a")
+        val [held, reached] = CountDownLatch(1) to CompletableDeferred<Unit>()
+        val _ = clone.scope.launch(Dispatchers.IO) {
+            checkNotNull(clone.store.repository).exclusive { reached.complete(Unit); held.await() }
+        }
+        reached.await()
+        assertTrue(health.confirmed.isEmpty)
+        health.confirm()
+        health.stop()
+        assertFalse(health.confirmed.isEmpty)
+        val waiting = async(start = CoroutineStart.UNDISPATCHED) { health.confirmed.await() }
+        // Another device has replaced it meanwhile.
+        clone.paths.store.resolve("a.gpg").writeBytes(file(GOOD))
+        held.countDown()
+
+        assertFalse(withTimeout(10.seconds) { waiting.await() })
+        assertEquals(1, state.failed.size)
+        assertTrue(health.confirmed.isEmpty)
+    }
+
     private companion object {
         const val GOOD = "good"
+        val other by lazy { TestKeys.rsa(bits = 1024) }
         const val OLD = "personal/old"
     }
 }
