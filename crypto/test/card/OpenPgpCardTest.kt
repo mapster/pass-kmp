@@ -193,6 +193,14 @@ class OpenPgpCardTest {
     }
 
     @Test
+    fun `verifyPin maps 6A80, for a PIN that is too short, to WrongPin with the retries read from the card`() {
+        transport.expect(bytes(0x00, 0x20, 0x00, 0x82, 0x04, 0x31, 0x32, 0x33, 0x34), 0x6A80)
+        transport.expect(getDataApdu, applicationRelatedData(), 0x9000)
+        assertEquals(WrongPin(3).err(), card.verifyPin(Pin("1234".toCharArray()), PinReference.USER))
+        transport.assertExhausted()
+    }
+
+    @Test
     fun `verifyPin keeps the 6982 status when the retries can't be read`() {
         val removed = CardUnavailable(CardUnavailableReason.REMOVED).err()
         transport.expect(verify123456, 0x6982)
@@ -203,8 +211,8 @@ class OpenPgpCardTest {
 
     @Test
     fun `verifyPin maps other status words to CardStatusError`() {
-        transport.expect(verify123456, 0x6A80)
-        assertEquals(CardStatusError(0x6A80).err(), card.verifyPin(Pin("123456".toCharArray()), PinReference.USER))
+        transport.expect(verify123456, 0x6F00)
+        assertEquals(CardStatusError(0x6F00).err(), card.verifyPin(Pin("123456".toCharArray()), PinReference.USER))
     }
 
     @Test

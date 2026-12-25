@@ -117,7 +117,7 @@ source ~/passkmp-test/env && SSH_AUTH_SOCK="$(gpgconf --list-dirs agent-ssh-sock
 - [ ] Enter the address of the test repository, and press Enter. It asks whether this is the right host. Compare the
   fingerprint with the one that the host publishes, and choose **Trust**.
   - GitHub's are in its documentation, under "GitHub's SSH key fingerprints".
-- [ ] Give a **wrong PIN, once**. It says "Wrong PIN", and how many attempts are left: one fewer than before. That
+- [ ] Give a **wrong PIN of 6 digits, once**. It says "Wrong PIN", and how many attempts are left: one fewer than before. That
   is 2, unless the YubiKey was set up with another number than 3. Choose **Clone** again, and give the right one.
   - *If it says that the host doesn't accept the key:* add the SSH key that the window shows at the host.
 - [ ] It asks whether to trust the keys of the store. The fingerprint is the one that

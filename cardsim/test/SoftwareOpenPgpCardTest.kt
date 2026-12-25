@@ -68,9 +68,17 @@ class SoftwareOpenPgpCardTest {
     }
 
     @Test
+    fun `a PIN under six bytes is refused without costing an attempt`() {
+        val sim = SoftwareOpenPgpCard(sharedKey)
+        val response = sim.transmit("0020008204".hexToByteArray() + "1234".encodeToByteArray()).throwIfError()
+        assertEquals(0x6A80, response.sw)
+        assertEquals(3, sim.userPinRetriesLeft)
+    }
+
+    @Test
     fun `a wrong PIN is answered with 6982, or with 63Cx on request`() {
         fun wrongPinStatus(sim: SoftwareOpenPgpCard) =
-            sim.transmit(byteArrayOf(0x00, 0x20, 0x00, 0x82.toByte(), 1, 0x30)).throwIfError().sw
+            sim.transmit("0020008206".hexToByteArray() + "000000".encodeToByteArray()).throwIfError().sw
 
         assertEquals(0x6982, wrongPinStatus(SoftwareOpenPgpCard(sharedKey)))
         assertEquals(0x63C2, wrongPinStatus(SoftwareOpenPgpCard(sharedKey, wrongPinReportsRetries = true)))
