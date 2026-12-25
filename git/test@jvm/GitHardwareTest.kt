@@ -127,9 +127,9 @@ class GitHardwareTest {
             assertEquals(listOf(recipient.hex), recipients, "The test repository's .gpg-id must have only the test key")
 
             val service = PassService(store, crypto, history = repository)
-            service.write(name, Entry.new("test".toCharArray(), login = null, url = null)).orFail("Writing the entry")
+            service.create(name, Entry.new("test".toCharArray(), login = null, url = null)).orFail("Writing the entry")
             push(repository, "the new entry")
-            service.delete(name).orFail("Deleting the entry")
+            service.delete(name, service.versionOf(name).orFail("Reading the entry")).orFail("Deleting the entry")
             push(repository, "its removal")
         }
 

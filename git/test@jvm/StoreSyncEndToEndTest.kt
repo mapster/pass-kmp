@@ -153,7 +153,8 @@ class StoreSyncEndToEndTest {
 
         suspend fun write(name: EntryName, content: String) {
             val entry = Plaintext(content.encodeToByteArray()).use(Entry::parse)
-            service.write(name, entry).throwIfError()
+            if (service.exists(name)) service.edit(name, entry, service.versionOf(name).throwIfError()).throwIfError()
+            else service.create(name, entry).throwIfError()
             entry.clear()
             sync.refresh()
         }

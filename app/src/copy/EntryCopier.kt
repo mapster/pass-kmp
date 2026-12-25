@@ -17,6 +17,7 @@ import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.OpenedEntry
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.CardIoError
@@ -80,7 +81,8 @@ class EntryCopier(
     suspend fun copy(name: EntryName, field: EntryField): Outcome<Copied, CopyError> {
         val before = synchronized(putting) { stops }
         return whenCardIsThere {
-            read(name) { entry ->
+            read(name) { opened ->
+                val entry = opened.entry
                 try {
                     synchronized(putting) {
                         if (stops == before) copyFrom(entry, name, field) else PinEntryCancelled.err()
@@ -99,16 +101,11 @@ class EntryCopier(
     fun stopCopies(): Unit = synchronized(putting) { stops++ }
 
     /**
-     * Decrypts the entry and gives it to [onOpened], who clears it, with the [StoreSession.versionOf] its file. Waits
-     * for a card in the same way as [copy], and in the same queue. This isn't a use of the entry. After cancelling and
-     * joining a call, [onOpened] isn't called.
+     * Decrypts the entry and gives it to [onOpened], who clears it. Waits for a card in the same way as [copy], and in
+     * the same queue. This isn't a use of the entry. After cancelling and joining a call, [onOpened] isn't called.
      */
-    internal suspend fun open(name: EntryName, onOpened: (Entry, Any?) -> Unit): Outcome<Unit, CopyError> =
-        whenCardIsThere {
-            // First, so that a file that changes meanwhile isn't taken for the one that was decrypted.
-            val version = withContext(Dispatchers.IO) { store.versionOf(name) }
-            read(name) { onOpened(it, version).ok() }
-        }
+    internal suspend fun open(name: EntryName, onOpened: (OpenedEntry) -> Unit): Outcome<Unit, CopyError> =
+        whenCardIsThere { read(name) { onOpened(it).ok() } }
 
     /** Copies [field] of [entry], which was opened as [name], so this needs no card. The caller still owns [entry]. */
     fun copyFrom(entry: Entry, name: EntryName, field: EntryField): Outcome<Copied, CopyError> {
@@ -156,18 +153,21 @@ class EntryCopier(
     }
 
     /** Decrypts the entry and gives it to [use], who clears it. */
-    private suspend fun <T> read(name: EntryName, use: (Entry) -> Outcome<T, CopyError>): Outcome<T, CopyError> {
+    private suspend fun <T> read(
+        name: EntryName,
+        use: (OpenedEntry) -> Outcome<T, CopyError>,
+    ): Outcome<T, CopyError> {
         // Outside, as a cancelled withContext drops what its block returned.
-        var opened: Entry? = null
+        var opened: OpenedEntry? = null
         try {
-            val entry = withContext(Dispatchers.IO) {
-                store.passwords.read(name).also { opened = (it as? Outcome.Ok)?.value }
+            val current = withContext(Dispatchers.IO) {
+                store.passwords.open(name).also { opened = (it as? Outcome.Ok)?.value }
             }.ifError { return it.err() }
             currentCoroutineContext().ensureActive()
             opened = null
-            return use(entry)
+            return use(current)
         } finally {
-            opened?.clear()
+            opened?.entry?.clear()
         }
     }
 

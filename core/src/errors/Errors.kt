@@ -7,7 +7,7 @@ import kotlin.time.Instant
 // Key IDs in error values are uppercase hex without spaces or `0x`.
 
 /** Future: typealias StoreAccessError = EntryNotFound | StoreIoFailure */
-sealed interface StoreAccessError : ReadEntryError, DeleteEntryError
+sealed interface StoreAccessError : ReadEntryError, EditEntryError, DeleteEntryError
 
 /** Future: typealias StoreMoveError = EntryNotFound | EntryAlreadyExists | StoreIoFailure */
 sealed interface StoreMoveError : MoveEntryError
@@ -40,12 +40,21 @@ sealed interface ReadEntryError : CopyError
 sealed interface CopyError
 
 /** Future: typealias WriteEntryError = RecipientsError | EncryptError | SaveError */
-sealed interface WriteEntryError
+sealed interface WriteEntryError : CreateEntryError, EditEntryError
 
-/** Future: typealias DeleteEntryError = StoreAccessError | SaveError */
+/** Future: typealias CreateEntryError = WriteEntryError | EntryAlreadyExists | NameTooSimilar | InvalidEntryName */
+sealed interface CreateEntryError
+
+/** Future: typealias EditEntryError = WriteEntryError | StoreAccessError | EntryChanged */
+sealed interface EditEntryError
+
+/** Future: typealias DeleteEntryError = StoreAccessError | SaveError | EntryChanged */
 sealed interface DeleteEntryError
 
-/** Future: typealias MoveEntryError = StoreMoveError | SaveError */
+/**
+ * Future: typealias MoveEntryError =
+ *     StoreMoveError | SaveError | NameTooSimilar | OtherRecipients | InvalidEntryName
+ */
 sealed interface MoveEntryError
 
 /** Future: typealias ChangeError = NotChanged | GitIoFailure. With [GitIoFailure], the change **was recorded**. */
@@ -94,12 +103,30 @@ sealed interface StartError
 
 // Store leaves.
 
-/** An entry name failed validation. Standalone: belongs to no set. */
-data class InvalidEntryName(val raw: String, val reason: String)
+/** An entry name failed validation. The store never returns it, but what the user types can give it. */
+data class InvalidEntryName(val raw: String, val reason: String) : CreateEntryError, MoveEntryError
 
 data class EntryNotFound(val name: String) : StoreAccessError, StoreMoveError
 
-data class EntryAlreadyExists(val name: String) : StoreMoveError
+data class EntryAlreadyExists(val name: String) : StoreMoveError, CreateEntryError
+
+/**
+ * The entry isn't the version that the user saw: another device, or something else, has changed it since. Nothing was
+ * changed.
+ */
+data class EntryChanged(val name: String) : EditEntryError, DeleteEntryError
+
+/**
+ * [existing] differs from [name] only in case or in how letters are stored, which some systems take for the same. Each
+ * is an entry or a folder, and [name] is the one that would be new. Nothing was changed.
+ */
+data class NameTooSimilar(val name: String, val existing: String) : CreateEntryError, MoveEntryError
+
+/**
+ * Entries in [folder] are encrypted to others than this entry is. [folder] is empty for the top of the store. Nothing
+ * was changed.
+ */
+data class OtherRecipients(val folder: String) : MoveEntryError
 
 /** No `.gpg-id` applies to the entry [name]. When [name] is empty, the store has no recipients anywhere. */
 data class NoGpgId(val name: String) : RecipientsError, SetupError

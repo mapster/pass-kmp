@@ -12,26 +12,39 @@ import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.core.errors.CloneError
 import no.rosbach.pass.core.errors.CloneTargetNotEmpty
 import no.rosbach.pass.core.errors.CopyError
+import no.rosbach.pass.core.errors.CreateEntryError
 import no.rosbach.pass.core.errors.DecryptError
+import no.rosbach.pass.core.errors.DeleteEntryError
+import no.rosbach.pass.core.errors.EditEntryError
+import no.rosbach.pass.core.errors.EncryptError
+import no.rosbach.pass.core.errors.EntryAlreadyExists
+import no.rosbach.pass.core.errors.EntryChanged
 import no.rosbach.pass.core.errors.EntryNotFound
 import no.rosbach.pass.core.errors.FieldMissing
 import no.rosbach.pass.core.errors.FilesChangedOutside
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.HostKeyChanged
 import no.rosbach.pass.core.errors.IntegrityCheckFailed
+import no.rosbach.pass.core.errors.InvalidEntryName
 import no.rosbach.pass.core.errors.MalformedCardData
 import no.rosbach.pass.core.errors.MalformedMessage
+import no.rosbach.pass.core.errors.MoveEntryError
+import no.rosbach.pass.core.errors.NameTooSimilar
 import no.rosbach.pass.core.errors.NoAuthenticationKey
 import no.rosbach.pass.core.errors.NoGpgId
 import no.rosbach.pass.core.errors.NoMatchingKey
 import no.rosbach.pass.core.errors.NotAClone
 import no.rosbach.pass.core.errors.NotIntegrityProtected
 import no.rosbach.pass.core.errors.OpenError
+import no.rosbach.pass.core.errors.OtherRecipients
 import no.rosbach.pass.core.errors.PinBlocked
 import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.errors.PinKdfUnsupported
 import no.rosbach.pass.core.errors.PinTooLong
+import no.rosbach.pass.core.errors.RecipientExpired
 import no.rosbach.pass.core.errors.RecipientNotFound
+import no.rosbach.pass.core.errors.RecipientRevoked
+import no.rosbach.pass.core.errors.RecipientUntrusted
 import no.rosbach.pass.core.errors.RemoteError
 import no.rosbach.pass.core.errors.RemoteHasNoBranch
 import no.rosbach.pass.core.errors.RemoteHistoryRewritten
@@ -48,6 +61,7 @@ import no.rosbach.pass.core.errors.UnsupportedCardKey
 import no.rosbach.pass.core.errors.UnsupportedMessage
 import no.rosbach.pass.core.errors.UnsupportedRemote
 import no.rosbach.pass.core.errors.UseCardError
+import no.rosbach.pass.core.errors.WriteEntryError
 import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.crypto.keys.SubkeyUsage
@@ -65,9 +79,63 @@ import kotlin.time.toJavaInstant
 fun CopyError.message(): String = when (this) {
     is DecryptError -> message()
     is StoreIoFailure -> message()
-    is EntryNotFound -> "${name.forDisplay()} is no longer in the store."
+    is EntryNotFound -> message()
     is FieldMissing -> "This entry has no ${field.forDisplay()}."
     ClipboardBusy -> "Another program is using the clipboard. Try again."
+}
+
+/** For an entry that couldn't be made. */
+fun CreateEntryError.message(): String = when (this) {
+    is WriteEntryError -> message()
+    is EntryAlreadyExists -> message()
+    is NameTooSimilar -> message()
+    is InvalidEntryName -> message()
+}
+
+/** For an entry that couldn't be changed. */
+fun EditEntryError.message(): String = when (this) {
+    is WriteEntryError -> message()
+    is EntryNotFound -> message()
+    is EntryChanged -> message()
+}
+
+/** For an entry that couldn't be deleted. */
+fun DeleteEntryError.message(): String = when (this) {
+    is EntryNotFound -> message()
+    is EntryChanged -> message()
+    is StoreIoFailure -> message()
+    is GitIoFailure -> message()
+}
+
+/** For an entry that couldn't be renamed. */
+fun MoveEntryError.message(): String = when (this) {
+    is EntryNotFound -> message()
+    is EntryAlreadyExists -> message()
+    is NameTooSimilar -> message()
+    is InvalidEntryName -> message()
+    is OtherRecipients -> {
+        val where = if (folder.isEmpty()) "at the top of the store" else "in ${folder.forDisplay()}"
+        "The entries $where are for other recipients than this one, so it can't be moved there. Make a new entry " +
+            "there instead."
+    }
+    is StoreIoFailure -> message()
+    is GitIoFailure -> message()
+}
+
+/** For what both a new entry and a changed one can fail with. */
+fun WriteEntryError.message(): String = when (this) {
+    is EncryptError -> message()
+    is NoGpgId -> message()
+    is StoreIoFailure -> message()
+    is GitIoFailure -> message()
+}
+
+/** A key that is there says the same as the warning about it. */
+fun EncryptError.message(): String = when (this) {
+    is RecipientNotFound -> message()
+    is RecipientUntrusted -> KeyWarning.Untrusted(spec, primaryFingerprint).message()
+    is RecipientExpired -> KeyWarning.Expired(spec, SubkeyUsage.ENCRYPTION, expiredAt).message()
+    is RecipientRevoked -> KeyWarning.Revoked(spec, SubkeyUsage.ENCRYPTION).message()
 }
 
 fun DecryptError.message(): String = when (this) {
@@ -166,11 +234,8 @@ fun SetupError.message(): String = when (this) {
     is UnsupportedRemote -> message()
     is AppFileUnusable -> message()
     is StoreIoFailure -> message()
-    is NoGpgId ->
-        if (name.isEmpty()) "There is no .gpg-id in this store. If it's the right repository, run \"pass init\" in it."
-        else "There is no .gpg-id for ${name.forDisplay()}. Create one with \"pass init\"."
-    is RecipientNotFound ->
-        "The store has no key for ${spec.forDisplay()}. Commit the public key to .gpg-identities/ and try again."
+    is NoGpgId -> message()
+    is RecipientNotFound -> message()
 }
 
 /** For an app that can't start. */
@@ -187,6 +252,26 @@ fun OpenError.message(): String = when (this) {
 }
 
 // Leaves of several sets.
+
+fun EntryNotFound.message(): String = "${name.forDisplay()} is no longer in the store."
+
+fun EntryAlreadyExists.message(): String = "There is an entry ${name.forDisplay()} already. Choose another name."
+
+fun EntryChanged.message(): String =
+    "${name.forDisplay()} was changed on another device, or by another program, since you opened it. Nothing was saved."
+
+fun NameTooSimilar.message(): String =
+    "${name.forDisplay()} is too much like ${existing.forDisplay()}, which is in the store already: some computers " +
+        "can't tell them apart. Choose another name."
+
+fun InvalidEntryName.message(): String = "This name can't be used: ${reason.forDisplay().withFullStop()}"
+
+fun NoGpgId.message(): String =
+    if (name.isEmpty()) "There is no .gpg-id in this store. If it's the right repository, run \"pass init\" in it."
+    else "There is no .gpg-id for ${name.forDisplay()}. Create one with \"pass init\"."
+
+fun RecipientNotFound.message(): String =
+    "The store has no key for ${spec.forDisplay()}. Commit the public key to .gpg-identities/ and try again."
 
 fun AppFileUnusable.message(): String =
     "The app can't use its file ${file.forDisplay()}. ${detail.sentence()} Check the file and try again."

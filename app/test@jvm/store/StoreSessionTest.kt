@@ -19,6 +19,7 @@ import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKey
 import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.StoreListing
@@ -69,6 +70,7 @@ import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -197,7 +199,16 @@ class StoreSessionTest {
         assertNull(session.sync)
         val problem = assertIs<NotAClone>(session.syncProblem)
         val name = EntryName.parse(NAME).throwIfError()
-        assertEquals(StoreIoFailure("save", problem.detail).err(), session.passwords.delete(name))
+        val refused = StoreIoFailure("save", problem.detail).err()
+        val [passwords, seen] = session.passwords to session.passwords.versionOf(name).throwIfError()
+        val new = EntryName.parse("personal/new.example.com").throwIfError()
+        val entry = Entry.new("new".toCharArray(), login = null, url = null)
+        assertEquals(refused, passwords.create(new, entry))
+        assertEquals(refused, passwords.edit(name, entry, seen))
+        assertEquals(refused, passwords.move(name, new))
+        assertEquals(refused, passwords.delete(name, seen))
+        assertEquals(seen.ok(), passwords.versionOf(name))
+        assertFalse(passwords.exists(new))
         assertEquals("secret of $NAME\n", session.password())
         assertEquals(Unit.ok(), session.refresh())
     }

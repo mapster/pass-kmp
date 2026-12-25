@@ -79,8 +79,15 @@ class OwnChangesTest {
     private fun name(name: String) = EntryName.parse(name).throwIfError()
     private val serverFiles get() = server.repository.files().mapValues { it.value.decodeToString() }
 
-    private suspend fun write(name: String, content: String) =
-        device.passwords.write(name(name), Entry.parse(Plaintext(content.encodeToByteArray())))
+    /** Saves a new entry, or the one that is on disk. */
+    private suspend fun write(name: String, content: String): Outcome<Unit, *> {
+        val entry = Entry.parse(Plaintext(content.encodeToByteArray()))
+        val [passwords, entryName] = device.passwords to name(name)
+        return if (passwords.exists(entryName)) passwords.edit(entryName, entry, version(name))
+        else passwords.create(entryName, entry)
+    }
+
+    private fun version(name: String) = device.passwords.versionOf(name(name)).throwIfError()
 
     private suspend fun change(
         vararg changes: Pair<String, String?>,
@@ -214,7 +221,7 @@ class OwnChangesTest {
         device.inspect { val _ = add().setAll(true).call() } // also when it is staged
 
         write("personal/a", "new\n").throwIfError()
-        device.passwords.delete(name("personal/deep/d")).throwIfError()
+        device.passwords.delete(name("personal/deep/d"), version("personal/deep/d")).throwIfError()
 
         assertEquals(BASE + ("personal/a.gpg" to "new\n") - "personal/deep/d.gpg", device.committed)
         val files = mapOf(
@@ -433,7 +440,9 @@ class OwnChangesTest {
             device.passwords.move(name("personal/a"), name("team/new"))
         })
         path("team/mine.gpg").writeText("mine")
-        assertEquals(reason, assertRefused("a deletion") { device.passwords.delete(name("team/mine")) })
+        assertEquals(reason, assertRefused("a deletion") {
+            device.passwords.delete(name("team/mine"), version("team/mine"))
+        })
 
         write("personal/new", "new\n").throwIfError()
         assertEquals(listOf("personal/new.gpg"), lastChanged())
@@ -521,7 +530,7 @@ class OwnChangesTest {
     @Test
     fun `a folder that is empty but can't be deleted stops nothing`() = runBlocking {
         withPermissions(path("personal"), "r-x------") {
-            device.passwords.delete(name("personal/deep/d")).throwIfError()
+            device.passwords.delete(name("personal/deep/d"), version("personal/deep/d")).throwIfError()
             assertTrue(path("personal/deep").exists())
             assertNothingBegun()
 

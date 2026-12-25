@@ -273,7 +273,7 @@ class GitSyncTest {
         withTimeout(5.seconds) {
             asked.await()
             val entry = Entry.parse(Plaintext("secret\n".encodeToByteArray()))
-            service.write(EntryName.parse("personal/during").throwIfError(), entry).throwIfError()
+            service.create(EntryName.parse("personal/during").throwIfError(), entry).throwIfError()
         }
         assertFalse(sync.isCompleted)
         assertEquals(2, first.unpushed)

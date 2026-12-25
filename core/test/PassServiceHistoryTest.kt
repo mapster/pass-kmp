@@ -2,10 +2,6 @@ package no.rosbach.pass.core
 
 import kotlinx.coroutines.runBlocking
 import no.rosbach.pass.core.crypto.Ciphertext
-import no.rosbach.pass.core.crypto.EntryCrypto
-import no.rosbach.pass.core.crypto.Plaintext
-import no.rosbach.pass.core.errors.ChangeError
-import no.rosbach.pass.core.errors.EncryptError
 import no.rosbach.pass.core.errors.EntryAlreadyExists
 import no.rosbach.pass.core.errors.EntryNotFound
 import no.rosbach.pass.core.errors.GitIoFailure
@@ -16,7 +12,6 @@ import no.rosbach.pass.core.errors.StoreIoFailure
 import no.rosbach.pass.core.sync.FileChange
 import no.rosbach.pass.core.sync.NoChanges
 import no.rosbach.pass.core.sync.PlainFiles
-import no.rosbach.pass.core.sync.StoreHistory
 import java.nio.file.Path
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
@@ -31,8 +26,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
-import kotlin.time.Duration
-import kotlin.time.Instant
 
 class PassServiceHistoryTest {
     private val root: Path = createTempDirectory("passkmp-history")
@@ -64,13 +57,15 @@ class PassServiceHistoryTest {
 
     private fun content(name: EntryName) = store.read(name).throwIfError().bytes.decodeToString()
 
+    private fun version(name: EntryName) = service.versionOf(name).throwIfError()
+
     /** Puts an entry in the store without the service. */
     private fun givenEntry(name: EntryName) =
         store.write(name, Ciphertext(encrypted("pw").encodeToByteArray())).throwIfError()
 
     @Test
-    fun `writing a new entry commits it as added`() = runBlocking<Unit> {
-        service.write(name, entry()).throwIfError()
+    fun `creating an entry commits it as added`() = runBlocking<Unit> {
+        service.create(name, entry()).throwIfError()
 
         assertEquals(listOf("Add given password for personal/example.com to store."), history.messages)
         assertEquals(encrypted("pw"), content(name))
@@ -79,29 +74,20 @@ class PassServiceHistoryTest {
     }
 
     @Test
-    fun `writing an existing entry commits it as edited`() = runBlocking<Unit> {
+    fun `editing an entry commits it as edited`() = runBlocking<Unit> {
         givenEntry(name)
 
-        service.write(name, entry("changed")).throwIfError()
+        service.edit(name, entry("changed"), version(name)).throwIfError()
 
         assertEquals(listOf("Edit password for personal/example.com using passkmp."), history.messages)
         assertEquals(encrypted("changed"), content(name))
     }
 
     @Test
-    fun `an entry that a sync brings before the write is edited, not added`() = runBlocking<Unit> {
-        history.beforeBlock = { givenEntry(name) }
-
-        service.write(name, entry("changed")).throwIfError()
-
-        assertEquals(listOf("Edit password for personal/example.com using passkmp."), history.messages)
-    }
-
-    @Test
     fun `deleting commits the removal`() = runBlocking<Unit> {
         givenEntry(name)
 
-        service.delete(name).throwIfError()
+        service.delete(name, version(name)).throwIfError()
 
         assertEquals(listOf("Remove personal/example.com from store."), history.messages)
         assertFalse(service.exists(name))
@@ -125,9 +111,9 @@ class PassServiceHistoryTest {
         history.beforeBlock = { before += store.list().throwIfError().names }
         history.afterChange = { after += store.list().throwIfError().names }
 
-        service.write(name, entry()).throwIfError()
+        service.create(name, entry()).throwIfError()
         service.move(name, other).throwIfError()
-        service.delete(other).throwIfError()
+        service.delete(other, version(other)).throwIfError()
 
         assertEquals(3, history.blocks)
         assertEquals(listOf(emptyList(), listOf(name), listOf(other)), before)
@@ -139,7 +125,7 @@ class PassServiceHistoryTest {
         var isHeld: Boolean? = null
         crypto.onEncrypt = { isHeld = history.isHeld }
 
-        service.write(name, entry()).throwIfError()
+        service.create(name, entry()).throwIfError()
 
         assertEquals(false, isHeld)
     }
@@ -150,7 +136,7 @@ class PassServiceHistoryTest {
         crypto.onEncrypt = { held += history.isHeld }
         history.beforeBlock = { if (history.blocks == 1) setRecipients("new@example.invalid") }
 
-        service.write(name, entry()).throwIfError()
+        service.create(name, entry()).throwIfError()
 
         assertEquals(listOf(listOf("old@example.invalid"), listOf("new@example.invalid")), crypto.encryptedTo)
         assertEquals(listOf(false, false), held)
@@ -163,7 +149,7 @@ class PassServiceHistoryTest {
     fun `nothing is written when a sync has removed the recipients`() = runBlocking<Unit> {
         history.beforeBlock = { root.resolve(".gpg-id").deleteExisting() }
 
-        assertEquals(NoGpgId(name.path).err(), service.write(name, entry()))
+        assertEquals(NoGpgId(name.path).err(), service.create(name, entry()))
 
         assertFalse(service.exists(name))
         assertEquals(emptyList(), history.messages)
@@ -175,14 +161,14 @@ class PassServiceHistoryTest {
         givenEntry(other)
         val missing = name("missing.example.com")
 
-        assertEquals(EntryNotFound(missing.path).err(), service.delete(missing))
+        assertEquals(EntryNotFound(missing.path).err(), service.delete(missing, version(name)))
         assertEquals(EntryNotFound(missing.path).err(), service.move(missing, name))
         assertEquals(EntryAlreadyExists(other.path).err(), service.move(name, other))
         crypto.failure = RecipientNotFound("old@example.invalid")
-        assertEquals(RecipientNotFound("old@example.invalid").err(), service.write(name, entry()))
+        assertEquals(RecipientNotFound("old@example.invalid").err(), service.create(name, entry()))
         crypto.failure = null
         root.resolve("file").writeText("not a directory")
-        assertIs<StoreIoFailure>(assertIs<Outcome.Err<*>>(service.write(name("file/example.com"), entry())).error)
+        assertIs<StoreIoFailure>(assertIs<Outcome.Err<*>>(service.create(name("file/example.com"), entry())).error)
 
         assertEquals(emptyList(), history.messages)
     }
@@ -191,7 +177,7 @@ class PassServiceHistoryTest {
     fun `a change that is recorded but not finished is GitIoFailure`() = runBlocking<Unit> {
         history.failure = filesFailure
 
-        assertEquals(filesFailure.err(), service.write(name, entry()))
+        assertEquals(filesFailure.err(), service.create(name, entry()))
         assertEquals(encrypted("pw"), content(name))
     }
 
@@ -204,7 +190,7 @@ class PassServiceHistoryTest {
         assertFalse(service.exists(name))
         assertTrue(service.exists(other))
 
-        assertEquals(filesFailure.err(), service.delete(other))
+        assertEquals(filesFailure.err(), service.delete(other, version(other)))
         assertFalse(root.resolve("work").exists())
     }
 
@@ -214,9 +200,9 @@ class PassServiceHistoryTest {
         history.refusal = NotChanged("a file is in the way")
         val refused = StoreIoFailure("save", "a file is in the way").err()
 
-        assertEquals(refused, service.write(name, entry("changed")))
+        assertEquals(refused, service.edit(name, entry("changed"), version(name)))
         assertEquals(refused, service.move(name, other))
-        assertEquals(refused, service.delete(name))
+        assertEquals(refused, service.delete(name, version(name)))
 
         assertEquals(encrypted("pw"), content(name))
         assertFalse(service.exists(other))
@@ -224,14 +210,14 @@ class PassServiceHistoryTest {
 
     @Test
     fun `an entry relies on every gpg-id that could apply to it`() = runBlocking<Unit> {
-        service.write(name("a/b/c"), entry()).throwIfError()
+        service.create(name("a/b/c"), entry()).throwIfError()
         assertEquals(listOf("a/b/.gpg-id", "a/.gpg-id", ".gpg-id"), history.relyingOn)
 
-        service.write(name("top"), entry()).throwIfError()
+        service.create(name("top"), entry()).throwIfError()
         assertEquals(listOf(".gpg-id"), history.relyingOn)
 
         service.move(name("a/b/c"), name("d/e")).throwIfError()
-        assertEquals(listOf("d/.gpg-id", ".gpg-id"), history.relyingOn)
+        assertEquals(listOf("a/b/.gpg-id", "a/.gpg-id", ".gpg-id", "d/.gpg-id"), history.relyingOn)
     }
 
     @Test
@@ -240,10 +226,10 @@ class PassServiceHistoryTest {
         val service = PassService(store, crypto, NoChanges("There is no repository."))
         val refused = StoreIoFailure("save", "There is no repository.").err()
 
-        assertEquals(refused, service.write(name, entry("changed")))
-        assertEquals(refused, service.write(other, entry()))
+        assertEquals(refused, service.edit(name, entry("changed"), version(name)))
+        assertEquals(refused, service.create(other, entry()))
         assertEquals(refused, service.move(name, other))
-        assertEquals(refused, service.delete(name))
+        assertEquals(refused, service.delete(name, version(name)))
 
         assertEquals(encrypted("pw"), content(name))
         assertEquals(listOf(name), store.list().throwIfError().names)
@@ -264,73 +250,5 @@ class PassServiceHistoryTest {
             assertIs<NotChanged>(assertIs<Outcome.Err<*>>(result).error)
         }
         assertEquals(listOf(name), store.list().throwIfError().names)
-    }
-
-    /** [plain], that records messages, and runs [beforeBlock] as a sync that held the store just before the block. */
-    private class FakeHistory(private val plain: PlainFiles) : StoreHistory {
-        val messages = mutableListOf<String>()
-        var relyingOn = emptyList<String>()
-        var blocks = 0
-        var isHeld = false
-        var beforeBlock: () -> Unit = {}
-        var afterChange: () -> Unit = {}
-
-        /** What a change that was made ends with. */
-        var failure: GitIoFailure? = null
-
-        /** What a change ends with that isn't made. */
-        var refusal: NotChanged? = null
-
-        private inner class Recording(private val scope: StoreHistory.Scope) : StoreHistory.Scope {
-            override fun change(
-                message: String,
-                changes: List<FileChange>,
-                relyingOn: List<String>,
-            ): Outcome<Unit, ChangeError> {
-                assertTrue(isHeld)
-                refusal?.let { return it.err() }
-                scope.change(message, changes, relyingOn).ifError { return it.err() }
-                messages += message
-                this@FakeHistory.relyingOn = relyingOn
-                afterChange()
-                return failure?.err() ?: Unit.ok()
-            }
-        }
-
-        override suspend fun <T> exclusive(block: StoreHistory.Scope.() -> T): T {
-            assertFalse(isHeld, "exclusive isn't reentrant")
-            blocks++
-            beforeBlock()
-            isHeld = true
-            try {
-                return plain.exclusive { Recording(this).block() }
-            } finally {
-                isHeld = false
-            }
-        }
-    }
-
-    /** "Encrypts" to the recipients, a colon and the plaintext. */
-    private class FakeCrypto : EntryCrypto {
-        val encryptedTo = mutableListOf<List<String>>()
-        val plaintexts = mutableListOf<ByteArray>()
-        var onEncrypt: () -> Unit = {}
-        var failure: EncryptError? = null
-
-        override fun encrypt(
-            plaintext: Plaintext,
-            recipients: List<String>,
-            allowExpired: Boolean,
-        ): Outcome<Ciphertext, EncryptError> {
-            onEncrypt()
-            encryptedTo += recipients
-            plaintexts += plaintext.bytes
-            failure?.let { return it.err() }
-            return Ciphertext("${recipients.joinToString()}:".encodeToByteArray() + plaintext.bytes).ok()
-        }
-
-        override suspend fun decrypt(ciphertext: Ciphertext, allowUnprotected: Boolean) = error("unused")
-        override fun isIntegrityProtected(ciphertext: Ciphertext) = error("unused")
-        override fun keyHealth(recipients: List<String>, now: Instant, warnWithin: Duration) = error("unused")
     }
 }

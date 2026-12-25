@@ -99,6 +99,40 @@ class ErrorsTest {
         assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
     }
 
+    private fun describe(error: CreateEntryError): String = when (error) {
+        is WriteEntryError -> describe(error)
+        is EntryAlreadyExists -> "EntryAlreadyExists"
+        is NameTooSimilar -> "NameTooSimilar"
+        is InvalidEntryName -> "InvalidEntryName"
+    }
+
+    @Test
+    fun `exhaustive when over CreateEntryError covers every leaf`() {
+        val leaves: List<CreateEntryError> = listOf(
+            NoGpgId("personal/example.com"),
+            EntryAlreadyExists("personal/example.com"),
+            NameTooSimilar("personal/Example.com", "personal/example.com"),
+            InvalidEntryName("a//b", "reason"),
+        )
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
+
+    private fun describe(error: EditEntryError): String = when (error) {
+        is WriteEntryError -> describe(error)
+        is EntryNotFound -> "EntryNotFound"
+        is EntryChanged -> "EntryChanged"
+    }
+
+    @Test
+    fun `exhaustive when over EditEntryError covers every leaf`() {
+        val leaves: List<EditEntryError> = listOf(
+            NoGpgId("personal/example.com"),
+            EntryNotFound("personal/example.com"),
+            EntryChanged("personal/example.com"),
+        )
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
+
     private fun describe(error: ChangeError): String = when (error) {
         is NotChanged -> "NotChanged"
         is GitIoFailure -> "GitIoFailure"
@@ -141,6 +175,7 @@ class ErrorsTest {
         is EntryNotFound -> "EntryNotFound"
         is StoreIoFailure -> "StoreIoFailure"
         is GitIoFailure -> "GitIoFailure"
+        is EntryChanged -> "EntryChanged"
     }
 
     @Test
@@ -149,6 +184,7 @@ class ErrorsTest {
             EntryNotFound("personal/example.com"),
             StoreIoFailure("delete", "detail"),
             GitIoFailure("commit", "detail"),
+            EntryChanged("personal/example.com"),
         )
         assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
     }
@@ -158,6 +194,9 @@ class ErrorsTest {
         is EntryAlreadyExists -> "EntryAlreadyExists"
         is StoreIoFailure -> "StoreIoFailure"
         is GitIoFailure -> "GitIoFailure"
+        is NameTooSimilar -> "NameTooSimilar"
+        is OtherRecipients -> "OtherRecipients"
+        is InvalidEntryName -> "InvalidEntryName"
     }
 
     @Test
@@ -167,6 +206,9 @@ class ErrorsTest {
             EntryAlreadyExists("personal/example.com"),
             StoreIoFailure("move", "detail"),
             GitIoFailure("commit", "detail"),
+            NameTooSimilar("personal/Example.com", "personal/example.com"),
+            OtherRecipients("work"),
+            InvalidEntryName("a//b", "reason"),
         )
         assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
     }

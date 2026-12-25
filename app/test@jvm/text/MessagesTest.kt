@@ -46,6 +46,9 @@ class MessagesTest {
         NoAuthenticationKey, UnsupportedCardKey(text), UnsupportedRemote(text), AppFileUnusable(text, text),
         NoGpgId(""), NoGpgId(text), RecipientNotFound(text), NotAClone(text),
         FilesChangedOutside(text, List(5) { text }),
+        InvalidEntryName(text, text), EntryAlreadyExists(text), EntryChanged(text), NameTooSimilar(text, text),
+        OtherRecipients(""), OtherRecipients(text), RecipientUntrusted(text, fingerprint),
+        RecipientExpired(text, text, expiry), RecipientRevoked(text, text),
     ) + CardUnavailableReason.entries.map(::CardUnavailable)
 
     private fun warnings(text: String): List<KeyWarning> = listOf(
@@ -68,6 +71,12 @@ class MessagesTest {
         (error as? CardFailure)?.message(),
         (error as? RemoteError)?.message(),
         (error as? AppFileUnusable)?.message(),
+        (error as? CreateEntryError)?.message(),
+        (error as? EditEntryError)?.message(),
+        (error as? DeleteEntryError)?.message(),
+        (error as? MoveEntryError)?.message(),
+        (error as? WriteEntryError)?.message(),
+        (error as? EncryptError)?.message(),
     )
 
     private fun allMessages(text: String) = errors(text).flatMap(::messages) + warnings(text).map { it.message() }
@@ -93,7 +102,8 @@ class MessagesTest {
     fun `every error has a message`() {
         val shown = leaves(
             CopyError::class, SyncError::class, UseCardError::class, SetupError::class, StartError::class,
-            OpenError::class, CardIoError::class, AppFileUnusable::class,
+            OpenError::class, CardIoError::class, AppFileUnusable::class, CreateEntryError::class,
+            EditEntryError::class, DeleteEntryError::class, MoveEntryError::class,
         )
         assertTrue(shown.size > 30, "$shown")
         assertEquals(shown, errors("text").map { it.javaClass }.toSet())
@@ -173,6 +183,40 @@ class MessagesTest {
             FilesChangedOutside("/example/store", listOf("a", "b")).message(),
         )
         assertContains(FilesChangedOutside("/", List(5) { "f$it" }).message(), "synced: f0, f1, f2 and 2 more. Undo")
+    }
+
+    @Test
+    fun `a change that is refused says why`() {
+        assertEquals(
+            "personal/example.com was changed on another device, or by another program, since you opened it. Nothing " +
+                "was saved.",
+            EntryChanged("personal/example.com").message(),
+        )
+        assertEquals("This name can't be used: name is empty.", InvalidEntryName("", "name is empty").message())
+        assertEquals(
+            "There is an entry personal/example.com already. Choose another name.",
+            EntryAlreadyExists("personal/example.com").message(),
+        )
+        assertEquals(
+            "personal/Example.com is too much like personal/example.com, which is in the store already: some " +
+                "computers can't tell them apart. Choose another name.",
+            NameTooSimilar("personal/Example.com", "personal/example.com").message(),
+        )
+        assertEquals(
+            "The entries in work are for other recipients than this one, so it can't be moved there. Make a new " +
+                "entry there instead.",
+            OtherRecipients("work").message(),
+        )
+        assertContains(OtherRecipients("").message(), "The entries at the top of the store are for")
+    }
+
+    @Test
+    fun `a key that can't be encrypted to says the same as its warning`() {
+        val [spec, id] = "test@example.invalid" to "0123456789ABCDEF"
+        assertEquals(KeyWarning.Untrusted(spec, fingerprint).message(), RecipientUntrusted(spec, fingerprint).message())
+        val expired = KeyWarning.Expired(spec, ENCRYPTION, expiry)
+        assertEquals(expired.message(), RecipientExpired(spec, id, expiry).message())
+        assertEquals(KeyWarning.Revoked(spec, ENCRYPTION).message(), RecipientRevoked(spec, id).message())
     }
 
     @Test

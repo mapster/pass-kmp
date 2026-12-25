@@ -34,6 +34,7 @@ import no.rosbach.pass.core.errors.PinTooLong
 import no.rosbach.pass.core.errors.ReadEntryError
 import no.rosbach.pass.core.errors.RecipientExpired
 import no.rosbach.pass.core.errors.RecipientNotFound
+import no.rosbach.pass.core.errors.RecipientRevoked
 import no.rosbach.pass.core.errors.StoreIoFailure
 import no.rosbach.pass.core.errors.UnsupportedMessage
 import no.rosbach.pass.core.errors.WrongPin
@@ -89,6 +90,11 @@ class PassServiceEndToEndTest {
     /** A service over the temp store, set up with [key] as its recipient, trusted, and on the card. */
     private fun service(key: TestKey = validKey): PassService {
         setUpStore(key)
+        return service(PublicKeyring.load(store.publicKeyFiles().throwIfError()), listOf(key))
+    }
+
+    /** A service over the temp store as it is, that trusts [keys]. The first of them is on the card. */
+    private fun service(keyring: PublicKeyring, keys: List<TestKey>): PassService {
         val pins = CachingPinProvider(
             object : PinProvider {
                 override suspend fun requestPin(request: PinRequest) = Pin("123456".toCharArray())
@@ -96,9 +102,9 @@ class PassServiceEndToEndTest {
             PinCachePolicy.UntilCleared,
         )
         val crypto = PassCrypto(
-            PublicKeyring.load(store.publicKeyFiles().throwIfError()),
-            setOf(key.primaryFingerprint),
-            CardSession(SimCardConnector(SoftwareOpenPgpCard(key)), pins),
+            keyring,
+            keys.map { it.primaryFingerprint }.toSet(),
+            CardSession(SimCardConnector(SoftwareOpenPgpCard(keys.first())), pins),
         )
         return PassService(store, crypto, PlainFiles(store))
     }
@@ -109,7 +115,10 @@ class PassServiceEndToEndTest {
         runBlocking { read(name, allowUnprotected) }
 
     private fun PassService.writeNow(name: EntryName, entry: Entry, allowExpiredRecipients: Boolean = false) =
-        runBlocking { write(name, entry, allowExpiredRecipients) }
+        runBlocking {
+            if (exists(name)) edit(name, entry, versionOf(name).throwIfError(), allowExpiredRecipients)
+            else create(name, entry, allowExpiredRecipients)
+        }
 
     private fun assertExampleEntry(entry: Entry) {
         assertContentEquals("pw".toCharArray(), entry.password)
@@ -137,6 +146,34 @@ class PassServiceEndToEndTest {
 
         service.writeNow(name, entry(), allowExpiredRecipients = true).throwIfError()
         assertExampleEntry(service.readNow(name).throwIfError())
+    }
+
+    @Test
+    fun `an expired key is reported for each recipient, and saving needs allowExpiredRecipients`() {
+        setUpStore()
+        val keys = listOf(validKey, expiredKey, otherExpiredKey)
+        Files.write(root.resolve(".gpg-id"), keys.map { it.recipient })
+        val service = service(PublicKeyring.of(*keys.map { it.publicRing }.toTypedArray()), keys)
+
+        val expired = service.expiredRecipients(name).throwIfError()
+
+        assertEquals(listOf(expiredKey, otherExpiredKey).map { it.recipient }, expired.map { it.spec })
+        val first = RecipientExpired(expired[0].spec, expired[0].keyId, expired[0].expiredAt)
+        assertEquals(first.err(), service.writeNow(name, entry()))
+        service.writeNow(name, entry(), allowExpiredRecipients = true).throwIfError()
+        assertEquals(first.err(), service.writeNow(name, entry()), "an edit")
+        service.writeNow(name, entry(), allowExpiredRecipients = true).throwIfError()
+    }
+
+    @Test
+    fun `a revoked key is refused also then`() {
+        val service = service(revokedKey)
+
+        assertEquals(emptyList(), service.expiredRecipients(name).throwIfError())
+        val result = service.writeNow(name, entry(), allowExpiredRecipients = true)
+
+        assertIs<RecipientRevoked>(assertIs<Outcome.Err<*>>(result).error)
+        assertEquals(StoreListing(emptyList(), emptyList()).ok(), service.list())
     }
 
     @Test
@@ -285,14 +322,18 @@ class PassServiceEndToEndTest {
 
     private companion object {
         val validKey = TestKeys.rsa(bits = TEST_KEY_BITS)
-        val expiredKey = TestKeys.rsa(
+        val expiredKey = expiredKey()
+        val otherExpiredKey = expiredKey()
+        val revokedKey = TestKeys.rsa(bits = TEST_KEY_BITS, revokeEncryption = true)
+
+        /** Created a day ago, so the encryption subkey expires in 30 days. */
+        val expiringKey = TestKeys.rsa(bits = TEST_KEY_BITS, encryptionExpiresAfter = 31.days)
+
+        private fun expiredKey() = TestKeys.rsa(
             bits = TEST_KEY_BITS,
             keyCreated = Clock.System.now() - 10.days,
             encryptionExpiresAfter = 5.days,
         )
-
-        /** Created a day ago, so the encryption subkey expires in 30 days. */
-        val expiringKey = TestKeys.rsa(bits = TEST_KEY_BITS, encryptionExpiresAfter = 31.days)
 
         fun entryName(path: String): EntryName = EntryName.parse(path).throwIfError()
 

@@ -13,7 +13,6 @@ import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
-import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.PassService
 import no.rosbach.pass.core.PasswordStore
@@ -43,8 +42,6 @@ import no.rosbach.pass.git.ssh.KnownHosts
 import no.rosbach.pass.git.ssh.SshSignatureAlgorithm
 import no.rosbach.pass.git.ssh.SshSigner
 import no.rosbach.pass.git.transport.GitAccess
-import java.nio.ByteBuffer
-import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -112,14 +109,6 @@ class StoreSession private constructor(
 
     /** How many times the entries were listed again. Their files may have changed also when [listing] hasn't. */
     internal val refreshes: StateFlow<Int> = mutableRefreshes.asStateFlow()
-
-    /**
-     * What tells whether the file of the entry has changed, or null when it can't be read. This reads the file, so it
-     * doesn't belong on a UI thread.
-     */
-    internal fun versionOf(name: EntryName): Any? = store.read(name).valueOrNull()?.let {
-        ByteBuffer.wrap(MessageDigest.getInstance("SHA-256").digest(it.bytes))
-    }
 
     /** Held by a [refresh], so that an older one can't replace what a newer one found. */
     private val refreshing = Mutex()

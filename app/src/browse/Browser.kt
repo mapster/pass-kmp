@@ -26,6 +26,7 @@ import no.rosbach.pass.app.quick.answerLatest
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.OpenedEntry
 import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.map
@@ -62,10 +63,8 @@ class Browser(
     private var selected: EntryName? = null
 
     /** The decrypted entry of [selected], and what clears it in time. */
-    private var entry: Entry? = null
-
-    /** The [StoreSession.versionOf] the file that [entry] was decrypted from. */
-    private var version: Any? = null
+    private var opened: OpenedEntry? = null
+    private val entry: Entry? get() = opened?.entry
     private var clearing: Job? = null
     private val tasks: EntryTasks = EntryTasks(copier, card, scope, lock, onChange = ::update)
 
@@ -115,12 +114,12 @@ class Browser(
 
     /** Clears the decrypted entry if its file is another one by now, such as after a sync. */
     private suspend fun hideIfChanged() {
-        val [name, shown, from] = synchronized(lock) {
-            Triple(selected ?: return, entry ?: return, version)
+        val [name, shown] = synchronized(lock) { (selected ?: return) to (opened ?: return) }
+        val isAsShown = withContext(Dispatchers.IO) {
+            store.passwords.versionOf(name).map { it == shown.version }.ifError { false }
         }
-        val now = withContext(Dispatchers.IO) { store.versionOf(name) }
         synchronized(lock) {
-            if (entry !== shown || now == from) return
+            if (opened !== shown || isAsShown) return
             clear()
             update()
         }
@@ -183,9 +182,9 @@ class Browser(
     private fun canStart() = tasks.isIdle && tasks.promptElsewhere() == null
 
     private inner class Unlock(override val entry: EntryName) : EntryTask {
-        override suspend fun run() = copier.open(entry) { opened, version ->
+        override suspend fun run() = copier.open(entry) { opened ->
             // It may have been stopped after the last look at that.
-            synchronized(lock) { if (tasks.isRunning(this)) show(opened, version) else opened.clear() }
+            synchronized(lock) { if (tasks.isRunning(this)) show(opened) else opened.entry.clear() }
         }
     }
 
@@ -196,15 +195,14 @@ class Browser(
     }
 
     /** Only while holding [lock]. */
-    private fun show(opened: Entry, version: Any?) {
-        entry = opened
-        this.version = version
+    private fun show(opened: OpenedEntry) {
+        this.opened = opened
         val clearing = scope.launch { clock.delayEvenAsleep(SHOWN_FOR) }
         this.clearing = clearing
         // Also when the scope is cancelled, even before that has begun.
         val _ = clearing.invokeOnCompletion {
             synchronized(lock) {
-                if (entry !== opened) return@synchronized
+                if (this.opened !== opened) return@synchronized
                 clear()
                 update()
             }
@@ -217,7 +215,7 @@ class Browser(
     /** Clears the decrypted entry. Call [update] afterwards. Only while holding [lock]. */
     private fun clear() {
         val cleared = entry ?: return
-        entry = null
+        opened = null
         clearing?.cancel()
         clearing = null
         // First, so that nobody finds a password there that is wiped.
