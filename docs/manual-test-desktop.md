@@ -446,12 +446,12 @@ password. Then write down which step it was, and what the window said.
 
 ### D1. Preparations
 
-- [ ] If you have set up the app for your real store, quit it from the tray. Otherwise there are two icons that look the
+- [x] If you have set up the app for your real store, quit it from the tray. Otherwise there are two icons that look the
   same, and both use the YubiKey that is plugged in. It isn't started again until you use its own shortcut.
-- [ ] You need what A1 to A3 made: `~/passkmp-test`, with two entries in the app. If A11 has removed it, do A1 to A3
+- [x] You need what A1 to A3 made: `~/passkmp-test`, with two entries in the app. If A11 has removed it, do A1 to A3
   again, from this version of the repository. Also give the popup its key again, with the first point of A4, as that is
   gone too. Use that key for the popup in this part, not the one for your real store. Only the test YubiKey is plugged in.
-- [ ] Quit the test's app from the tray. If you didn't just install this version in A1, install this version to the test directory, from the root of this repository, and
+- [x] Quit the test's app from the tray. If you didn't just install this version in A1, install this version to the test directory, from the root of this repository, and
   start it in the terminal for the app:
 
   ```sh
@@ -459,7 +459,7 @@ password. Then write down which step it was, and what the window said.
   source ~/passkmp-test/env && ~/passkmp-test/install/bin/passkmp
   ```
 
-- [ ] Make a file with some commands for this part. They work on the clone of the "other device" from A2.
+- [x] Make a file with some commands for this part. They work on the clone of the "other device" from A2.
 
 ```sh
 cat > ~/passkmp-test/env-d <<'END'
@@ -479,7 +479,7 @@ source ~/passkmp-test/env-d && show personal/example.com
   - `put` writes an entry on the other device, and `send` commits and pushes. `show` fetches what the app has pushed,
     and prints an entry as another computer reads it.
   - gpg asks for the PIN now and then, and the app does too. That is because both use the same YubiKey.
-- [ ] Make the script that finds old versions. It isn't in `~/passkmp-test`, as you need it for your real store too. It
+- [x] Make the script that finds old versions. It isn't in `~/passkmp-test`, as you need it for your real store too. It
   only reads.
 
 ```sh
@@ -532,11 +532,11 @@ pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
 
 ### D2. A new entry
 
-- [ ] Choose **New entry** in the main window, and name it `personal/made.example`. Choose **Generate**, a length of 30,
+- [x] Choose **New entry** in the main window, and name it `personal/made.example`. Choose **Generate**, a length of 30,
   and **New password**. The password changes each time that you press it. Give it the login `alice`.
-- [ ] Before saving, choose **Show**, and then **Copy** under the password, and paste it in a text editor. Keep it
+- [x] Before saving, choose **Show**, and then **Copy** under the password, and paste it in a text editor. Keep it
   there: it is what you compare with. If the window says "Click this window to finish", do that first.
-- [ ] Choose **Save**. The entry is selected in the list. Once it is synced, this prints **exactly the password in the
+- [x] Choose **Save**. The entry is selected in the list. Once it is synced, this prints **exactly the password in the
   editor**, and then `login: alice`:
 
   ```sh
@@ -547,14 +547,14 @@ pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
   - *If the password differs, even in one character:* that is the worst fault this app can have. Stop here, and report
     it.
   - *If `show` says that there is no such file:* it isn't pushed. The main window says why at the bottom.
-- [ ] Copy it with the popup, and paste it below the one in the editor. They are the same.
-- [ ] Choose **New entry** and **Generate** again: the length is still 30. Choose **Cancel**.
-- [ ] Try to make another entry called `personal/made.example`, and one called `personal/Made.example`. Both are
+- [x] Copy it with the popup, and paste it below the one in the editor. They are the same.
+- [x] Choose **New entry** and **Generate** again: the length is still 30. Choose **Cancel**.
+- [x] Try to make another entry called `personal/made.example`, and one called `personal/Made.example`. Both are
   refused, with a reason. Nothing is replaced.
 
 ### D3. Editing
 
-- [ ] As the other device, add an entry with more in it, and choose **Sync now**:
+- [x] As the other device, add an entry with more in it, and choose **Sync now**:
 
   ```sh
   source ~/passkmp-test/env-d && other pull -q --ff-only origin HEAD &&
@@ -562,12 +562,12 @@ pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
       put personal/more.example && send 'Add an entry with more lines'
   ```
 
-- [ ] Select it, and choose **Unlock** and then **Edit**. Change only the login, to `bob`, and press Ctrl+S. After the
+- [x] Select it, and choose **Unlock** and then **Edit**. Change only the login, to `bob`, and press Ctrl+S. After the
   sync, `source ~/passkmp-test/env-d && show personal/more.example` prints the same six lines, **with only the login
   changed**.
   - *If any other line is missing or different:* stop, and report it. The script from D1 has the old one, as in the next
     step.
-- [ ] Edit it again: give it the password `test-password-5`, and save. The one before it is still in the history. This
+- [x] Edit it again: give it the password `test-password-5`, and save. The one before it is still in the history. This
   prints three versions, or more if you have used this test repository before. The last three are those from this step,
   and `test-password-5` is the one in the store now:
 
@@ -575,7 +575,7 @@ pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
   source ~/passkmp-test/env-d && bash ~/passkmp-versions.sh personal/more.example
   ```
 
-- [ ] An entry that changes under you. Choose **Unlock** and **Edit**, and type another password, but don't save. Then,
+- [x] An entry that changes under you. Choose **Unlock** and **Edit**, and type another password, but don't save. Then,
   as the other device:
 
   ```sh
@@ -588,15 +588,15 @@ pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
 
 ### D4. A draft isn't lost, and isn't left open
 
-- [ ] Choose **New entry**, name it `personal/draft.example`, type the password `test-draft-7`, and show it. Close the
+- [x] Choose **New entry**, name it `personal/draft.example`, type the password `test-draft-7`, and show it. Close the
   window, and open it from the tray. The draft is there, and **its password is hidden**.
-- [ ] Show it again, and run `loginctl lock-session`. The password is hidden, and the draft is there.
-- [ ] Press Ctrl+Q. It asks whether to discard your changes. Choose **Keep editing**: the app goes on, with the draft.
-- [ ] Choose **Cancel**, and then **Discard**. The draft is gone, and there is no `personal/draft.example`.
+- [x] Show it again, and run `loginctl lock-session`. The password is hidden, and the draft is there.
+- [x] Press Ctrl+Q. It asks whether to discard your changes. Choose **Keep editing**: the app goes on, with the draft.
+- [x] Choose **Cancel**, and then **Discard**. The draft is gone, and there is no `personal/draft.example`.
 
 ### D5. Renaming and deleting
 
-- [ ] Select `personal/made.example`, choose **Rename**, and call it `work/made.example`. After the sync, this prints
+- [x] Select `personal/made.example`, choose **Rename**, and call it `work/made.example`. After the sync, this prints
   the password that is in your editor. The second command says that there is no such file.
 
   ```sh
@@ -604,11 +604,11 @@ pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
   ls ~/passkmp-test/other/personal/made.example.gpg
   ```
 
-- [ ] Rename it to `personal/example.com`, which is there already. It is refused, and both entries are as they were.
+- [x] Rename it to `personal/example.com`, which is there already. It is refused, and both entries are as they were.
   Choose **Cancel**.
-- [ ] Choose **Delete**. Enter does nothing, so press the **Delete** in the question. The entry is gone from the list,
+- [x] Choose **Delete**. Enter does nothing, so press the **Delete** in the question. The entry is gone from the list,
   and after the sync from the other device too.
-- [ ] The password is still in the history, although the entry was renamed and then deleted. This prints it under the
+- [x] The password is still in the history, although the entry was renamed and then deleted. This prints it under the
   name `personal/made.example`, which it had when it was saved, and says that `work/made.example` isn't in the store
   now:
 
@@ -616,7 +616,7 @@ pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
   source ~/passkmp-test/env-d && bash ~/passkmp-versions.sh work/made.example
   ```
 
-- [ ] Get the entry back as it was, from another computer. This finds the commit that deleted it, and takes the file
+- [x] Get the entry back as it was, from another computer. This finds the commit that deleted it, and takes the file
   from the one before that:
 
   ```sh
@@ -629,7 +629,7 @@ pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
 
 ### D6. A conflict
 
-- [ ] Have both devices change the same entry. In the app, unlock `work/mail`, choose **Edit**, and type the password
+- [x] Have both devices change the same entry. In the app, unlock `work/mail`, choose **Edit**, and type the password
   `test-mine-8`. Choose **Forget PIN** in the tray's menu, so that the app doesn't sync by itself, and then **Save**.
   The window says "1 commit not pushed yet". Then, as the other device:
 
@@ -638,23 +638,23 @@ pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
   printf 'test-theirs-9\nlogin: alice\n' | put work/mail && send 'Change it here too'
   ```
 
-- [ ] Choose **Sync now**, and give the PIN. It says "Sync stopped: 1 conflict". Until you have chosen, each device has
+- [x] Choose **Sync now**, and give the PIN. It says "Sync stopped: 1 conflict". Until you have chosen, each device has
   its own version, and nothing is lost.
-- [ ] Choose **Choose which to keep**. Nothing is chosen from the start. Choose **Show** under each side, and **Show**
+- [x] Choose **Choose which to keep**. Nothing is chosen from the start. Choose **Show** under each side, and **Show**
   next to the password: **This device** has `test-mine-8`, and **Other device** has `test-theirs-9`.
   - *If they are the other way around:* stop, and report it. You would throw away the wrong one.
-- [ ] Choose **Other device**, and **Keep the chosen versions**. After the sync, `show work/mail` prints
+- [x] Choose **Other device**, and **Keep the chosen versions**. After the sync, `show work/mail` prints
   `test-theirs-9`.
-- [ ] **The version that you didn't keep is still in the history.** This prints both `test-mine-8` and `test-theirs-9`,
+- [x] **The version that you didn't keep is still in the history.** This prints both `test-mine-8` and `test-theirs-9`,
   and says that the second is the one in the store now:
 
   ```sh
   source ~/passkmp-test/env-d && bash ~/passkmp-versions.sh work/mail
   ```
 
-- [ ] Do it all once more, with other passwords, and keep **This device**. `show` prints the one that you typed in the
+- [x] Do it all once more, with other passwords, and keep **This device**. `show` prints the one that you typed in the
   app.
-- [ ] **An entry that is renamed on one device, and gets a new password on the other.** Choose **Forget PIN**, and rename
+- [x] **An entry that is renamed on one device, and gets a new password on the other.** Choose **Forget PIN**, and rename
   `work/mail` to `work/renamed.example` in the app. Then, as the other device:
 
   ```sh
@@ -666,14 +666,14 @@ pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
   it has the password from before the change on the other device. Choose it, but don't go on: now it says that the newer
   password will then only be in the git history, and that **Other device** keeps both entries.
   - *If it says "Deleted" instead:* stop, and report it.
-- [ ] Choose **Other device**, and **Keep the chosen versions**. After the sync, both entries are there, and nothing was
+- [x] Choose **Other device**, and **Keep the chosen versions**. After the sync, both entries are there, and nothing was
   put together for you. The first of these prints `test-theirs-12`, and the second the older password:
 
   ```sh
   source ~/passkmp-test/env-d && show work/mail && show work/renamed.example
   ```
 
-- [ ] The other way around. Choose **Forget PIN**, and give `work/mail` the password `test-mine-13` in the app. Then, as
+- [x] The other way around. Choose **Forget PIN**, and give `work/mail` the password `test-mine-13` in the app. Then, as
   the other device:
 
   ```sh
@@ -686,15 +686,15 @@ pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
 
 ### D7. Files that something else has changed
 
-- [ ] Delete one file in the app's own clone, and add another:
+- [x] Delete one file in the app's own clone, and add another:
 
   ```sh
   rm ~/passkmp-test/app/store/work/mail.gpg && echo test > ~/passkmp-test/app/store/personal/notes.txt
   ```
 
-- [ ] Choose **Sync now**. The main window names both, and nothing is synced. Choose **Put the files back**, and then
+- [x] Choose **Sync now**. The main window names both, and nothing is synced. Choose **Put the files back**, and then
   the same in the question. It syncs, and says that 1 file was moved, where to, and that 1 was put back.
-- [ ] `work/mail` can be copied again, and the added file wasn't deleted, only moved. This prints where it is:
+- [x] `work/mail` can be copied again, and the added file wasn't deleted, only moved. This prints where it is:
 
   ```sh
   find ~/passkmp-test/app/set-aside -type f
@@ -705,7 +705,7 @@ pushed yet", and you choose **Sync now**. Wait for "Synced" before each `show`.
 Old versions of gpg could write entries without protection against tampering. Your real store may have some. The app
 doesn't open those before you have looked at them.
 
-- [ ] Make one, and choose **Sync now**. gpg warns that this is dangerous, which is the point here.
+- [x] Make one, and choose **Sync now**. gpg warns that this is dangerous, which is the point here.
 
   ```sh
   source ~/passkmp-test/env-d && other pull -q --ff-only origin HEAD &&
@@ -713,16 +713,16 @@ doesn't open those before you have looked at them.
       -o ~/passkmp-test/other/personal/old.example.gpg -e && send 'Add an old entry'
   ```
 
-- [ ] Copy it with the popup. Nothing is copied: it says that the entry isn't protected, and where to repair it.
-- [ ] In **Settings**, choose **Store health**. `personal/old.example` is under **Not protected**. Choose **Check**
+- [x] Copy it with the popup. Nothing is copied: it says that the entry isn't protected, and where to repair it.
+- [x] In **Settings**, choose **Store health**. `personal/old.example` is under **Not protected**. Choose **Check**
   beside it, and **Show**. The password is `test-old-10` and the login `alice`. Choose **It looks right**.
   - With a real entry, **Skip** it if anything looks wrong. Someone may have changed it.
-- [ ] After the sync, `source ~/passkmp-test/env-d && show personal/old.example` prints the same, without a warning. The
+- [x] After the sync, `source ~/passkmp-test/env-d && show personal/old.example` prints the same, without a warning. The
   popup copies it.
 
 Next, a key of somebody else. Whoever has a key that you trust can read what you save afterwards.
 
-- [ ] Make a friend with a gpg of their own, and add them to `.gpg-id` without their key:
+- [x] Make a friend with a gpg of their own, and add them to `.gpg-id` without their key:
 
   ```sh
   source ~/passkmp-test/env-d && mkdir -m 700 ~/passkmp-test/friend &&
@@ -732,9 +732,9 @@ Next, a key of somebody else. Whoever has a key that you trust can read what you
   other pull -q --ff-only origin HEAD && echo friend@example.invalid >> ~/passkmp-test/other/.gpg-id && send 'Add a friend'
   ```
 
-- [ ] Choose **Sync now**. The main window says that the store has no key for `friend@example.invalid`. Making a new
+- [x] Choose **Sync now**. The main window says that the store has no key for `friend@example.invalid`. Making a new
   entry fails, and says why, rather than leaving the friend out.
-- [ ] Choose **Import key…**. The system's own file dialog opens. Cancel it: nothing has changed. Choose **Import key…**
+- [x] Choose **Import key…**. The system's own file dialog opens. Cancel it: nothing has changed. Choose **Import key…**
   again, and `friend.asc` in `~/passkmp-test`. The question has the fingerprint that this prints:
 
   ```sh
@@ -742,7 +742,7 @@ Next, a key of somebody else. Whoever has a key that you trust can read what you
   ```
 
   Enter does nothing. Choose **Trust this key**. The warning is gone.
-- [ ] Make the entry `personal/shared.example` with the password `test-shared-11`. After the sync, both of you can read
+- [x] Make the entry `personal/shared.example` with the password `test-shared-11`. After the sync, both of you can read
   it. The second line is the friend, who needs no YubiKey:
 
   ```sh
@@ -750,7 +750,7 @@ Next, a key of somebody else. Whoever has a key that you trust can read what you
   GNUPGHOME=~/passkmp-test/friend gpg -qd ~/passkmp-test/other/personal/shared.example.gpg
   ```
 
-- [ ] Take the friend out again, and choose **Sync now**:
+- [x] Take the friend out again, and choose **Sync now**:
 
   ```sh
   source ~/passkmp-test/env-d && other pull -q --ff-only origin HEAD &&
@@ -761,7 +761,7 @@ Next, a key of somebody else. Whoever has a key that you trust can read what you
   Edit it, give it another password, and save: then it is no longer there, and the friend can't read the new one. The
   old password is in the history, and the friend can always read that. So with a real one, change the password at the
   site too.
-- [ ] **Take back the trust in the friend's key.** The app has no button for that, but two files. Quit the app first, as
+- [x] **Take back the trust in the friend's key.** The app has no button for that, but two files. Quit the app first, as
   it would write its own version over yours. This prints the friend's fingerprint, and where it is:
 
   ```sh
@@ -779,32 +779,35 @@ Next, a key of somebody else. Whoever has a key that you trust can read what you
   - *If the app says that it can't use its file:* probably a comma is wrong. The app changes nothing until it is right.
   - For your real store, the files are in `~/.local/share/passkmp`. A key in `.gpg-identities/` in the store isn't
     trusted because it is there, so only `settings.json` counts for that.
-- [ ] Stop the friend's gpg: `GNUPGHOME=~/passkmp-test/friend gpgconf --kill gpg-agent`.
+- [x] Stop the friend's gpg: `GNUPGHOME=~/passkmp-test/friend gpgconf --kill gpg-agent`.
 
 ### D9. The package, and the end of the test
 
 The package is for Debian and Ubuntu. It installs to `/usr`, and leaves `~/.local` alone. If you don't want it, skip to
 the last three boxes.
 
-- [ ] Quit the app. Build the package, and look at what is in it. Every path but the first, `./`, starts with `./usr/`.
+- [x] Quit the app. Build the package, and look at what is in it. Every path but the first, `./`, starts with `./usr/`.
 
   ```sh
   scripts/package-deb.sh ~/passkmp-test/package
   dpkg-deb -c ~/passkmp-test/package/passkmp_*.deb | less
   ```
 
-- [ ] Install it, and start it **from the terminal, with the test's settings**:
+- [x] Install it, and start it **from the terminal, with the test's settings**:
 
   ```sh
   sudo apt install ~/passkmp-test/package/passkmp_*.deb
   source ~/passkmp-test/env && /usr/bin/passkmp
   ```
 
+  apt may end with a notice that the download was "performed unsandboxed". That is harmless. The second line starts the
+  app, so the terminal stays busy without printing anything, until the app is quit.
+
   It opens with the entries of the test, and copies one. **Don't start it from the desktop's menu yet**, as it would use
   your real setup there. But look at its icon in the menu.
-- [ ] Quit it. Keep it if you want to use it in D10 rather than `~/.local`. Otherwise run `sudo apt remove passkmp`, and
+- [x] Quit it. Keep it if you want to use it in D10 rather than `~/.local`. Otherwise run `sudo apt remove passkmp`, and
   `which passkmp` no longer prints `/usr/bin/passkmp`.
-- [ ] Look for passwords in the app's files: those that you typed, also in the draft that was never saved, and the one
+- [x] Look for passwords in the app's files: those that you typed, also in the draft that was never saved, and the one
   that was generated in D2. The first command prints that one, and the others print nothing.
 
   ```sh
@@ -814,8 +817,8 @@ the last three boxes.
   ```
 
   This doesn't see into the files where git keeps the history, as those are compressed. An automated test does.
-- [ ] Look back: is every box in D1 to D8 ticked? If not, keep `~/passkmp-test`, and don't go on to your real store.
-- [ ] If you are going to do D12 or D13, **keep `~/passkmp-test`**, as those need it on this computer. Otherwise clean
+- [x] Look back: is every box in D1 to D8 ticked? If not, keep `~/passkmp-test`, and don't go on to your real store.
+- [x] If you are going to do D12 or D13, **keep `~/passkmp-test`**, as those need it on this computer. Otherwise clean
   up as in A11. That leaves `~/passkmp-versions.sh`, which D10 needs. Close both terminals in any case.
 
 ### D10. Your real store: a backup, and one entry
