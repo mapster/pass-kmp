@@ -350,7 +350,7 @@ class CardSessionTest {
     fun `any status error from VERIFY drops the cached PIN`() = runBlocking {
         val expected = mapOf(
             0x6983 to PinBlocked,
-            0x6A80 to CardStatusError(0x6A80),
+            0x6A80 to WrongPin(3),
             0x6F00 to CardStatusError(0x6F00),
         )
         for ([sw, error] in expected) {

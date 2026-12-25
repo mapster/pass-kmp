@@ -23,6 +23,7 @@ class ObservedCardConnectorTest {
     private var closed = 0
     private val transport = object : CardTransport {
         override fun transmit(apdu: ByteArray) = ResponseApdu(apdu, 0x9000).ok()
+        override fun resetOnClose() = Unit
 
         override fun close() {
             closed++

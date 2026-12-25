@@ -13,6 +13,12 @@ interface CardTransport : AutoCloseable {
      * returns [CardUnavailable] with `REMOVED`.
      */
     fun transmit(apdu: ByteArray): Outcome<ResponseApdu, CardUnavailable>
+
+    /**
+     * Makes [close] also reset the card, which then forgets that a PIN was verified. Other programs that share the card
+     * have to start over with it.
+     */
+    fun resetOnClose()
 }
 
 /** Opens a [CardTransport] to the connected card. */

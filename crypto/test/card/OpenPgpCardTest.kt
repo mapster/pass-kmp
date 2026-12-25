@@ -20,8 +20,10 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class OpenPgpCardTest {
     private val transport = ScriptedTransport()
@@ -193,6 +195,14 @@ class OpenPgpCardTest {
     }
 
     @Test
+    fun `verifyPin maps 6A80, for a PIN that is too short, to WrongPin with the retries read from the card`() {
+        transport.expect(bytes(0x00, 0x20, 0x00, 0x82, 0x04, 0x31, 0x32, 0x33, 0x34), 0x6A80)
+        transport.expect(getDataApdu, applicationRelatedData(), 0x9000)
+        assertEquals(WrongPin(3).err(), card.verifyPin(Pin("1234".toCharArray()), PinReference.USER))
+        transport.assertExhausted()
+    }
+
+    @Test
     fun `verifyPin keeps the 6982 status when the retries can't be read`() {
         val removed = CardUnavailable(CardUnavailableReason.REMOVED).err()
         transport.expect(verify123456, 0x6982)
@@ -203,8 +213,8 @@ class OpenPgpCardTest {
 
     @Test
     fun `verifyPin maps other status words to CardStatusError`() {
-        transport.expect(verify123456, 0x6A80)
-        assertEquals(CardStatusError(0x6A80).err(), card.verifyPin(Pin("123456".toCharArray()), PinReference.USER))
+        transport.expect(verify123456, 0x6F00)
+        assertEquals(CardStatusError(0x6F00).err(), card.verifyPin(Pin("123456".toCharArray()), PinReference.USER))
     }
 
     @Test
@@ -345,17 +355,48 @@ class OpenPgpCardTest {
         assertEquals(CardStatusError(0x6982).err(), card.internalAuthenticate(bytes(0xAA)))
     }
 
+    private val forgetPin = bytes(0x00, 0x20, 0xFF, 0x82)
+    private val isVerified = bytes(0x00, 0x20, 0x00, 0x82)
+
     @Test
-    fun `lock sends VERIFY with P1 FF and no data`() {
-        transport.expect(bytes(0x00, 0x20, 0xFF, 0x82), 0x9000)
-        assertEquals(Unit.ok(), card.lock())
-        transport.assertExhausted()
+    fun `lock sends VERIFY with P1 FF and no data, and asks whether that helped`() {
+        for (locked in listOf(0x63C3, 0x6982)) {
+            transport.expect(forgetPin, 0x9000)
+            transport.expect(isVerified, locked)
+            assertEquals(Unit.ok(), card.lock())
+            transport.assertExhausted()
+        }
+        assertFalse(transport.resetsOnClose)
     }
 
     @Test
-    fun `lock on a card that doesn't know it is CardStatusError`() {
-        transport.expect(bytes(0x00, 0x20, 0xFF, 0x82), 0x6A86)
-        assertEquals(CardStatusError(0x6A86).err(), card.lock())
+    fun `a card that refuses to be locked is reset when it is closed`() {
+        transport.expect(forgetPin, 0x6A86)
+        assertEquals(Unit.ok(), card.lock())
+        transport.assertExhausted()
+        assertTrue(transport.resetsOnClose)
+    }
+
+    @Test
+    fun `a card that is still unlocked, or doesn't say, is reset when it is closed`() {
+        for (status in listOf(0x9000, 0x6700)) {
+            val transport = ScriptedTransport()
+            transport.expect(forgetPin, 0x9000)
+            transport.expect(isVerified, status)
+            assertEquals(Unit.ok(), OpenPgpCard(transport).lock())
+            transport.assertExhausted()
+            assertTrue(transport.resetsOnClose)
+        }
+    }
+
+    @Test
+    fun `losing the card while locking it is an error`() {
+        val removed = CardUnavailable(CardUnavailableReason.REMOVED).err()
+        transport.expect(forgetPin, removed)
+        assertEquals(removed, card.lock())
+        transport.expect(forgetPin, 0x9000)
+        transport.expect(isVerified, removed)
+        assertEquals(removed, card.lock())
     }
 
     @Test

@@ -64,16 +64,16 @@ class CardAccessTest {
     @Volatile
     private var opened = 0
 
-    /** What the card answers when it is to be locked, unless it is to do as it is told. */
-    private var lockStatus: Int? = null
+    /** Whether the card is lost whenever it is to be locked. */
+    private var isLostOnLock = false
     private val access = CardAccess(
         {
             opened++
             connector.open().map { transport ->
                 object : CardTransport by transport {
                     override fun transmit(apdu: ByteArray): Outcome<ResponseApdu, CardUnavailable> {
-                        val refused = lockStatus?.takeIf { apdu.contentEquals(LOCK) } ?: return transport.transmit(apdu)
-                        return ResponseApdu(ByteArray(0), refused).ok()
+                        if (!isLostOnLock || !apdu.contentEquals(LOCK)) return transport.transmit(apdu)
+                        return CardUnavailable(CardUnavailableReason.REMOVED).err()
                     }
                 }
             }
@@ -123,8 +123,9 @@ class CardAccessTest {
         val _ = next.await()
     }
 
-    /** Whether each PIN command so far was a lock, and not a PIN. */
-    private fun pinCommands() = card.transmitted.filter { it[1] == 0x20.toByte() }.map { it.contentEquals(LOCK) }
+    /** Whether each PIN command so far was a lock, and not a PIN. Leaves out those that only ask. */
+    private fun pinCommands() = card.transmitted.filter { it[1] == 0x20.toByte() && !it.contentEquals(ASK) }
+        .map { it.contentEquals(LOCK) }
 
     @Test
     fun `the PIN is asked for once and then cached`() = runBlocking {
@@ -195,6 +196,22 @@ class CardAccessTest {
         finishLocking()
         assertEquals(listOf(false, true), pinCommands())
         assertNull(access.busySince.value)
+    }
+
+    @Test
+    fun `a card that is too old to be locked is reset instead, and only then`() = runBlocking {
+        val old = SoftwareOpenPgpCard(testKey, forgetsPin = false)
+        connector.card = old
+        unlock()
+        assertEquals(0, old.resets)
+
+        finish(access.clearPin())
+        assertEquals(1, old.resets)
+
+        connector.card = card
+        unlock()
+        finish(access.clearPin())
+        assertEquals(0, card.resets)
     }
 
     @Test
@@ -321,18 +338,6 @@ class CardAccessTest {
         assertEquals(PinEntryCancelled.err(), use(cachedOnly = true).await())
     }
 
-    @Test
-    fun `a card too old to be locked is left alone`() = runBlocking {
-        lockStatus = 0x6A86
-        unlock()
-
-        access.clearPin()
-        finishLocking()
-
-        assertTrue(scope.isActive)
-        unlock()
-    }
-
     private suspend fun finish(locking: Job) {
         waitUntil { locking.isCompleted }
         locking.join()
@@ -383,13 +388,13 @@ class CardAccessTest {
     @Test
     fun `at the end, a card that couldn't be locked before is locked`() = runBlocking {
         unlock()
-        lockStatus = 0x6F00
+        isLostOnLock = true
         finish(access.clearPin())
         connector.card = null
         finish(access.clearPin())
         assertEquals(listOf(false), pinCommands())
         connector.card = card
-        lockStatus = null
+        isLostOnLock = false
 
         finish(access.clearPinAtEnd())
 
@@ -471,5 +476,6 @@ class CardAccessTest {
     private companion object {
         val testKey = TestKeys.rsa(bits = 1024)
         val LOCK: ByteArray = "0020ff82".hexToByteArray()
+        val ASK: ByteArray = "00200082".hexToByteArray()
     }
 }

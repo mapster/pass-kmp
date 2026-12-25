@@ -89,10 +89,9 @@ class CardAccess(
      * Forgets the PIN. The cached one is wiped before this returns, and one that is being entered or used now won't be
      * cached. A prompt that is showing stays.
      *
-     * The card is locked afterwards, in [scope], once the [session] is free. That is best effort: there may be no card,
-     * or one too old to be locked, which stays unlocked until it is unplugged. The returned job ends when that is over,
-     * whether or not the card was locked. Wait for it with a time limit, since a prompt can keep the session busy for as
-     * long as the user likes.
+     * The card is locked afterwards, in [scope], once the [session] is free. That is best effort, as there may be no
+     * card. The returned job ends when that is over, whether or not the card was locked. Wait for it with a time limit,
+     * since a prompt can keep the session busy for as long as the user likes.
      */
     @IgnorableReturnValue
     fun clearPin(): Job {

@@ -33,6 +33,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextDirection
@@ -51,14 +52,40 @@ internal class RestingPlace {
     private val requester = FocusRequester()
     private var isWanted by mutableStateOf(false)
 
+    /** Whether it is on the screen. Asking a requester for the focus when it isn't makes Compose print a warning. */
+    private var isAttached = false
+
     /** Returns whether it has the focus now. It hasn't when it isn't showing. */
     @IgnorableReturnValue
     fun takeFocus(): Boolean {
+        if (!isAttached) return false
         isWanted = true
         return requester.requestFocus()
     }
 
-    val modifier: Modifier = Modifier
+    /** Tells [place] when it comes and goes. */
+    private class Presence(var place: RestingPlace) : Modifier.Node() {
+        override fun onAttach() {
+            place.isAttached = true
+        }
+
+        override fun onDetach() {
+            place.isAttached = false
+        }
+    }
+
+    private data class PresenceElement(val place: RestingPlace) : ModifierNodeElement<Presence>() {
+        override fun create() = Presence(place)
+
+        override fun update(node: Presence) {
+            if (node.place === place) return
+            node.place.isAttached = false
+            node.place = place
+            place.isAttached = true
+        }
+    }
+
+    val modifier: Modifier = PresenceElement(this)
         .focusRequester(requester)
         .onFocusChanged { if (!it.isFocused) isWanted = false }
         .focusProperties { canFocus = isWanted }

@@ -90,7 +90,8 @@ class OpenPgpCard(private val transport: CardTransport) {
      * must not use a PIN KDF (see [usesPinKdf]).
      *
      * A wrong PIN is [WrongPin], whether the card answers `63Cx`, with `x` retries left, or `6982` as a YubiKey does.
-     * For `6982` the retries are read from the card; if that fails, the result is [CardStatusError], since the PIN was
+     * A YubiKey answers `6A80` to one that is too short to be a PIN. For `6982` and `6A80` the retries are read from the
+     * card, which also tells whether it cost one; if that fails, the result is [CardStatusError], since the PIN was
      * rejected all the same. `6983` is [PinBlocked].
      *
      * The UTF-8 encoding of the PIN is zeroed before returning; the caller owns and closes [pin].
@@ -106,7 +107,7 @@ class OpenPgpCard(private val transport: CardTransport) {
             return when {
                 sw == SW_OK -> Unit.ok()
                 sw and 0xFFF0 == SW_WRONG_PIN_PREFIX -> WrongPin(sw and 0x0F).err()
-                sw == SW_SECURITY_STATUS_NOT_SATISFIED ->
+                sw == SW_SECURITY_STATUS_NOT_SATISFIED || sw == SW_WRONG_DATA ->
                     info().map { WrongPin(it.userPinRetriesLeft) }.ifError { CardStatusError(sw) }.err()
                 sw == SW_PIN_BLOCKED -> PinBlocked.err()
                 else -> CardStatusError(sw).err()
@@ -119,14 +120,25 @@ class OpenPgpCard(private val transport: CardTransport) {
 
     /**
      * Makes the card forget that the user PIN was verified (VERIFY with P1=FF). It needs no PIN and costs no attempt.
-     * Older cards refuse, with a [CardStatusError].
+     *
+     * A YubiKey only knows that from firmware 5.6. So the card is asked afterwards, and unless it says that it is locked,
+     * it is reset when the transport is closed. The result is an error only when the card can't be reached.
      *
      * Closing the transport isn't enough for that. The card remembers the PIN until it is unplugged or reset, and a
      * connector may release it without a reset, as the PC/SC one does to share the card with other programs. Until
      * then any program that can reach the card can decrypt and authenticate with it, where the card doesn't ask for a
      * touch. This ends it. The PIN for signing ([PinReference.SIGN]) is separate, and isn't affected.
      */
-    fun lock(): Outcome<Unit, CardIoError> = exchangeOk(FORGET_USER_PIN).map { }
+    fun lock(): Outcome<Unit, CardIoError> {
+        val forgotten = exchange(FORGET_USER_PIN).ifError { return it.err() }.sw == SW_OK
+        if (!forgotten || !isUserPinNeeded().ifError { return it.err() }) transport.resetOnClose()
+        return Unit.ok()
+    }
+
+    /** Whether the card says that the user PIN isn't verified now (VERIFY without data). It costs no attempt. */
+    private fun isUserPinNeeded(): Outcome<Boolean, CardIoError> = exchange(ASK_USER_PIN).map {
+        it.sw and 0xFFF0 == SW_WRONG_PIN_PREFIX || it.sw == SW_SECURITY_STATUS_NOT_SATISFIED
+    }
 
     /**
      * Sends PSO:DECIPHER with [cipherDo] as the data field, as an extended-length APDU with `Le = 0000`. For RSA the
@@ -248,6 +260,7 @@ class OpenPgpCard(private val transport: CardTransport) {
 
         private const val SW_OK = 0x9000
         private const val SW_SECURITY_STATUS_NOT_SATISFIED = 0x6982
+        private const val SW_WRONG_DATA = 0x6A80
         private const val SW_FILE_NOT_FOUND = 0x6A82
         private const val SW_PIN_BLOCKED = 0x6983
         private const val SW_WRONG_PIN_PREFIX = 0x63C0
@@ -283,6 +296,9 @@ class OpenPgpCard(private val transport: CardTransport) {
         /** VERIFY with P1 = `FF`, which takes no data. */
         private val FORGET_USER_PIN: ByteArray =
             byteArrayOf(0x00, INS_VERIFY, 0xFF.toByte(), PinReference.USER.p2)
+
+        /** VERIFY without data, which only tells whether the PIN is verified. */
+        private val ASK_USER_PIN: ByteArray = byteArrayOf(0x00, INS_VERIFY, 0x00, PinReference.USER.p2)
         private val SELECT_OPENPGP: ByteArray =
             byteArrayOf(0x00, 0xA4.toByte(), 0x04, 0x00, 0x06, 0xD2.toByte(), 0x76, 0x00, 0x01, 0x24, 0x01, 0x00)
         private val GET_DATA_APPLICATION_RELATED: ByteArray = byteArrayOf(0x00, 0xCA.toByte(), 0x00, 0x6E, 0x00)
