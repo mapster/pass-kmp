@@ -25,8 +25,8 @@ import java.math.BigInteger
  * A wrong PIN is answered with `6982`, as a YubiKey does, or with `63Cx` if [wrongPinReportsRetries]. [kdfDo] is the
  * content of the KDF data object (`F9`), which is absent when null. PINs are compared unhashed whatever it says.
  *
- * A PIN under 6 bytes is answered with `6A80`, as a YubiKey does. Here that costs no attempt. Whether it does on a
- * YubiKey isn't documented, so nothing should count on it.
+ * A PIN under 6 bytes is answered with `6A80` and costs no attempt, as on a YubiKey (seen on the test YubiKey on
+ * 2026-12-25, as it isn't documented).
  */
 class SoftwareOpenPgpCard(
     val key: TestKey,
