@@ -203,9 +203,10 @@ class Browser(
      * entry is locked then, as after any failed copy. While something else goes on, this does nothing.
      */
     fun notDelivered(copy: Copied): Unit = synchronized(lock) {
+        val name = copy.entry ?: return
         if (!tasks.isIdle) return
         clear()
-        tasks.failed(Copy(copy.entry, copy.field), ClipboardBusy)
+        tasks.failed(Copy(name, copy.field), ClipboardBusy)
     }
 
     private fun canStart() = tasks.isIdle && tasks.promptElsewhere() == null

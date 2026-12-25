@@ -137,7 +137,7 @@ class SyncPanelTest {
         runComposeUiTest {
             show(sync = null, problem = NotAClone("there is no .git"))
             onNodeWithText("The store can't be synced. There is no .git.").assertIsDisplayed()
-            onNodeWithText("Passwords can still be read.").assertIsDisplayed()
+            onNodeWithText("Passwords can still be read, but entries can't be changed.").assertIsDisplayed()
             onNodeWithText("Sync now").assertDoesNotExist()
         }
     }

@@ -1,8 +1,8 @@
 package no.rosbach.pass.ui.components
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,9 +56,13 @@ internal fun ExactlyText(text: String, modifier: Modifier = Modifier, maxLines: 
     modifier = modifier,
     maxLines = maxLines,
     overflow = TextOverflow.Ellipsis,
-    style = MaterialTheme.typography.bodyMedium
-        .copy(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr),
+    style = exactStyle(),
 )
+
+/** That of [ExactlyText]. */
+@Composable
+internal fun exactStyle(): TextStyle = MaterialTheme.typography.bodyMedium
+    .copy(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr)
 
 /** Buttons side by side, or below each other when there is no room for that. */
 @Composable

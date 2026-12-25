@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,8 +26,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.map
 import no.rosbach.pass.app.browse.Browser
 import no.rosbach.pass.app.browse.BrowserState
+import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.copy.EntryField
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.text.ExactText
@@ -33,6 +37,8 @@ import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.forExactDisplay
 import no.rosbach.pass.app.text.message
 import no.rosbach.pass.core.Entry
+import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.ui.components.Buttons
 import no.rosbach.pass.ui.components.CardHint
 import no.rosbach.pass.ui.components.CardWorking
@@ -43,11 +49,13 @@ import no.rosbach.pass.ui.components.PinGuard
 import no.rosbach.pass.ui.components.RestingPlace
 import no.rosbach.pass.ui.components.ScrollArea
 
-/** The entry that is selected in [browser], whose state is [state]. [isEmpty] is whether the store has no entries. */
+/** The entry that is selected in the browser of [model], whose state is [state]. [onEdit] is for an unlocked one. */
 @Composable
-internal fun EntryDetails(state: BrowserState, isEmpty: Boolean, browser: Browser, guard: PinGuard) {
+internal fun EntryDetails(state: BrowserState, model: MainModel, guard: PinGuard, onEdit: () -> Unit) {
+    val browser = model.browser
     val name = state.selected
     if (name == null) {
+        val isEmpty = model.listing.collectAsState().value.names.isEmpty()
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             NoteText(if (isEmpty) "There are no entries in this store." else "Choose an entry to see it here.")
         }
@@ -55,35 +63,61 @@ internal fun EntryDetails(state: BrowserState, isEmpty: Boolean, browser: Browse
     }
     // By the title, so that Tab goes on from there.
     val place = remember { RestingPlace() }
-    ScrollArea(Modifier.fillMaxSize()) {
-        Text(
-            text = name.path.forDisplay(),
-            modifier = place.modifier.semantics { heading() },
-            style = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Ltr),
-        )
-        val entry = state.entry
-        if (entry != null) {
-            LaunchedEffect(entry) { guard.rest(place) }
-            UnlockedEntry(entry) { browser.copy(it) }
-            return@ScrollArea
+    val change by browser.changing.collectAsState()
+    Column(Modifier.fillMaxSize()) {
+        change?.let { ChangeQuestion(it, browser, guard) }
+        ScrollArea(Modifier.weight(1f)) { SelectedEntry(name, state, model, guard, place, onEdit) }
+    }
+    val isAsking = change != null
+    var wasAsking by remember { mutableStateOf(false) }
+    LaunchedEffect(isAsking) {
+        // Tab went on from the question.
+        if (wasAsking && !isAsking && guard.takesTyping) guard.rest(place)
+        wasAsking = isAsking
+    }
+}
+
+@Composable
+private fun SelectedEntry(
+    name: EntryName,
+    state: BrowserState,
+    model: MainModel,
+    guard: PinGuard,
+    place: RestingPlace,
+    onEdit: () -> Unit,
+) {
+    val browser = model.browser
+    Text(
+        text = name.path.forDisplay(),
+        modifier = place.modifier.semantics { heading() },
+        style = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Ltr),
+    )
+    val entry = state.entry
+    if (entry != null) {
+        LaunchedEffect(entry) { guard.rest(place) }
+        UnlockedEntry(entry) { browser.copy(it) }
+    } else when (val phase = state.phase) {
+        is QuickPhase.WaitingForCard -> Waiting(browser) { CardHint(phase.reason) }
+        is QuickPhase.Working -> Waiting(browser) { CardWorking(phase.since) }
+        is QuickPhase.Pin, is QuickPhase.Failed, QuickPhase.Searching -> {
+            if (phase is QuickPhase.Failed) ErrorText(phase.error.message())
+            LockedEntry(
+                onUnlock = {
+                    guard.rest(place)
+                    browser.unlock()
+                },
+                onCopy = {
+                    guard.rest(place)
+                    browser.copy(it)
+                },
+            )
         }
-        when (val phase = state.phase) {
-            is QuickPhase.WaitingForCard -> Waiting(browser) { CardHint(phase.reason) }
-            is QuickPhase.Working -> Waiting(browser) { CardWorking(phase.since) }
-            is QuickPhase.Pin, is QuickPhase.Failed, QuickPhase.Searching -> {
-                if (phase is QuickPhase.Failed) ErrorText(phase.error.message())
-                LockedEntry(
-                    onUnlock = {
-                        guard.rest(place)
-                        browser.unlock()
-                    },
-                    onCopy = {
-                        guard.rest(place)
-                        browser.copy(it)
-                    },
-                )
-            }
-        }
+    }
+    HorizontalDivider()
+    Buttons {
+        if (entry != null) OutlinedButton(onEdit, enabled = model.canChange) { Text("Edit") }
+        TextButton(browser::askRename, enabled = model.canChange) { Text("Rename") }
+        TextButton(browser::askDelete, enabled = model.canChange) { Text("Delete") }
     }
 }
 

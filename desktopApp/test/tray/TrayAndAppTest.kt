@@ -151,7 +151,7 @@ class TrayAndAppTest {
         onUi { main.onOpened(hasFocus = false) }
         selectInMain().copy(EntryField.PASSWORD)
         enterPin()
-        until("it waits for the focus") { main.waiting?.path == ENTRY }
+        until("it waits for the focus") { main.waiting?.entry?.path == ENTRY }
         return main
     }
 
@@ -180,7 +180,7 @@ class TrayAndAppTest {
         Thread.sleep(300)
 
         assertEquals(emptyList(), copies)
-        assertEquals(ENTRY, main.waiting?.path)
+        assertEquals(ENTRY, main.waiting?.entry?.path)
         onUi { main.onFocusGained() }
         until("it is told about") { copies.size == 1 }
     }

@@ -3,22 +3,21 @@ package no.rosbach.pass
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import no.rosbach.pass.app.browse.Browser
+import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.copy.Copied
-import no.rosbach.pass.core.EntryName
 
 /**
- * What is copied in the main window, which shows [browser]. With [handOver], other programs get it only when the window
- * has the focus, so when that is elsewhere at the end of a copy, the window shows [waiting] until it is back. Without
- * one, they have it at once. [onDelivered] is called when they do. Everything here is for the UI thread.
+ * What is copied in the main window, from the entry or the draft in [main]. With [handOver], other programs get it only
+ * when the window has the focus, so when that is elsewhere at the end of a copy, the window shows [waiting] until it is
+ * back. Without one, they have it at once. [onDelivered] is called when they do. Everything here is for the UI thread.
  */
 internal class MainCopies(
-    private val browser: Browser,
+    private val main: MainModel,
     private val handOver: HandOver?,
     private val onDelivered: (Copied) -> Unit,
 ) : HandOver.Window {
-    /** The entry that something was copied from, which other programs only get when the window has the focus again. */
-    var waiting: EntryName? by mutableStateOf(null)
+    /** What was copied, but other programs only get when the window has the focus again. */
+    var waiting: Copied? by mutableStateOf(null)
         private set
 
     /** What was copied, until other programs have it. */
@@ -36,7 +35,7 @@ internal class MainCopies(
             // Closed just now, so nobody can click it.
             !isOpen -> forget()
             hasFocus -> handOver.finishSoon(this)
-            else -> waiting = copy.entry
+            else -> waiting = copy
         }
     }
 
@@ -62,7 +61,7 @@ internal class MainCopies(
     fun onFocusLost() {
         hasFocus = false
         handOver?.pause(this)
-        waiting = copied?.entry
+        waiting = copied
     }
 
     override fun onDelivered() {
@@ -74,7 +73,7 @@ internal class MainCopies(
     override fun onFailed() {
         val copy = checkNotNull(copied)
         forget()
-        browser.notDelivered(copy)
+        main.notDelivered(copy)
     }
 
     override fun onEnded() = forget()

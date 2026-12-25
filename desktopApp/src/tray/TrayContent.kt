@@ -71,10 +71,11 @@ private val SyncError.needsUser: Boolean
         -> false
     }
 
-/** For any field of [entry]. */
-internal fun copiedNotice(entry: EntryName, secondsLeft: Long): Notice {
+/** For any field of [entry], or without one, for the password of a new entry that has no name yet. */
+internal fun copiedNotice(entry: EntryName?, secondsLeft: Long): Notice {
     val seconds = if (secondsLeft == 1L) "1 second" else "$secondsLeft seconds"
-    return Notice(NoticeKind.COPIED, "Copied ${entry.path.forDisplay()}", "Clears in $seconds", isBrief = true)
+    val what = entry?.path?.forDisplay() ?: "the new password"
+    return Notice(NoticeKind.COPIED, "Copied $what", "Clears in $seconds", isBrief = true)
 }
 
 /** Decides when there is something new to tell. For one run of the app, and one thread at a time. */

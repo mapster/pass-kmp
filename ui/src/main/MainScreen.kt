@@ -1,5 +1,6 @@
 package no.rosbach.pass.ui.main
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,74 +15,225 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.map
 import no.rosbach.pass.app.browse.MainModel
+import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.edit.EditorPhase
+import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
-import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.app.text.recordedMessage
+import no.rosbach.pass.core.errors.GitIoFailure
+import no.rosbach.pass.core.search.profile
 import no.rosbach.pass.ui.components.NoteText
 import no.rosbach.pass.ui.components.PinOverlay
 import no.rosbach.pass.ui.components.ScrollArea
+import no.rosbach.pass.ui.components.isShortcut
 import no.rosbach.pass.ui.components.now
+import no.rosbach.pass.ui.edit.DraftFields
+import no.rosbach.pass.ui.edit.EditActions
+import no.rosbach.pass.ui.edit.EditScreen
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The entries on the left, and on the right the selected one, or the settings, with the sync below it. Esc goes back
- * from what is going on, and then from the settings. For [waitingCopy], see `AppScreen`. [onQuit] ends the app.
+ * The entries on the left, and on the right the selected one, the form for the draft, or the settings, with the sync
+ * below it. Esc goes back from what is going on, then from a question, the form and the settings.
+ *
+ * For [waitingCopy], see `AppScreen`. [onQuit] ends the app. While [isQuitWanted], it is called if there is no changed
+ * draft, or when the user has discarded that. Otherwise [onStay] is.
  */
 @Composable
-internal fun MainScreen(model: MainModel, waitingCopy: EntryName? = null, onQuit: () -> Unit) {
+internal fun MainScreen(
+    model: MainModel,
+    waitingCopy: Copied? = null,
+    isQuitWanted: Boolean = false,
+    onStay: () -> Unit = {},
+    onQuit: () -> Unit,
+) {
     val browser = model.browser
+    val editor = model.editor
     var isSettingsShown by remember { mutableStateOf(false) }
+    val draft by editor.state.collectAsState()
+    val fields = draft?.let { begun -> remember(begun.draftNumber) { DraftFields(editor, begun) } }
+    if (fields != null) DisposableEffect(fields) { onDispose { fields.leave() } }
+
+    /** What to do once the draft is gone. While there is one, the user is asked about it, or it is being saved. */
+    var leaving by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    /**
+     * Does [then], which puts something else in the place of the form. When that has changes, the user is asked first.
+     * When it is being saved, that is waited for. Everything that takes the place of the form goes through here.
+     */
+    fun leaveForm(then: () -> Unit) {
+        fields?.push()
+        val state = editor.state.value
+        if (state != null && (state.isDirty || state.phase == EditorPhase.Saving)) {
+            leaving = then
+            return
+        }
+        leaving = null
+        editor.discard()
+        then()
+    }
+
+    /** As the user does it. It takes the place of quitting, if that was asked about. */
+    fun goTo(then: () -> Unit) {
+        onStay()
+        leaveForm(then)
+    }
+
+    fun create() = goTo {
+        isSettingsShown = false
+        // An entry that isn't shown shouldn't stay open.
+        browser.hide()
+        val _ = editor.create(browser.state.value.profile)
+    }
+
+    val actions = remember(model, onStay, fields) {
+        object : EditActions {
+            override fun save() {
+                fields?.push()
+                editor.save()
+            }
+
+            override fun cancel() = goTo {}
+
+            override fun keepEditing() {
+                leaving = null
+                onStay()
+            }
+
+            override fun discard() {
+                val then = leaving
+                leaving = null
+                editor.discard()
+                then?.invoke()
+            }
+        }
+    }
 
     fun back(): Boolean {
-        if (browser.back()) return true
-        return isSettingsShown.also { isSettingsShown = false }
+        val phase = draft?.phase
+        when {
+            browser.back() -> {}
+            // It can't be stopped.
+            phase == EditorPhase.Saving -> {}
+            draft != null && leaving != null -> actions.keepEditing()
+            phase != null && phase != EditorPhase.Editing -> editor.dismiss()
+            draft != null -> actions.cancel()
+            browser.changing.value != null -> browser.cancelChange()
+            else -> return isSettingsShown.also { isSettingsShown = false }
+        }
+        return true
+    }
+
+    fun onKey(event: KeyEvent): Boolean {
+        // Not while a PIN is typed, or may be asked for.
+        if (browser.state.value.phase.let { it != QuickPhase.Searching && it !is QuickPhase.Failed }) return false
+        when {
+            event.isShortcut(Key.N) -> if (model.canChange) create()
+            event.isShortcut(Key.S) -> if (leaving == null) actions.save()
+            else -> return false
+        }
+        return true
+    }
+
+    LaunchedEffect(isQuitWanted) { if (isQuitWanted) leaveForm(onQuit) }
+    LaunchedEffect(editor) {
+        editor.saved.collect { name ->
+            val then = leaving
+            leaving = null
+            // The files may not have it yet.
+            if (then != null) then() else if (name in model.listing.value.names) browser.select(name)
+        }
     }
 
     val phases = remember(browser) { browser.state.map { it.phase } }
-    PinOverlay(phases, { browser.state.value.phase }, ::back) { guard ->
-        val state by browser.state.collectAsState()
-        Row(Modifier.fillMaxSize()) {
-            EntryPane(
-                state = state,
-                profiles = model.profiles.collectAsState().value,
-                onSearch = browser::search,
-                onProfile = browser::showProfile,
-                onSelect = {
-                    isSettingsShown = false
-                    browser.select(it)
-                },
-                guard = guard,
-                modifier = Modifier.width(270.dp).fillMaxHeight(),
-                isSettingsShown = isSettingsShown,
-                onSettings = {
-                    // An entry that isn't shown shouldn't stay open.
-                    browser.hide()
-                    isSettingsShown = !isSettingsShown
-                },
-            )
-            VerticalDivider()
-            Column(Modifier.weight(1f).fillMaxHeight()) {
-                KeyWarnings(model.keyWarnings.collectAsState().value)
-                Column(Modifier.weight(1f).fillMaxWidth()) {
-                    if (isSettingsShown) SettingsPanel(model, guard, onQuit)
-                    else EntryDetails(state, model.listing.collectAsState().value.names.isEmpty(), browser, guard)
+    Box(Modifier.onPreviewKeyEvent(::onKey)) {
+        PinOverlay(phases, { browser.state.value.phase }, ::back) { guard ->
+            val state by browser.state.collectAsState()
+            Row(Modifier.fillMaxSize()) {
+                EntryPane(
+                    state = state,
+                    profiles = model.profiles.collectAsState().value,
+                    onSearch = browser::search,
+                    onProfile = browser::showProfile,
+                    onSelect = { name ->
+                        if (draft == null || draft?.editing != name) goTo {
+                            isSettingsShown = false
+                            browser.select(name)
+                        }
+                    },
+                    guard = guard,
+                    modifier = Modifier.width(270.dp).fillMaxHeight(),
+                    isSettingsShown = isSettingsShown,
+                    onSettings = {
+                        goTo {
+                            // An entry that isn't shown shouldn't stay open.
+                            browser.hide()
+                            isSettingsShown = !isSettingsShown
+                        }
+                    },
+                    onCreate = ::create.takeIf { model.canChange },
+                )
+                VerticalDivider()
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    KeyWarnings(model.keyWarnings.collectAsState().value)
+                    Column(Modifier.weight(1f).fillMaxWidth()) {
+                        val edited = draft
+                        when {
+                            isSettingsShown -> SettingsPanel(model, guard, onQuit)
+                            edited != null && fields != null -> key(edited.draftNumber) {
+                                EditScreen(model, edited, fields, leaving != null, actions, guard)
+                            }
+                            else -> EntryDetails(state, model, guard, onEdit = { goTo { model.edit() } })
+                        }
+                    }
+                    ChangeNote(model.changeNote.collectAsState().value)
+                    ClipboardNote(model.clipboard, waitingCopy)
+                    HorizontalDivider()
+                    SyncPanel(model, guard)
                 }
-                ClipboardNote(model.clipboard, waitingCopy)
-                HorizontalDivider()
-                SyncPanel(model, guard)
             }
         }
+    }
+}
+
+/** Edits the entry that is unlocked, if one is. */
+private fun MainModel.edit() {
+    val [name, opened] = browser.takeForEditing() ?: return
+    val _ = editor.edit(opened, name)
+}
+
+/** Tells that the last change is saved, although the files don't have it yet. That is no error, nor shown as one. */
+@Composable
+private fun ChangeNote(failure: GitIoFailure?) {
+    if (failure == null) return
+    HorizontalDivider()
+    ScrollArea(Modifier.heightIn(max = 96.dp), PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(
+            text = failure.recordedMessage(),
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }
 
@@ -104,7 +256,7 @@ internal fun KeyWarnings(warnings: List<KeyWarning>) {
 
 /** Tells that something was copied, until that is gone, or what it still takes for other programs to get it. */
 @Composable
-private fun ClipboardNote(clipboard: SecretClipboard, waiting: EntryName?) {
+private fun ClipboardNote(clipboard: SecretClipboard, waiting: Copied?) {
     val clearsAt = clipboard.clearsAt.collectAsState().value ?: return
     val isHandedOver by clipboard.isHandedOver.collectAsState()
     val text = when {
@@ -112,7 +264,10 @@ private fun ClipboardNote(clipboard: SecretClipboard, waiting: EntryName?) {
             val left = (clearsAt - now(1.seconds)).inWholeSeconds.coerceAtLeast(0)
             "Copied. Cleared from the clipboard in $left s."
         }
-        waiting != null -> "Ready to copy from ${waiting.path.forDisplay()}. Click this window to finish."
+        waiting != null -> {
+            val from = waiting.entry?.let { "from ${it.path.forDisplay()}" } ?: "the new password"
+            "Ready to copy $from. Click this window to finish."
+        }
         else -> return
     }
     NoteText(text, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))

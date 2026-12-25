@@ -9,6 +9,7 @@ import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.ipc.Command
+import no.rosbach.pass.tray.TrayAction
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
@@ -144,6 +145,40 @@ class DesktopAppTest {
 
         assertNull(clipboard.text)
         assertFalse(desktop.app.card.pinCached.value)
+    }
+
+    @Test
+    fun `quitting from the tray opens the main window when there is a draft, and else just quits`() {
+        lateinit var choose: (TrayAction) -> Unit
+        app.setUp(listOf("personal/example.com"))
+        val desktop = app.start(createTray = { onAction -> null.also { choose = onAction } })
+        until("the app is ready") { desktop.state is AppState.Ready }
+        val editor = checkNotNull(desktop.main).editor
+        assertTrue(editor.create("personal"))
+        editor.change { it.copy(login = "me") }
+
+        choose(TrayAction.QUIT)
+
+        until("the main window is open") { desktop.isMainOpen }
+        assertTrue(desktop.isQuitWanted)
+        assertFalse(desktop.isQuitting)
+        java.awt.EventQueue.invokeAndWait { desktop.closeMain() }
+        assertFalse(desktop.isQuitWanted, "that is no yes")
+        editor.discard()
+        choose(TrayAction.QUIT)
+        until("it quits") { desktop.isQuitting }
+    }
+
+    @Test
+    fun `closing wipes the draft`() {
+        val desktop = startReady()
+        val editor = checkNotNull(desktop.main).editor
+        assertTrue(editor.create("personal"))
+
+        assertTrue(desktop.close())
+
+        assertNull(editor.state.value)
+        assertFalse(editor.create(null))
     }
 
     @Test

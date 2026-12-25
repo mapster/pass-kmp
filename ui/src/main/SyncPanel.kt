@@ -57,7 +57,11 @@ internal fun SyncPanel(model: MainModel, guard: PinGuard) {
     val isSyncing by model.isSyncing.collectAsState()
     val error by model.syncError.collectAsState()
     val since by model.cardBusySince.collectAsState()
-    SyncPanel(model.syncState?.collectAsState()?.value, model.syncProblem, error, isSyncing, since, actions, place)
+    val changeNote by model.changeNote.collectAsState()
+    val sync = model.syncState?.collectAsState()?.value
+    // What also keeps the files from getting the last change is told there: that the change is saved.
+    val shown = if (sync?.lastError != null && sync.lastError == changeNote) sync.copy(lastError = null) else sync
+    SyncPanel(shown, model.syncProblem, error, isSyncing, since, actions, place)
 }
 
 /**
@@ -76,7 +80,7 @@ internal fun SyncPanel(
 ) = ScrollArea(Modifier.heightIn(max = 230.dp), PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
     if (problem != null) {
         ErrorText(problem.message(), place.modifier)
-        PlainText("Passwords can still be read.")
+        PlainText("Passwords can still be read, but entries can't be changed.")
     }
     if (sync == null) return@ScrollArea
     val isBusy = isSyncing || sync.running

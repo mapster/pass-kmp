@@ -7,6 +7,7 @@ import no.rosbach.pass.app.copy.EntryField
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.PinEntryCancelled
+import no.rosbach.pass.core.generator.GeneratorOptions
 import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.ipc.Command
 import org.junit.jupiter.api.AfterEach
@@ -94,6 +95,24 @@ class AwayTest {
         assertEquals("", system.text())
         assertNull(browser.state.value.entry)
         assertFalse(card.pinCached.value)
+        assertNothingLeft()
+    }
+
+    @Test
+    fun `a draft stays, with its password hidden`() {
+        start()
+        val editor = checkNotNull(desktop.main).editor
+        assertTrue(editor.create(null))
+        editor.generate(GeneratorOptions())
+        val password = editor.password().concatToString()
+        checkNotNull(desktop.main).copyDraftPassword()
+        assertEquals(password, system.text())
+        assertTrue(checkNotNull(editor.state.value).isPasswordShown)
+
+        desktop.onAway()
+
+        assertFalse(checkNotNull(editor.state.value).isPasswordShown)
+        assertEquals(password, editor.password().concatToString())
         assertNothingLeft()
     }
 

@@ -8,6 +8,7 @@ import no.rosbach.pass.ipc.SingleInstance
 import no.rosbach.pass.ipc.sendCommand
 import no.rosbach.pass.tray.createTray
 import org.slf4j.LoggerFactory
+import java.awt.Desktop
 import java.io.IOException
 import java.nio.file.Path
 import kotlin.concurrent.thread
@@ -87,10 +88,23 @@ private fun run(instance: SingleInstance, paths: AppPaths, socket: Path, command
             val _ = desktop.closeInHurry()
         },
     )
+    handleSystemQuit(desktop)
     if (command != null) desktop.handle(command)
     application(exitProcessOnExit = false) { DesktopWindows(desktop) }
     // When it isn't done, the lock goes with the process, and until then no other app can use the store.
     if (desktop.close()) instance.close()
+}
+
+/** On macOS, Quit in the menu of the app, which has ⌘Q, comes from the system, and would end the process at once. */
+private fun handleSystemQuit(desktop: DesktopApp) {
+    if (Os.current != Os.MAC || !Desktop.isDesktopSupported()) return
+    val system = Desktop.getDesktop()
+    if (!system.isSupported(Desktop.Action.APP_QUIT_HANDLER)) return
+    system.setQuitHandler { _, response ->
+        // It ends in its own way, or asks first.
+        response.cancelQuit()
+        desktop.askToQuit()
+    }
 }
 
 /** Ends the process after [time], whatever hangs. */

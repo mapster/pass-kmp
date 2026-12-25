@@ -1,6 +1,7 @@
 package no.rosbach.pass.app.browse
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -9,12 +10,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.UsageFile
 import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.FakeClipboard
 import no.rosbach.pass.app.copy.SecretClipboard
@@ -29,6 +32,7 @@ import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
+import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.core.errors.NoMatchingKey
 import no.rosbach.pass.core.errors.NotAClone
 import no.rosbach.pass.core.errors.UnknownHostKey
@@ -51,6 +55,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.path.deleteExisting
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -74,6 +79,7 @@ class MainModelTest {
     private lateinit var card: CardAccess
     private lateinit var settings: SettingsFile
     private lateinit var model: MainModel
+    private val clipboard = FakeClipboard()
 
     /** Waits for what goes on, as the store must not be in use when it closes, nor the directory when it is deleted. */
     @AfterEach
@@ -109,7 +115,7 @@ class MainModelTest {
         val knownHosts = KnownHosts(paths.knownHosts)
         if (trusted) knownHosts.trust(server.hostKey("ssh-ed25519")).throwIfError()
         val store = StoreSession.open(paths, settings, card, knownHosts).throwIfError().also { open += it }
-        val clipboard = SecretClipboard(FakeClipboard(), settings.current, scope)
+        val clipboard = SecretClipboard(clipboard, settings.current, scope)
         val copier = EntryCopier(store, card, clipboard, UsageFile(paths), scope)
         val sync = StoreSync(store, card, settings, knownHosts)
         val browser = Browser(store, sync, copier, card, scope)
@@ -256,6 +262,53 @@ class MainModelTest {
         assertTrue(model.canChange)
         assertNull(model.changeNote.value)
         assertTrue(model.editor.create("personal"))
+    }
+
+    @Test
+    fun `the password of a draft is copied before it is saved, with or without a name`() = runBlocking {
+        start()
+        val copies = CopyOnWriteArrayList<Copied>()
+        val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) { model.draftCopied.collect { copies += it } }
+        model.copyDraftPassword()
+        assertTrue(model.editor.create("personal"))
+        model.copyDraftPassword()
+        assertNull(clipboard.text)
+
+        model.editor.typePassword("new password".toCharArray(), checkNotNull(model.editor.state.value).passwordNumber)
+        model.copyDraftPassword()
+        assertEquals("new password", clipboard.text)
+        assertEquals(true, clipboard.secret)
+        assertTrue(clipboard.given.single().all { it == '\u0000' })
+        model.editor.change { it.copy(name = "personal/new") }
+        model.copyDraftPassword()
+        withTimeout(5.seconds) { while (copies.size < 2) delay(2) }
+        assertEquals(listOf(null, "personal/new"), copies.map { it.entry?.path })
+    }
+
+    @Test
+    fun `a copy from the draft that fails says so until the next one, or the next draft`() = runBlocking {
+        start()
+        val copies = CopyOnWriteArrayList<Copied>()
+        val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) { model.draftCopied.collect { copies += it } }
+        suspend fun begin() {
+            assertTrue(model.editor.create(null))
+            model.editor.typePassword(charArrayOf('a'), checkNotNull(model.editor.state.value).passwordNumber)
+        }
+        begin()
+        clipboard.busy = true
+        model.copyDraftPassword()
+        assertEquals(ClipboardBusy, model.draftCopyError.value)
+        clipboard.busy = false
+        model.copyDraftPassword()
+        assertNull(model.draftCopyError.value)
+
+        withTimeout(5.seconds) { while (copies.isEmpty()) delay(2) }
+        model.notDelivered(copies.single())
+        assertEquals(ClipboardBusy, model.draftCopyError.value)
+        assertEquals(QuickPhase.Searching, model.browser.state.value.phase)
+
+        model.editor.discard()
+        withTimeout(5.seconds) { while (model.draftCopyError.value != null) delay(2) }
     }
 
     @Test

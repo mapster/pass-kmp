@@ -55,6 +55,9 @@ class Entry private constructor(
      */
     val isPasswordExact: Boolean get() = rawPassword == null
 
+    /** Whether the line of [lines] at [index] is UTF-8. When not, an edit of it loses the bytes that aren't text. */
+    fun isLineExact(index: Int): Boolean = lines[index].encodeToByteArray().contentEquals(raw[index].content)
+
     /**
      * The trimmed value of the first `key: value` line whose key matches [key] case-insensitively, or `null`. The value
      * is a `String`, which can't be wiped; see "String exposure" above.

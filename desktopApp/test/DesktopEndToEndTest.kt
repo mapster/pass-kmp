@@ -140,8 +140,8 @@ class DesktopEndToEndTest {
         awaitSearch()
 
         // The settings: 5 seconds for the clipboard, and the PIN from the setup is forgotten.
-        // Past the two profiles and the list.
-        andDraw("the settings are open", { true }) { press(tabs = 4) }
+        // Past the two profiles, the list and New entry.
+        andDraw("the settings are open", { true }) { press(tabs = 5) }
         // Past the panel itself, which scrolls, and the time for the PIN.
         repeat(3) { key("Tab") }
         val settings = app.desktop.app.settings.current

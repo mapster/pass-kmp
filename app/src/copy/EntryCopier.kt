@@ -34,8 +34,11 @@ import kotlin.time.Duration.Companion.milliseconds
 
 enum class EntryField { PASSWORD, LOGIN, URL }
 
-/** That [field] of [entry] was copied. [number] is that of the copy, see [SecretClipboard.copy]. */
-data class Copied(val entry: EntryName, val field: EntryField, val number: Int)
+/**
+ * That [field] of [entry] was copied, which is null for a new one that has no name yet. [number] is that of the copy,
+ * see [SecretClipboard.copy].
+ */
+data class Copied(val entry: EntryName?, val field: EntryField, val number: Int)
 
 /**
  * Copies from the entries of [store] to [clipboard]. Uses are counted in [scope], in the background, so nobody waits

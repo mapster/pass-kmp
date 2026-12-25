@@ -206,6 +206,9 @@ class EntryEditingTest {
         assertTrue(parse("p\u00C3\u00A6w").isPasswordExact)
         assertTrue(parse("\u00EF\u00BF\u00BD").isPasswordExact, "U+FFFD itself is UTF-8")
         assertTrue(parse("").isPasswordExact)
+
+        val lines = parse("pw\n\u00FF\ntext\n\u00EF\u00BF\u00BD\n")
+        assertEquals(listOf(false, true, true), lines.lines.indices.map { lines.isLineExact(it) })
     }
 
     @Test

@@ -15,10 +15,10 @@ private val source = object : Component() {}
 
 /**
  * Types [text] as a window does, where a line break is Enter. `pressKey` sends the key, but not the character, so a
- * field gets nothing from it. All of it comes at once: the UI does nothing in between.
+ * field gets nothing from it. All of it comes at once: the UI does nothing in between. Ctrl and [thenCtrl] come last.
  */
 @OptIn(ExperimentalTestApi::class, InternalComposeUiApi::class)
-internal fun ComposeUiTest.typeText(text: String) {
+internal fun ComposeUiTest.typeText(text: String, thenCtrl: Key? = null) {
     val root = onRoot().fetchSemanticsNode().root as RootForTest
     runOnUiThread {
         for (char in text) {
@@ -32,6 +32,9 @@ internal fun ComposeUiTest.typeText(text: String) {
                 val native = AwtKeyEvent(source, id, 0, 0, code, char)
                 val _ = root.sendKeyEvent(KeyEvent(Key(code), type, char.code, nativeEvent = native))
             }
+        }
+        if (thenCtrl != null) {
+            val _ = root.sendKeyEvent(KeyEvent(thenCtrl, KeyEventType.KeyDown, isCtrlPressed = true))
         }
     }
 }

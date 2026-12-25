@@ -1,13 +1,15 @@
 package no.rosbach.pass.app.browse
 
-import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -16,25 +18,31 @@ import kotlinx.coroutines.withContext
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.copy.Copied
+import no.rosbach.pass.app.copy.EntryField
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.edit.EntryEditor
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
+import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.StoreListing
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.AppFileUnusable
+import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.OpenError
 import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.errors.UnknownHostKey
 import no.rosbach.pass.core.errors.UseCardError
+import no.rosbach.pass.core.fromInput
 import no.rosbach.pass.core.generator.PasswordGenerator
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.core.sync.SyncState
+import kotlin.time.Instant
 
 /**
  * What the main window works with while the app is ready. It outlives the window: a sync goes on when that is closed.
@@ -80,6 +88,21 @@ class MainModel(
     /** A new entry, or a change to one. The draft in it outlives the window too. */
     val editor: EntryEditor = EntryEditor(store, sync, settingsFile, scope, PasswordGenerator())
 
+    // Never full, as in the browser.
+    private val mutableDraftCopied = MutableSharedFlow<Copied>(extraBufferCapacity = Int.MAX_VALUE)
+
+    /** Emits when the password of the draft was copied. */
+    val draftCopied: SharedFlow<Copied> = mutableDraftCopied.asSharedFlow()
+
+    private val mutableDraftCopyError = MutableStateFlow<ClipboardBusy?>(null)
+
+    /** Why the password of this draft couldn't be copied the last time, or null. */
+    val draftCopyError: StateFlow<ClipboardBusy?> = mutableDraftCopyError.asStateFlow()
+
+    /** Of the last copy from the draft. */
+    @Volatile
+    private var draftCopy: Copied? = null
+
     /** Whether entries can be made, edited, renamed and deleted. When not, [syncProblem] says why. */
     val canChange: Boolean get() = store.sync != null
 
@@ -91,6 +114,34 @@ class MainModel(
             // It is outdated when there is another sync, such as one in the background.
             syncState?.map { it.running }?.distinctUntilChanged()?.collect { if (it) mutableSyncError.value = null }
         }
+        scope.launch {
+            editor.state.map { it?.draftNumber }.distinctUntilChanged().collect { mutableDraftCopyError.value = null }
+        }
+    }
+
+    /** Copies the password of the draft, as a site may want it before it is saved. Without one, it does nothing. */
+    fun copyDraftPassword() {
+        val state = editor.state.value ?: return
+        val password = editor.password()
+        val number = try {
+            if (password.isEmpty()) return
+            clipboard.copy(password, secret = true).ifError { error ->
+                mutableDraftCopyError.value = error
+                return
+            }
+        } finally {
+            password.fill('\u0000')
+        }
+        mutableDraftCopyError.value = null
+        val name = state.editing ?: (EntryName.fromInput(state.draft.name, emptyList()) as? Outcome.Ok)?.value
+        val copy = Copied(name, EntryField.PASSWORD, number)
+        draftCopy = copy
+        check(mutableDraftCopied.tryEmit(copy))
+    }
+
+    /** As [Browser.notDelivered], for a copy from the entry or from the draft. */
+    fun notDelivered(copy: Copied) {
+        if (copy == draftCopy) mutableDraftCopyError.value = ClipboardBusy else browser.notDelivered(copy)
     }
 
     /**

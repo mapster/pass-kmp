@@ -4,6 +4,8 @@ import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.store.KeyWarning
+import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.ExpiredRecipient
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.errors.*
@@ -23,6 +25,8 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
@@ -265,6 +269,33 @@ class MessagesTest {
             val error = assertIs<Outcome.Err<AppFileUnusable>>(settings.update(change)).error
             assertContains(error.message(), ". The setting $name ")
         }
+    }
+
+    @Test
+    fun `the question about expired keys names each of them, and says how to renew them`() {
+        val first = ExpiredRecipient("a@example.invalid", "AAAA", Instant.parse("2026-01-02T12:00:00Z"))
+        val second = ExpiredRecipient("b\u202E", "BBBB", Instant.parse("2026-03-04T12:00:00Z"))
+        assertEquals(
+            "The encryption key of a@example.invalid expired on 2026-01-02. Encrypt to the expired key anyway? The app " +
+                "doesn't ask again until it is restarted.",
+            listOf(first).question(ZoneOffset.UTC),
+        )
+        assertEquals(
+            "The encryption key of a@example.invalid expired on 2026-01-02. The encryption key of b\uFFFD expired on " +
+                "2026-03-04. Encrypt to the expired keys anyway? The app doesn't ask again until it is restarted.",
+            listOf(first, second).question(ZoneOffset.UTC),
+        )
+        assertContains(listOf(first).renewHint(), "Renew it")
+        assertContains(listOf(first, second).renewHint(), "Renew them")
+    }
+
+    @Test
+    fun `a name that some devices can't have gets a warning`() {
+        assertContains(
+            assertNotNull(EntryName.parse("work/a:b").throwIfError().portabilityWarning()),
+            "Windows doesn't allow ':' in a name.",
+        )
+        assertNull(EntryName.parse("work/a").throwIfError().portabilityWarning())
     }
 
     @Test

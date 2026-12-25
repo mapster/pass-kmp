@@ -25,7 +25,6 @@ import no.rosbach.pass.core.EntryVersion
 import no.rosbach.pass.core.ExpiredRecipient
 import no.rosbach.pass.core.OpenedEntry
 import no.rosbach.pass.core.Outcome
-import no.rosbach.pass.core.PassService
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.EditorError
 import no.rosbach.pass.core.errors.EntryChanged
@@ -36,7 +35,6 @@ import no.rosbach.pass.core.fromInput
 import no.rosbach.pass.core.generator.GeneratorOptions
 import no.rosbach.pass.core.generator.PasswordGenerator
 import no.rosbach.pass.core.ifError
-import no.rosbach.pass.core.portabilityProblem
 
 /**
  * The one entry that the user is making or editing. The functions return at once, and can be called from any thread.
@@ -63,6 +61,7 @@ class EntryEditor(
 ) : AutoCloseable {
     /** What is being edited. Everything in it is guarded by [lock]. This owns [opened] and [password]. */
     private class Open(
+        val number: Int,
         var editing: EntryName?,
         val opened: OpenedEntry?,
         val begun: Draft,
@@ -70,6 +69,7 @@ class EntryEditor(
         var passwordNumber: Int,
     ) {
         var draft = begun
+        var isPasswordShown = false
         var phase: EditorPhase = EditorPhase.Editing
 
         /** The version that a save may replace. */
@@ -86,6 +86,22 @@ class EntryEditor(
         val passwordProblem: String? get() = if (isPasswordChanged) password.passwordProblem() else null
         val isPasswordMissing: Boolean get() = password.isEmpty() && (opened == null || isPasswordChanged)
 
+        /** Those that have U+FFFD in the place of bytes that aren't text. */
+        private val hasInexactLines = opened?.entry?.run { lines.indices.any { !isLineExact(it) } } == true
+
+        /** Whether U+FFFD would be saved in the place of what it stands for. */
+        val losesBytes: Boolean
+            get() {
+                val entry = opened?.entry ?: return false
+                if (!hasInexactLines || draft == begun) return false
+                val edited = draft.applyTo(entry, begun, newPassword = null).also { it.clear() }
+                return (edited.replacedLines() - entry.replacedLines().toSet()).isNotEmpty()
+            }
+
+        /** The lines that really have U+FFFD in them. */
+        private fun Entry.replacedLines(): List<String> =
+            lines.filterIndexed { i, line -> '\uFFFD' in line && isLineExact(i) }
+
         fun toEntry(): Entry {
             val opened = opened ?: return draft.toNewEntry(password)
             return draft.applyTo(opened.entry, begun, password.takeIf { isPasswordChanged })
@@ -100,6 +116,8 @@ class EntryEditor(
     private val lock = Any()
     private var open: Open? = null
     private var isClosed = false
+
+    private var draftNumber = 0
 
     /** Goes on from one draft to the next, so that what was typed for the last one can't end up in this one. */
     private var passwordNumber = 0
@@ -139,14 +157,17 @@ class EntryEditor(
         val nameProblem = (name as? Outcome.Err<InvalidEntryName>)?.error?.message()
         val passwordProblem = open.passwordProblem
         return EditorState(
+            draftNumber = open.number,
             editing = open.editing,
             draft = open.draft,
             isDirty = open.isDirty,
             isPasswordExact = open.opened?.entry?.isPasswordExact != false || open.isPasswordChanged,
+            losesBytes = open.losesBytes,
             passwordNumber = open.passwordNumber,
+            isPasswordShown = open.isPasswordShown,
             hasPassword = open.password.isNotEmpty(),
             nameProblem = nameProblem,
-            nameWarning = (name as? Outcome.Ok)?.value?.portabilityProblem()?.let(::portabilityWarning),
+            nameWarning = (name as? Outcome.Ok)?.value?.portabilityWarning(),
             passwordProblem = passwordProblem,
             canSave = nameProblem == null && passwordProblem == null && !open.isPasswordMissing,
             phase = open.phase,
@@ -160,7 +181,8 @@ class EntryEditor(
     fun create(profile: String?): Boolean = synchronized(lock) {
         if (!canBegin()) return false
         val name = if (profile == null) "" else "$profile/"
-        begin(Open(editing = null, opened = null, Draft(name, "", "", ""), CharArray(0), ++passwordNumber))
+        val draft = Draft(name, "", "", "")
+        begin(Open(++draftNumber, editing = null, opened = null, draft, CharArray(0), ++passwordNumber))
         true
     }
 
@@ -174,7 +196,7 @@ class EntryEditor(
             return false
         }
         val draft = Draft.of(name.path, opened.entry)
-        begin(Open(name, opened, draft, opened.entry.password.copyOf(), ++passwordNumber))
+        begin(Open(++draftNumber, name, opened, draft, opened.entry.password.copyOf(), ++passwordNumber))
         true
     }
 
@@ -209,6 +231,13 @@ class EntryEditor(
     /** A copy, which the caller wipes. Empty when nothing is edited. */
     fun password(): CharArray = synchronized(lock) { open?.password?.copyOf() ?: CharArray(0) }
 
+    /** Whether the password is to be seen. It is hidden at first, and a generated one is shown. */
+    fun showPassword(isShown: Boolean): Unit = synchronized(lock) {
+        val current = open ?: return
+        current.isPasswordShown = isShown
+        update()
+    }
+
     /** The array itself, for tests to see that it is wiped. */
     internal fun passwordInPlace(): CharArray? = synchronized(lock) { open?.password }
 
@@ -232,13 +261,14 @@ class EntryEditor(
     }
 
     /**
-     * Puts a new password in the draft, and keeps the options in the settings. If those can't be written, they are only
-     * forgotten. Does nothing while saving, or with options that have a problem.
+     * Puts a new password in the draft, which is shown, and keeps the options in the settings. If those can't be
+     * written, they are only forgotten. Does nothing while saving, or with options that have a problem.
      */
     fun generate(options: GeneratorOptions): Unit = synchronized(lock) {
         val current = editable() ?: return
         if (options.problem() != null) return
         current.passwordNumber = ++passwordNumber
+        current.isPasswordShown = true
         replacePassword(current, generator.generate(options))
         lastOptions = options
         val _ = scope.launch(Dispatchers.IO) {
@@ -366,19 +396,24 @@ class EntryEditor(
 }
 
 /**
- * [editing] is null for a new entry. [passwordNumber] goes up when the editor, and not the user, sets the password, so
- * it is time to get that from [EntryEditor.password]. Without [isPasswordExact], the password has bytes that aren't
- * text, and is kept as it is until another one is set.
+ * [draftNumber] goes up with each draft. [editing] is null for a new entry. [passwordNumber] goes up when the editor,
+ * and not the user, sets the password, so it is time to get that from [EntryEditor.password]. Without
+ * [isPasswordExact], the password has bytes that aren't text, and is kept as it is until another one is set.
+ * [losesBytes] is whether another line that was changed had such bytes too, and still has U+FFFD for them, which would
+ * be saved in their place.
  *
  * [nameProblem] and [passwordProblem] keep it from being saved, and [nameWarning] doesn't. [canSave] is whether there
  * is no problem, and the password isn't missing. That may only be missing in an entry that had none.
  */
 data class EditorState(
+    val draftNumber: Int,
     val editing: EntryName?,
     val draft: Draft,
     val isDirty: Boolean,
     val isPasswordExact: Boolean,
+    val losesBytes: Boolean,
     val passwordNumber: Int,
+    val isPasswordShown: Boolean,
     val hasPassword: Boolean,
     val nameProblem: String?,
     val nameWarning: String?,

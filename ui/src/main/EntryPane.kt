@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -28,7 +29,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -41,19 +41,21 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.requestFocus
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import no.rosbach.pass.app.browse.BrowserState
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.search.profile
 import no.rosbach.pass.ui.components.HitList
 import no.rosbach.pass.ui.components.NoteText
 import no.rosbach.pass.ui.components.PinGuard
 
 /**
  * The search, the profiles, and the entries that are found. Up and Down select another entry, from the search field and
- * from the list, which is one stop for Tab.
+ * from the list, which is one stop for Tab. [onCreate] is null when no entry can be made.
  */
 @Composable
 internal fun EntryPane(
@@ -64,6 +66,7 @@ internal fun EntryPane(
     onSelect: (EntryName) -> Unit,
     isSettingsShown: Boolean,
     onSettings: () -> Unit,
+    onCreate: (() -> Unit)?,
     guard: PinGuard,
     modifier: Modifier = Modifier,
 ) {
@@ -120,8 +123,9 @@ internal fun EntryPane(
             }
         }
         HorizontalDivider()
-        TextButton(onSettings, Modifier.align(Alignment.Start).padding(horizontal = 8.dp, vertical = 2.dp)) {
-            Text(if (isSettingsShown) "Close settings" else "Settings")
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
+            TextButton(onClick = { onCreate?.invoke() }, enabled = onCreate != null) { Text("New entry") }
+            TextButton(onSettings) { Text(if (isSettingsShown) "Close settings" else "Settings") }
         }
     }
 }

@@ -1,6 +1,8 @@
 package no.rosbach.pass.app.text
 
 import no.rosbach.pass.app.store.KeyWarning
+import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.ExpiredRecipient
 import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.core.errors.AuthenticationRejected
 import no.rosbach.pass.core.errors.AuthenticationTimedOut
@@ -64,6 +66,7 @@ import no.rosbach.pass.core.errors.UnsupportedRemote
 import no.rosbach.pass.core.errors.UseCardError
 import no.rosbach.pass.core.errors.WriteEntryError
 import no.rosbach.pass.core.errors.WrongPin
+import no.rosbach.pass.core.portabilityProblem
 import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.crypto.keys.SubkeyUsage
 import java.time.ZoneId
@@ -309,9 +312,23 @@ fun conflictMessage(conflicts: List<ConflictedFile>): String {
         "with git for now; a later version of the app will help."
 }
 
-/** For a new name that has a `portabilityProblem`, which is [problem]. It can be used all the same. */
-internal fun portabilityWarning(problem: String): String =
+/** For a new name that has a [portabilityProblem], or null. It can be used all the same. */
+fun EntryName.portabilityWarning(): String? = portabilityProblem()?.let { problem ->
     "Some of your devices may not be able to have this entry: ${problem.forDisplay().withFullStop()}"
+}
+
+/** Asks whether to encrypt to these keys all the same, of which there is at least one. Dates are those in [zone]. */
+fun List<ExpiredRecipient>.question(zone: ZoneId = ZoneId.systemDefault()): String {
+    val keys = joinToString(" ") {
+        "The encryption key of ${it.spec.forDisplay()} expired on ${it.expiredAt.date(zone)}."
+    }
+    val which = if (size == 1) "key" else "keys"
+    return "$keys Encrypt to the expired $which anyway? The app doesn't ask again until it is restarted."
+}
+
+/** What to do rather than saying yes to [question]. */
+fun List<ExpiredRecipient>.renewHint(): String =
+    if (size == 1) RENEW else "Renew them and commit the new public keys to .gpg-identities/."
 
 /** Dates are those in [zone]. */
 fun KeyWarning.message(zone: ZoneId = ZoneId.systemDefault()): String = when (this) {

@@ -10,14 +10,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEvent
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isAltPressed
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isMetaPressed
-import androidx.compose.ui.input.key.isShiftPressed
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ApplicationScope
@@ -72,6 +64,7 @@ import no.rosbach.pass.tray.notSynced
 import no.rosbach.pass.tray.trayStatus
 import no.rosbach.pass.ui.AppScreen
 import no.rosbach.pass.ui.AppTheme
+import no.rosbach.pass.ui.components.isShortcut
 import org.slf4j.LoggerFactory
 import java.awt.Dimension
 import java.awt.event.WindowAdapter
@@ -89,8 +82,8 @@ import kotlin.time.Duration.Companion.seconds
  * socket that other processes send a [Command] to. The windows are in [DesktopWindows].
  *
  * It must be the only one for [paths] and [socket], see `SingleInstance`. When it can't listen on [socket], it runs
- * without, and only the log says so. With [copiesNeedFocus], as under Sway, see [HandOver]. [onQuit] is called on the UI thread when the
- * user quits. The windows are gone soon after, and then someone must call [close].
+ * without, and only the log says so. With [copiesNeedFocus], as under Sway, see [HandOver]. [onQuit] is called on the
+ * UI thread when the user quits. The windows are gone soon after, and then someone must call [close].
  *
  * [createTray] makes the tray, which gives what the user chooses there to the function that it gets, on any thread. It
  * is called once, and may return null.
@@ -159,6 +152,10 @@ class DesktopApp(
     var isQuitting: Boolean by mutableStateOf(false)
         private set
 
+    /** Whether the user is asked in the main window about a draft that quitting would lose. */
+    internal var isQuitWanted: Boolean by mutableStateOf(false)
+        private set
+
     /** Whether the popup was asked for before it was known whether there is a store. */
     private var isPopupWanted = false
 
@@ -223,7 +220,7 @@ class DesktopApp(
             TrayAction.OPEN -> handle(Command.OPEN)
             TrayAction.SYNC -> ui.launch { syncFromTray() }
             TrayAction.FORGET_PIN -> app.card.clearPin()
-            TrayAction.QUIT -> ui.launch { quit() }
+            TrayAction.QUIT -> ui.launch { askToQuit() }
         }
     }
 
@@ -267,20 +264,28 @@ class DesktopApp(
      * Ends whatever is going on, as the user may be leaving the computer: prompts, copies and unlocks are stopped, the
      * popup is hidden, and so is what is decrypted, the PIN is forgotten, and what the app copied is cleared. Nothing
      * that began before this copies or shows anything after it, or has a PIN remembered. A sync goes on until it needs
-     * the PIN. A public key that was copied to be pasted elsewhere stays, as it is no secret.
+     * the PIN. A public key that was copied to be pasted elsewhere stays, as it is no secret. So does a draft, with its
+     * password hidden.
      *
      * It doesn't wait for the UI thread, which only hides the popup, nor for the card, which is locked in the
      * background, maybe after the computer has slept. Can be called from any thread.
      */
     fun onAway() {
         step("Stopping the popup") { popup?.search?.stop() }
-        step("Hiding the entry") { main?.browser?.hide() }
+        step("Hiding the entry") { hideSecrets() }
         step("Stopping the prompts") { app.card.stopAsking() }
         ui.launch { popup?.hide() }
         step("Forgetting the PIN") { app.card.clearPin() }
         // Last, as something may have been about to copy.
         step("Stopping the copies") { copier?.stopCopies() }
         step("Clearing the clipboard") { secrets?.clearNow() }
+    }
+
+    /** Locks the entry in the main window, and hides the password of the draft, which stays. */
+    internal fun hideSecrets() {
+        val main = main ?: return
+        main.browser.hide()
+        main.editor.showPassword(false)
     }
 
     private fun openMain() {
@@ -320,20 +325,23 @@ class DesktopApp(
         val usage = withContext(Dispatchers.IO) { UsageFile(app.paths) }
         val copier = EntryCopier(ready.store, app.card, secrets, usage, scope).also { copier = it }
         val browser = Browser(ready.store, ready.sync, copier, app.card, scope)
-        main = MainModel(ready.store, ready.sync, browser, app.settings, app.card, secrets, scope)
+        val main = MainModel(ready.store, ready.sync, browser, app.settings, app.card, secrets, scope)
+            .also { this.main = it }
         val search = QuickSearch(ready.store, ready.sync, copier, app.card, usage, app.settings, scope)
         val handOver = if (copiesNeedFocus) HandOver(secrets, clipboard, ui) else null
         popup = Popup(search, handOver, ui, ::tellCopied)
-        val copies = MainCopies(browser, handOver, ::tellCopied).also { mainCopies = it }
+        val copies = MainCopies(main, handOver, ::tellCopied).also { mainCopies = it }
         // At once, or a copy could be missed.
         ui.launch(start = CoroutineStart.UNDISPATCHED) { browser.copied.collect(copies::onCopied) }
+        ui.launch(start = CoroutineStart.UNDISPATCHED) { main.draftCopied.collect(copies::onCopied) }
     }
 
     /** Closes the main window. The app goes on, and so does what is going on in the background. */
     internal fun closeMain() {
-        main?.browser?.hide()
+        hideSecrets()
         mainCopies?.onClosed()
         isMainOpen = false
+        isQuitWanted = false
     }
 
     /** The main window can't be used any more after a failure in it. A new one can. */
@@ -348,6 +356,18 @@ class DesktopApp(
             popup?.hide()
             isPopupBroken = true
         }
+    }
+
+    /** As the user chooses it: ends the app, but when that would lose a draft, the main window asks first. */
+    internal fun askToQuit() {
+        if (main?.editor?.state?.value?.isDirty != true) return quit()
+        isQuitWanted = true
+        openMain()
+    }
+
+    /** The user keeps the draft, and so the app goes on. */
+    internal fun stay() {
+        isQuitWanted = false
     }
 
     /** Ends the app. */
@@ -381,6 +401,7 @@ class DesktopApp(
     }
 
     private fun closeAll() {
+        step("Wiping the draft") { main?.editor?.close() }
         step("Closing the socket") { server?.close() }
         step("Closing the tray") { tray?.close() }
         step("Closing the coroutines") {
@@ -451,7 +472,7 @@ internal fun FailingTo(onFailure: (Throwable) -> Unit, content: @Composable () -
 
 /**
  * The main window. It is made anew each time that it opens, so nothing that it showed before can come back. When it is
- * minimised, the password in it is cleared at once.
+ * minimised, the password in it is cleared at once, and that of a draft is hidden.
  */
 @Composable
 private fun MainWindow(desktop: DesktopApp) {
@@ -460,13 +481,13 @@ private fun MainWindow(desktop: DesktopApp) {
         onCloseRequest = desktop::closeMain,
         state = state,
         title = "pass",
-        onPreviewKeyEvent = { event -> event.isQuit().also { if (it) desktop.quit() } },
+        onPreviewKeyEvent = { event -> event.isShortcut(Key.Q).also { if (it) desktop.askToQuit() } },
     ) {
         DisposableEffect(Unit) {
             window.minimumSize = Dimension(720, 480)
             val listener = object : WindowAdapter() {
                 override fun windowIconified(e: WindowEvent) {
-                    desktop.main?.browser?.hide()
+                    desktop.hideSecrets()
                 }
             }
             window.addWindowListener(listener)
@@ -497,11 +518,10 @@ private fun MainWindow(desktop: DesktopApp) {
                 clipboard = desktop.secrets,
                 scope = desktop.scope,
                 waitingCopy = copies?.waiting,
+                isQuitWanted = desktop.isQuitWanted,
+                onStay = desktop::stay,
                 onQuit = desktop::quit,
             )
         }
     }
 }
-
-private fun KeyEvent.isQuit() = type == KeyEventType.KeyDown && key == Key.Q &&
-    isCtrlPressed && !isShiftPressed && !isAltPressed && !isMetaPressed

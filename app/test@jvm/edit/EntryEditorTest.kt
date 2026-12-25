@@ -35,6 +35,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -650,6 +651,56 @@ class EntryEditorTest {
         } finally {
             held.countDown()
         }
+    }
+
+    @Test
+    fun `the password is hidden at first, and a generated one is shown`() = runBlocking {
+        start()
+        createNew()
+        assertFalse(state.isPasswordShown)
+        editor.generate(GeneratorOptions())
+        assertTrue(state.isPasswordShown)
+        editor.showPassword(false)
+        assertFalse(state.isPasswordShown)
+
+        editor.discard()
+        editor.showPassword(true)
+        assertTrue(editor.create(null))
+        assertFalse(state.isPasswordShown)
+    }
+
+    @Test
+    fun `each draft has a number of its own`() = runBlocking {
+        start()
+        createNew()
+        val first = state.draftNumber
+        editor.generate(GeneratorOptions())
+        editor.change { it.copy(login = "me") }
+        assertEquals(first, state.draftNumber)
+        editor.discard()
+        createNew()
+        assertNotEquals(first, state.draftNumber)
+        editor.discard()
+        val second = editor.create(null).let { state.draftNumber }
+        edit()
+        assertNotEquals(second, state.draftNumber)
+    }
+
+    @Test
+    fun `it says when a changed line loses bytes that aren't text, and only then`() = runBlocking {
+        start(MAIL to "pw\nlogin: m\u00FF\ncaf\u00E9 one\nplain\n\u00EF\u00BF\u00BD\n")
+        edit()
+        assertFalse(state.losesBytes)
+        editor.change { it.copy(otherLines = it.otherLines.replace("plain", "other")) }
+        assertFalse(state.losesBytes, "that line is text")
+        editor.change { it.copy(otherLines = it.otherLines.replace("one", "two")) }
+        assertTrue(state.losesBytes)
+        editor.change { it.copy(otherLines = it.otherLines.replace("caf\uFFFD", "cafe")) }
+        assertFalse(state.losesBytes, "the user has put something else there")
+        editor.change { it.copy(login = it.login + "x") }
+        assertTrue(state.losesBytes)
+        editor.change { it.copy(login = "") }
+        assertFalse(state.losesBytes)
     }
 
     @Test

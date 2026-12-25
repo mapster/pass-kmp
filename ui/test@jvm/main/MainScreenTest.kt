@@ -36,7 +36,6 @@ import kotlinx.coroutines.runBlocking
 import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.text.message
-import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_SERVICE
 import no.rosbach.pass.core.errors.ClipboardBusy
@@ -71,7 +70,7 @@ class MainScreenTest {
     private val browser get() = fixture.main.browser
     private val state get() = browser.state.value
     private var quits = 0
-    private var waitingCopy: EntryName? by mutableStateOf(null)
+    private var waitingCopy: Copied? by mutableStateOf(null)
 
     @AfterTest
     fun stop() = fixture.close()
@@ -250,7 +249,7 @@ class MainScreenTest {
             await { copies.isNotEmpty() && state.phase == QuickPhase.Searching }
             onNodeWithText("Copied.", substring = true).assertDoesNotExist()
 
-            waitingCopy = copies.single().entry
+            waitingCopy = copies.single()
             waitForIdle()
             onNodeWithText("Ready to copy from personal/shop. Click this window to finish.").assertIsDisplayed()
             onNodeWithText("Copied.", substring = true).assertDoesNotExist()
@@ -612,7 +611,7 @@ class MainScreenTest {
     fun `in a store that isn't a clone, it says so`() {
         runComposeUiTest {
             show()
-            onNodeWithText("Passwords can still be read.").assertIsDisplayed()
+            onNodeWithText("Passwords can still be read, but entries can't be changed.").assertIsDisplayed()
         }
     }
 

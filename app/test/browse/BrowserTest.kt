@@ -542,7 +542,7 @@ class BrowserTest {
     @Test
     fun `it tells about each copy, whether or not the entry is unlocked`() = runBlocking {
         val copied = mutableListOf<String>()
-        scope.launch { browser.copied.collect { copied += it.entry.path } }
+        scope.launch { browser.copied.collect { copied += checkNotNull(it.entry).path } }
         scheduler.runCurrent()
         browser.select(name(MAIL))
         browser.copy(EntryField.LOGIN)

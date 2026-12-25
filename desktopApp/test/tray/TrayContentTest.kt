@@ -112,6 +112,7 @@ class TrayContentTest {
         assertEquals("Clears in 1 second", copiedNotice(name, 1).body)
         val misleading = EntryName.parse("personal/a\u202Eb").throwIfError()
         assertEquals("Copied personal/a\uFFFDb", copiedNotice(misleading, 45).title)
+        assertEquals("Copied the new password", copiedNotice(null, 45).title)
     }
 
     @Test
