@@ -19,6 +19,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
@@ -37,6 +39,7 @@ import no.rosbach.pass.core.sync.SyncState
 import no.rosbach.pass.crypto.keys.SubkeyUsage
 import no.rosbach.pass.ui.AppTheme
 import no.rosbach.pass.ui.components.LocalClock
+import no.rosbach.pass.ui.edit.EditFixture
 import no.rosbach.pass.ui.semantics
 import no.rosbach.pass.ui.typeText
 import org.junit.jupiter.api.Timeout
@@ -732,6 +735,49 @@ class QuickPopupTest {
             setContent { AppTheme { Footer(idle, null, isPinCached = false, {}, warning) } }
             onNodeWithText("The encryption subkey of test@example.invalid expires on", substring = true)
                 .assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `a copy that may be old says so in place of the list, until the user types or closes it`() {
+        runComposeUiTest {
+            EditFixture(directory).use { clone ->
+                clone.start("personal/mail" to "old\n", "personal/shop" to "shop\n")
+                val quick = clone.quick
+                setContent {
+                    AppTheme { Box(Modifier.size(640.dp, 420.dp)) { QuickPopup(quick, { closed++ }, focus) } }
+                }
+                await { quick.state.value.hits.size == 2 }
+                clone.blockFiles()
+                clone.main.browser.select(quick.state.value.hits.single { it.name.path == "personal/mail" }.name)
+                clone.main.browser.askRename()
+                clone.main.browser.confirmRename("personal/new")
+                await { clone.main.changeNote.value != null && "personal/new" in clone.listed }
+
+                fun copy() {
+                    press(listOf(Key.Enter))
+                    await { quick.state.value.outdated != null }
+                    assertEquals("old", clone.clipboard)
+                    onNodeWithText("The copy from personal/new may be an old one.", substring = true)
+                        .assertIsDisplayed()
+                    onNodeWithText("Esc closes this.", substring = true).assertIsDisplayed()
+                    onNodeWithText("shop").assertDoesNotExist()
+                }
+                searchField().performTextInput("new")
+                await { quick.state.value.hits.size == 1 }
+                copy()
+                searchField().performTextInput("x")
+                await { quick.state.value.hits.isEmpty() }
+                onNodeWithText("may be an old one", substring = true).assertDoesNotExist()
+                searchField().performTextReplacement("new")
+                await { quick.state.value.hits.size == 1 }
+                copy()
+
+                press(listOf(Key.Enter))
+                assertEquals(1, closed, "the user has read it")
+                press(listOf(Key.Escape))
+                assertEquals(2, closed)
+            }
         }
     }
 

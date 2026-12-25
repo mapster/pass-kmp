@@ -164,23 +164,32 @@ internal fun UnlockedEntry(entry: Entry, areLinesShown: Boolean = false, onCopy:
     val password = remember(entry, isPasswordShown) {
         if (isPasswordShown) entry.password.concatToString().forExactDisplay() else null
     }
-    EntryLine("Password", password, onCopy = copying(EntryField.PASSWORD)) {
+    EntryLine("Password", password, entry.isPasswordExact, copying(EntryField.PASSWORD)) {
         TextButton(onClick = { isPasswordShown = !isPasswordShown }) { Text(if (isPasswordShown) "Hide" else "Show") }
     }
     val login = remember(entry) { entry.login }
     val url = remember(entry) { entry.url }
-    if (!login.isNullOrEmpty()) EntryLine("Login", login.forExactDisplay(), copying(EntryField.LOGIN))
-    if (!url.isNullOrEmpty()) EntryLine("URL", url.forExactDisplay(), copying(EntryField.URL))
+    if (!login.isNullOrEmpty()) {
+        EntryLine("Login", login.forExactDisplay(), remember(entry) { entry.isExact(login) }, copying(EntryField.LOGIN))
+    }
+    if (!url.isNullOrEmpty()) {
+        EntryLine("URL", url.forExactDisplay(), remember(entry) { entry.isExact(url) }, copying(EntryField.URL))
+    }
 
     // The login and the URL are each on a line of their own.
     if (entry.lines.size > listOfNotNull(login, url).size) AllLines(entry, areLinesShown)
 }
 
-/** [text] is null while it is hidden. */
+/** Whether the line that [value] is from is text. When not, the value may have U+FFFD for what isn't. */
+private fun Entry.isExact(value: String): Boolean =
+    '\uFFFD' !in value || lines.indices.none { value in lines[it] && !isLineExact(it) }
+
+/** [text] is null while it is hidden. Without [isExact], it has bytes that aren't text. */
 @Composable
 private fun EntryLine(
     label: String,
     text: ExactText?,
+    isExact: Boolean,
     onCopy: (() -> Unit)?,
     toggle: @Composable () -> Unit = {},
 ) = Column(Modifier.fillMaxWidth()) {
@@ -192,8 +201,12 @@ private fun EntryLine(
         toggle()
         if (onCopy != null) TextButton(onCopy) { Text("Copy") }
     }
-    if (text?.hasHidden == true) {
-        val what = if (label == "URL") label else label.lowercase()
+    val what = if (label == "URL") label else label.lowercase()
+    if (!isExact) {
+        // Also while it is hidden, as it can be copied then too.
+        val copying = if (onCopy != null) " Copy gives \uFFFD for them too." else ""
+        NoteText("The $what has bytes that aren't text, shown as \uFFFD here.$copying")
+    } else if (text?.hasHidden == true) {
         val copying = if (onCopy != null) " Copy gives the real ones." else ""
         NoteText("The $what has characters that can't be seen, shown as \uFFFD here.$copying")
     }
@@ -208,7 +221,9 @@ private fun AllLines(entry: Entry, isShownAtFirst: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         for (line in lines) ExactlyText(line.text)
     }
-    if (lines.any { it.hasHidden }) NoteText("\uFFFD stands for a character that can't be seen.")
+    val areExact = remember(entry) { entry.lines.indices.all(entry::isLineExact) }
+    if (!areExact) NoteText("\uFFFD stands for bytes that aren't text, or for a character that can't be seen.")
+    else if (lines.any { it.hasHidden }) NoteText("\uFFFD stands for a character that can't be seen.")
 }
 
 private const val DOTS = "••••••••••"

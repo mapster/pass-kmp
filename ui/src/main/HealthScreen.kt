@@ -204,7 +204,10 @@ private fun RepairedEntry(repair: Repair, state: HealthState, health: StoreHealt
         is RepairPhase.Shown -> {
             UnlockedEntry(phase.entry, areLinesShown = true)
             HorizontalDivider()
-            PlainText("Is this as it should be? Then it is encrypted again with protection, and its content stays the same.")
+            PlainText(
+                "Is this as it should be? Press Show to check the password too. If you accept it, it is encrypted " +
+                    "again with protection, and its content stays the same.",
+            )
             Buttons {
                 AcceptButton(phase.entry) { resting(health::confirm) }
                 OtherButtons(health, resting)

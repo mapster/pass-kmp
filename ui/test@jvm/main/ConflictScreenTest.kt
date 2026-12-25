@@ -244,6 +244,43 @@ class ConflictScreenTest {
         }
     }
 
+    /** Expects the renamed side to say so, and to warn when it is chosen, and that the other side keeps both. */
+    private fun ComposeUiTest.assertTellsOfRename(isRenamedThere: Boolean) {
+        show { fixture.renameAndChange(MAIL, "work/mail", "newer\n", there = isRenamedThere) }
+        click("Choose which to keep")
+        await { state.conflicts.size == 1 }
+        val changedOn = if (isRenamedThere) "this device" else "the other device"
+        onNodeWithText(
+            "Renamed to work/mail just now. It has the password from before the change on $changedOn.",
+        ).assertIsDisplayed()
+        onNodeWithText("Deleted", substring = true).assertDoesNotExist()
+        val warning = onNodeWithText("The newer one will then only be in the git history.", substring = true)
+        warning.assertDoesNotExist()
+
+        val [renamed, changed] = if (isRenamedThere) 1 to 0 else 0 to 1
+        choice(renamed).performScrollTo().performClick()
+        warning.performScrollTo().assertIsDisplayed()
+        val other = if (isRenamedThere) "This device" else "Other device"
+        onNodeWithText("Choose \"$other\" to keep both entries", substring = true).assertExists()
+        choice(changed).performScrollTo().performClick()
+        warning.assertDoesNotExist()
+        onNodeWithText("Keep the chosen versions").performScrollTo().performClick()
+        await { state.conflicts.isEmpty() && !state.isResolving }
+
+        assertEquals("newer\n", fixture.content(MAIL))
+        assertEquals("base\n", fixture.content("work/mail"))
+    }
+
+    @Test
+    fun `an entry renamed here and changed elsewhere says so`() {
+        runComposeUiTest { assertTellsOfRename(isRenamedThere = false) }
+    }
+
+    @Test
+    fun `an entry changed here and renamed elsewhere says so`() {
+        runComposeUiTest { assertTellsOfRename(isRenamedThere = true) }
+    }
+
     // Files that were changed outside the app.
 
     private val stray get() = fixture.paths.store.resolve("notes.txt")

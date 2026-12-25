@@ -63,6 +63,7 @@ import no.rosbach.pass.app.quick.QuickSearch
 import no.rosbach.pass.app.quick.QuickState
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.app.text.forDisplay
+import no.rosbach.pass.app.text.mayBeOldMessage
 import no.rosbach.pass.app.text.message
 import no.rosbach.pass.core.errors.CopyError
 import no.rosbach.pass.core.errors.FieldMissing
@@ -100,6 +101,8 @@ internal val LocalIsMac = staticCompositionLocalOf { System.getProperty("os.name
  *
  * [focus] is on the field that is showing, for the search or the PIN. Those take the focus themselves when they appear,
  * but the window has to ask for it whenever it gets the focus itself.
+ *
+ * After a copy that may be of an old version, that is said in place of the list. Enter closes it too then.
  */
 @Composable
 fun QuickPopup(model: QuickSearch, onClose: () -> Unit, focus: FocusRequester) {
@@ -134,12 +137,21 @@ fun QuickPopup(model: QuickSearch, onClose: () -> Unit, focus: FocusRequester) {
             HorizontalDivider()
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 when (val phase = state.phase) {
-                    QuickPhase.Searching ->
-                        if (state.hits.isEmpty()) NothingFound(state)
-                        else HitList(state.hits, state.selected) {
-                            query.send()
-                            model.choose(it)
+                    QuickPhase.Searching -> {
+                        val outdated = state.outdated
+                        when {
+                            outdated != null -> Hint(
+                                text = outdated.mayBeOldMessage(),
+                                detail = "The main window says why. Esc closes this.",
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            state.hits.isEmpty() -> NothingFound(state)
+                            else -> HitList(state.hits, state.selected) {
+                                query.send()
+                                model.choose(it)
+                            }
                         }
+                    }
                     is QuickPhase.WaitingForCard -> CardHint(phase.reason)
                     is QuickPhase.Pin -> if (pin != null) {
                         PinEntry(pin, focus, phase.error?.message()) {
@@ -201,7 +213,12 @@ private fun onTyped(event: KeyEvent, model: QuickSearch, pin: PinInput?): Boolea
 private fun onKey(event: KeyEvent, model: QuickSearch, isMac: Boolean, onClose: () -> Unit, pin: PinInput?): Boolean {
     when (event.key) {
         Key.Escape -> if (!model.back()) onClose()
-        Key.Enter, Key.NumPadEnter -> if (pin != null) pin.submit() else event.field(isMac)?.let(model::choose)
+        Key.Enter, Key.NumPadEnter -> when {
+            pin != null -> pin.submit()
+            // The user has read it. Copying the same again would give the same.
+            model.state.value.outdated != null -> onClose()
+            else -> event.field(isMac)?.let(model::choose)
+        }
         // Never moves the focus.
         Key.Tab -> if (pin == null && event.isOnly()) model.nextProfile()
         else -> {

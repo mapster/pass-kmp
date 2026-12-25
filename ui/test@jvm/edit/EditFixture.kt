@@ -24,6 +24,7 @@ import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.copy.SystemClipboard
+import no.rosbach.pass.app.quick.QuickSearch
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
 import no.rosbach.pass.cardsim.SimCardConnector
@@ -77,6 +78,8 @@ internal class EditFixture(private val directory: Path, private val recipients: 
     private lateinit var sync: StoreSync
     lateinit var main: MainModel
         private set
+    lateinit var quick: QuickSearch
+        private set
 
     @Volatile
     var clipboard: String? = null
@@ -114,7 +117,9 @@ internal class EditFixture(private val directory: Path, private val recipients: 
             override fun clearOwn() = Unit.ok().also { clipboard = null }
         }
         val secrets = SecretClipboard(system, settings.current, scope)
-        val copier = EntryCopier(store, card, secrets, UsageFile(paths), scope)
+        val usage = UsageFile(paths)
+        val copier = EntryCopier(store, card, secrets, usage, scope)
+        quick = QuickSearch(store, sync, copier, card, usage, settings, scope)
         main = MainModel(store, sync, Browser(store, sync, copier, card, scope), copier, settings, card, secrets, scope)
     }
 
@@ -155,6 +160,22 @@ internal class EditFixture(private val directory: Path, private val recipients: 
                 .throwIfError()
         }
         commit(*entries.map { it.first to it.third }.toTypedArray())
+        val _ = sync.now().throwIfError()
+    }
+
+    /** Renames [from] to [to] here, or [there] on another device, and changes it to [content] on the other side. */
+    fun renameAndChange(from: String, to: String, content: String, there: Boolean) = runBlocking {
+        val name = EntryName.parse(from).throwIfError()
+        if (there) {
+            val opened = store.passwords.open(name).throwIfError()
+            val changed = Entry.parse(Plaintext(content.encodeToByteArray()))
+            store.passwords.edit(name, changed, opened.version).throwIfError()
+            files["$to.gpg"] = files.getValue("$from.gpg")
+            commit(from to null)
+        } else {
+            store.passwords.move(name, EntryName.parse(to).throwIfError()).throwIfError()
+            commit(from to content)
+        }
         val _ = sync.now().throwIfError()
     }
 

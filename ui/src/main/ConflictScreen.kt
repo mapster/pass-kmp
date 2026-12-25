@@ -44,6 +44,8 @@ import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
 import no.rosbach.pass.app.text.notShownMessage
+import no.rosbach.pass.app.text.renamedNote
+import no.rosbach.pass.app.text.renamedWarning
 import no.rosbach.pass.app.text.title
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.StoreIoFailure
@@ -133,6 +135,10 @@ private fun ConflictChoice(
             }
         }
     }
+    state.choices[conflict]?.let { chosen ->
+        val other = ConflictSide.entries.single { it != chosen }
+        conflict.renamedWarning(chosen, other.label)?.let { ErrorText(it) }
+    }
     val shown = state.shown
     when {
         shown != null && shown.conflict == conflict -> Version(shown, resolver)
@@ -169,8 +175,9 @@ private fun Side(
         RadioButton(isChosen, onClick = null, enabled = isEnabled)
         Column {
             Text(side.label, style = MaterialTheme.typography.bodyLarge)
+            val ago = ago(now - conflict.changedAt(side))
             val what = if (conflict.isDeleted(side)) "Deleted" else "Changed"
-            NoteText("$what ${ago(now - conflict.changedAt(side))}")
+            NoteText(conflict.renamedNote(side, ago) ?: "$what $ago")
         }
     }
 }

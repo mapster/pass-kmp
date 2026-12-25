@@ -140,6 +140,7 @@ class HealthScreenTest {
             onNodeWithText("me").assertExists()
             assertFalse("first-secret" in semantics())
             onNodeWithText("note: changed").assertExists()
+            onNodeWithText("Press Show to check the password too.", substring = true).assertExists()
             scrollAndClick("Show")
             onNodeWithText("first-secret").assertExists()
 

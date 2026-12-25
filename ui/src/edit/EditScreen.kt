@@ -51,6 +51,7 @@ import no.rosbach.pass.app.edit.EditorState
 import no.rosbach.pass.app.edit.EntryEditor
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
+import no.rosbach.pass.app.text.notSavedMessage
 import no.rosbach.pass.app.text.question
 import no.rosbach.pass.app.text.renewHint
 import no.rosbach.pass.core.errors.EntryChanged
@@ -119,7 +120,7 @@ internal fun EditScreen(
         if (guard.takesTyping) otherLinesFocus.requestFocus()
     }
 
-    if (isLeaving && !isSaving) LeaveQuestion(actions, guard) else PhaseQuestion(state, editor, actions, guard)
+    if (isLeaving && !isSaving) LeaveQuestion(state, actions, guard) else PhaseQuestion(state, editor, actions, guard)
     ScrollArea(Modifier.weight(1f)) {
         Text(
             text = state.editing?.let { "Edit ${it.path.forDisplay()}" } ?: "New entry",
@@ -183,8 +184,13 @@ private val EditorState.missing: String?
         else -> "Enter a name and a password."
     }
 
+/** It takes the place of [PhaseQuestion], so it also tells that the last save failed. */
 @Composable
-private fun LeaveQuestion(actions: EditActions, guard: PinGuard) = Question("Discard your changes?", guard) {
+private fun LeaveQuestion(state: EditorState, actions: EditActions, guard: PinGuard) = Question(
+    text = "Discard your changes?",
+    guard = guard,
+    error = state.notSavedMessage(),
+) {
     OutlinedButton(actions::keepEditing) { Text("Keep editing") }
     TextButton(actions::discard) { Text("Discard") }
 }

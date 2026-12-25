@@ -173,6 +173,25 @@ class EditScreenTest {
 
     private fun ComposeUiTest.awaitSaved() = await { editor.state.value == null }
 
+    @Test
+    fun `an entry with bytes that aren't text says so, and what a copy gives`() {
+        runComposeUiTest {
+            show(SHOP to "p\u00E5ss\nlogin: b\u00E5\nnote \u00E5\n", MAIL to CONTENT)
+            select("shop")
+            click("Unlock")
+            await { browser.state.value.entry != null }
+            // Also before the password is shown, as it can be copied then.
+            for (what in listOf("password", "login")) {
+                assertShows("The $what has bytes that aren't text, shown as \uFFFD here. Copy gives \uFFFD for them too.")
+            }
+            click("Show all lines")
+            onNodeWithText("\uFFFD stands for bytes that aren't text, or for a character that can't be seen.")
+                .assertExists()
+            click("Show")
+            onNodeWithText("p\uFFFDss").assertExists()
+        }
+    }
+
     // Making and editing.
 
     @Test
@@ -655,6 +674,49 @@ class EditScreenTest {
         }
     }
 
+    @Test
+    fun `the question about discarding tells that the last save failed, also in a new window`() {
+        runComposeUiTest {
+            show()
+            edit()
+            type("Login", "mine")
+            fixture.changeElsewhere(SHOP to "theirs\n")
+            val held = fixture.holdSaves()
+            click("Save")
+            // The window is closed while it is being saved.
+            isShown = false
+            waitForIdle()
+            held.countDown()
+            await { draft.phase is EditorPhase.Failed }
+            isQuitWanted = true
+            isShown = true
+            waitForIdle()
+            assertShows("Discard your changes?")
+            assertShows("Your changes couldn't be saved.")
+            assertShows("was changed on another device")
+
+            // Also after the user went on with the draft, which then has another phase.
+            click("Keep editing")
+            press(Key.Escape)
+            type("Login", "mine too")
+            select("mail")
+            assertShows("Discard your changes?")
+            assertShows("Your changes couldn't be saved the last time you tried.")
+        }
+    }
+
+    @Test
+    fun `the question about discarding says nothing about saving when that wasn't tried`() {
+        runComposeUiTest {
+            show()
+            edit()
+            type("Login", "mine")
+            select("mail")
+            assertShows("Discard your changes?")
+            assertGone("couldn't be saved")
+        }
+    }
+
     // What a save may answer.
 
     /** Saves, leaves the form in both ways while that waits, and expects to stay there with [message]. */
@@ -781,6 +843,10 @@ class EditScreenTest {
 
             click("Save")
             await { draft.phase is EditorPhase.ConfirmExpired }
+            select("mail")
+            assertShows("Discard your changes?")
+            assertShows("Your changes haven't been saved: the encryption key of ${EditFixture.expiredKey.recipient} has")
+            click("Keep editing")
             click("Encrypt anyway")
             awaitSaved()
             assertEquals(CONTENT.replace("login: me", "login: you"), fixture.content(SHOP))
