@@ -129,6 +129,39 @@ class EntrySearchTest {
     }
 
     @Test
+    fun `å typed in either form finds a name stored in either form`() {
+        val nfc = "\u00E5"
+        val nfd = "a\u030A"
+        for (stored in listOf(nfc, nfd)) {
+            for (typed in listOf(nfc, nfd, "\u00C5", "A\u030A", "\u212B")) {
+                assertEquals(listOf("p/$stored.example"), found("p $typed.ex", "p/$stored.example", "p/a.example"))
+            }
+        }
+    }
+
+    @Test
+    fun `the matched indices are those of the name as it is stored`() {
+        assertEquals(listOf(2, 3), matched("\u00E5b", "x/\u00E5bc"))
+        assertEquals(listOf(2, 3, 4), matched("\u00E5b", "x/a\u030Abc"), "the letter and its ring")
+        assertEquals(listOf(4, 5, 6), matched("exa", "a\u030A./example"), "after a letter in two parts")
+        assertEquals(listOf(0, 1, 4), matched("\u00E5e", "A\u030A./e"), "scattered")
+        assertEquals(listOf(2, 3, 4, 5), matched("\u00E5\uD83D\uDE00", "x/a\u030A\uD83D\uDE00"))
+    }
+
+    @Test
+    fun `letters of several parts are matched whole, whatever the order of the parts`() {
+        // Hangul has letters of two or three parts, none of which is a mark.
+        assertEquals(listOf(1, 2, 3), matched("\uD55C", "x\u1112\u1161\u11ABy"))
+        assertEquals(listOf(4), matched("y", "x\u1112\u1161\u11ABy"))
+        // The acute belongs to the letter, though there is a cedilla between them, which has no letter with it.
+        assertEquals(listOf(1, 2, 3), matched("\u00E1\u0327", "xa\u0327\u0301y"))
+        // The dot above and the dot below, in the wrong order.
+        assertEquals(listOf(1, 2, 3), matched("q\u0323\u0307", "xq\u0307\u0323y"))
+        // Next to a letter in two parts, one that can't be a single character is as in any other name.
+        assertEquals(listOf(2), matched("q", "a\u030Aq\u0307"))
+    }
+
+    @Test
     fun `the score of an entry is asked for once`() {
         var asked = 0
         val hits = search("e", *Array(50) { "example-$it" }) { (asked++).toDouble() }
@@ -141,8 +174,9 @@ class EntrySearchTest {
     fun `a thousand entries take less than 50 ms`() {
         // Long names that almost match everywhere, which is the most work.
         val names = List(1000) { name("personal/${"exampl".repeat(30)}/mail.example-$it") }
+        val inTwoParts = List(1000) { name("personal/${"exa\u030Ampl".repeat(20)}/mail.example-$it") }
 
-        for (query in listOf("", "example", "mail exa 9", "examplexamplez")) {
+        for (names in listOf(names, inTwoParts)) for (query in listOf("", "example", "mail exa 9", "examplexamplez")) {
             // The fastest of several, so that neither warming up nor other processes count.
             val fastest = List(20) {
                 measureTime { check(EntrySearch.search(query, names) { 0.0 }.size <= names.size) }
