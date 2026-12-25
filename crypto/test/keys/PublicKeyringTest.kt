@@ -1,9 +1,18 @@
 package no.rosbach.pass.crypto.keys
 
+import no.rosbach.pass.cardsim.TestKey
 import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.crypto.SubkeyState
+import no.rosbach.pass.core.errors.MalformedMessage
+import no.rosbach.pass.core.throwIfError
+import org.bouncycastle.bcpg.HashAlgorithmTags
+import org.bouncycastle.openpgp.PGPPublicKey
 import org.bouncycastle.openpgp.PGPPublicKeyRing
+import org.bouncycastle.openpgp.PGPSignature
+import org.bouncycastle.openpgp.PGPSignatureGenerator
+import org.bouncycastle.openpgp.operator.bc.BcPGPContentSignerBuilder
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.ExperimentalPathApi
@@ -14,6 +23,8 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -164,6 +175,77 @@ class PublicKeyringTest {
             )
         }
     }
+
+    /** [key] with [uid] added and a signature about it by [certifiedBy]. */
+    private fun withUserId(key: TestKey, uid: String, certifiedBy: TestKey, type: Int): PGPPublicKeyRing {
+        val old = key.publicRing.publicKey
+        val generator = PGPSignatureGenerator(
+            BcPGPContentSignerBuilder(old.algorithm, HashAlgorithmTags.SHA256), certifiedBy.secretRing.publicKey,
+        )
+        generator.init(type, certifiedBy.secretRing.secretKey.extractPrivateKey(null))
+        val primary = PGPPublicKey.addCertification(old, uid, generator.generateCertification(uid, old))
+        return PGPPublicKeyRing.insertPublicKey(key.publicRing, primary)
+    }
+
+    @Test
+    fun `an email only resolves to a key that has certified it itself`() {
+        val email = "new@example.invalid"
+        val uid = "pass-kmp test <$email>"
+        val own = withUserId(alice, uid, alice, PGPSignature.POSITIVE_CERTIFICATION)
+        val byOther = withUserId(alice, uid, bob, PGPSignature.POSITIVE_CERTIFICATION)
+        assertNotNull(PublicKeyring.of(own).resolve(email))
+        assertNull(PublicKeyring.of(byOther).resolve(email))
+        // The one that is passed over doesn't hide the one that is right.
+        val bobs = withUserId(bob, uid, bob, PGPSignature.POSITIVE_CERTIFICATION)
+        assertEquals(bob.primaryFingerprint, PublicKeyring.of(byOther, bobs).fingerprintOf(email))
+    }
+
+    @Test
+    fun `an email that the key has revoked doesn't resolve`() {
+        val revocation = PGPSignature.CERTIFICATION_REVOCATION
+        val ring = withUserId(alice, "pass-kmp test <test@example.invalid>", alice, revocation)
+        assertNull(PublicKeyring.of(ring).resolve("test@example.invalid"))
+    }
+
+    @Test
+    fun `resolves all keys with the same email`() {
+        val twin = TestKeys.rsa(bits = TEST_KEY_BITS, keyCreated = created)
+        val keyring = PublicKeyring.of(alice.publicRing, bob.publicRing, twin.publicRing)
+
+        fun all(spec: String) = keyring.resolveAll(spec).map { Fingerprint.of(it.publicKey.fingerprint) }
+        assertEquals(listOf(alice, twin).map { it.primaryFingerprint }, all("test@example.invalid"))
+        assertEquals(listOf(twin.primaryFingerprint), all(twin.recipient))
+        assertEquals(listOf(bob.primaryFingerprint), all(bob.encryptionKeyId.toHexString()))
+        assertEquals(emptyList(), all("nobody@example.invalid"))
+    }
+
+    @Test
+    fun `a key file is read as a whole, and tells of a secret key`() {
+        val both = PublicKeyring.parseFile(alice.publicArmored() + bob.publicArmored()).throwIfError()
+        assertEquals(listOf(alice, bob).map { it.primaryFingerprint }, both.keyring.rings.map(::fingerprint))
+        assertFalse(both.hasSecretKey)
+
+        for (content in listOf(bob.secretArmored(), bob.secretRing.encoded)) {
+            assertTrue(PublicKeyring.parseFile(content).throwIfError().hasSecretKey)
+        }
+        val mixed = PublicKeyring.parseFile(alice.publicArmored() + bob.secretArmored()).throwIfError()
+        assertTrue(mixed.hasSecretKey)
+        assertEquals(listOf(alice.primaryFingerprint), mixed.keyring.rings.map(::fingerprint))
+    }
+
+    @Test
+    fun `a key file that can't all be read is an error`() {
+        val damaged = listOf(
+            bob.publicRing.encoded.copyOf(100), alice.publicRing.encoded + bob.publicRing.encoded.copyOf(100),
+        )
+        for (content in damaged) assertIs<Outcome.Err<MalformedMessage>>(PublicKeyring.parseFile(content))
+        for (content in listOf(byteArrayOf(), "not a key".encodeToByteArray())) {
+            val result = PublicKeyring.parseFile(content)
+            assertTrue(result is Outcome.Err || result.throwIfError().keyring.rings.isEmpty())
+        }
+    }
+
+    private fun fingerprint(ring: PGPPublicKeyRing) = Fingerprint.of(ring.publicKey.fingerprint)
 
     private companion object {
         val created = Instant.parse("2025-01-01T12:00:00Z")

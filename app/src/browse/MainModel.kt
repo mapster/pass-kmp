@@ -29,14 +29,17 @@ import no.rosbach.pass.app.health.StoreHealth
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
+import no.rosbach.pass.app.store.UntrustedKey
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.StoreListing
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.core.errors.GitIoFailure
+import no.rosbach.pass.core.errors.ImportKeyError
 import no.rosbach.pass.core.errors.OpenError
 import no.rosbach.pass.core.errors.PinEntryCancelled
+import no.rosbach.pass.core.errors.TrustKeyError
 import no.rosbach.pass.core.errors.UnknownHostKey
 import no.rosbach.pass.core.errors.UseCardError
 import no.rosbach.pass.core.generator.PasswordGenerator
@@ -66,6 +69,10 @@ class MainModel(
     val listing: StateFlow<StoreListing> get() = store.listing
     val profiles: StateFlow<List<String>> get() = store.profiles
     val keyWarnings: StateFlow<List<KeyWarning>> get() = store.keyWarnings
+
+    /** See [StoreSession.untrustedKeys] and [StoreSession.brokenKeys]. */
+    val untrustedKeys: StateFlow<List<UntrustedKey>> get() = store.untrustedKeys
+    val brokenKeys: StateFlow<List<AppFileUnusable>> get() = store.brokenKeys
     val settings: StateFlow<Settings> get() = settingsFile.current
     val pinCached: StateFlow<Boolean> get() = card.pinCached
 
@@ -235,6 +242,13 @@ class MainModel(
         }
         Unit.ok()
     }.await()
+
+    /** Keeps the key in [file] for [recipient], as [StoreSession.importKey] does. Trusting it is another question. */
+    suspend fun importKey(file: Path, recipient: String): Outcome<Unit, ImportKeyError> =
+        scope.async { store.importKey(file, recipient) }.await()
+
+    /** Trusts [key], which is as the user was shown it, as [StoreSession.trustKey] does. */
+    suspend fun trustKey(key: UntrustedKey): Outcome<Unit, TrustKeyError> = scope.async { store.trustKey(key) }.await()
 
     /** Forgets the PIN, and locks the card in the background. */
     fun forgetPin() {

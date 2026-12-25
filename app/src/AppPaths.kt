@@ -19,6 +19,9 @@ class AppPaths(val root: Path) {
     /** Has a directory for each time that files which something else had changed were taken out of [store]. */
     val setAside: Path = root.resolve("set-aside")
 
+    /** See [no.rosbach.pass.app.store.LocalKeys]. */
+    val keys: Path = root.resolve("keys")
+
     /** Locked by the running app, so that only one runs at a time. */
     val lock: Path = root.resolve("lock")
 }

@@ -547,4 +547,34 @@ class ErrorsTest {
         )
         assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
     }
+
+    private fun describe(error: ImportKeyError): String = when (error) {
+        is AppFileUnusable -> "AppFileUnusable"
+        is RecipientNotFound -> "RecipientNotFound"
+    }
+
+    @Test
+    fun `exhaustive when over ImportKeyError covers every leaf`() {
+        val leaves: List<ImportKeyError> = listOf(
+            AppFileUnusable("key.asc", "detail"),
+            RecipientNotFound("test@example.invalid"),
+        )
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
+
+    private fun describe(error: TrustKeyError): String = when (error) {
+        is AppFileUnusable -> "AppFileUnusable"
+        is StoreIoFailure -> "StoreIoFailure"
+        KeyChanged -> "KeyChanged"
+    }
+
+    @Test
+    fun `exhaustive when over TrustKeyError covers every leaf`() {
+        val leaves: List<TrustKeyError> = listOf(
+            AppFileUnusable("settings.json", "detail"),
+            StoreIoFailure("list", "detail"),
+            KeyChanged,
+        )
+        assertEquals(leaves.map { it::class.simpleName }, leaves.map(::describe))
+    }
 }

@@ -56,7 +56,7 @@ class MessagesTest {
         FilesChangedOutside(text, List(5) { text }),
         InvalidEntryName(text, text), EntryAlreadyExists(text), EntryChanged(text), NameTooSimilar(text, text),
         OtherRecipients(""), OtherRecipients(text), RecipientUntrusted(text, fingerprint),
-        RecipientExpired(text, text, expiry), RecipientRevoked(text, text),
+        RecipientExpired(text, text, expiry), RecipientRevoked(text, text), KeyChanged,
     ) + CardUnavailableReason.entries.map(::CardUnavailable)
 
     private fun warnings(text: String): List<KeyWarning> = listOf(
@@ -86,9 +86,24 @@ class MessagesTest {
         (error as? WriteEntryError)?.message(),
         (error as? EncryptError)?.message(),
         (error as? EditorError)?.message(),
+        (error as? TrustKeyError)?.message(),
     )
 
-    private fun allMessages(text: String) = errors(text).flatMap(::messages) + warnings(text).map { it.message() }
+    private fun allMessages(text: String) = errors(text).flatMap(::messages) + warnings(text).map { it.message() } +
+        errors(text).filterIsInstance<ImportKeyError>().map { it.message() }
+
+    @Test
+    fun `a failed import is about the file that was chosen, and not about the store`() {
+        val errors: List<ImportKeyError> =
+            listOf(AppFileUnusable("/tmp/key.asc", "it has a secret key"), RecipientNotFound("a@example.invalid"))
+        assertEquals(
+            listOf(
+                "No key was imported. /tmp/key.asc can't be used. It has a secret key.",
+                "No key was imported. The file has no key that can be used for a@example.invalid. Choose another file.",
+            ),
+            errors.map { it.message() },
+        )
+    }
 
     @Test
     fun `a conflict has the name of the entry or the file, through forDisplay`() {
@@ -118,7 +133,7 @@ class MessagesTest {
             CopyError::class, SyncError::class, UseCardError::class, SetupError::class, StartError::class,
             OpenError::class, CardIoError::class, AppFileUnusable::class, CreateEntryError::class,
             EditEntryError::class, DeleteEntryError::class, MoveEntryError::class,
-            EditorError::class,
+            EditorError::class, TrustKeyError::class,
         )
         assertTrue(shown.size > 30, "$shown")
         assertEquals(shown, errors("text").map { it.javaClass }.toSet())

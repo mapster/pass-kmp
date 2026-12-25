@@ -21,6 +21,7 @@ class ErrorsReflectionTest {
         StoreIoFailure::class.java,
         NotChanged::class.java,
         AppFileUnusable::class.java,
+        KeyChanged::class.java,
         FieldMissing::class.java,
         ClipboardBusy::class.java,
         CardUnavailable::class.java,

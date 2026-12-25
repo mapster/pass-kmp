@@ -92,6 +92,14 @@ object KeyInspector {
             ?.first?.decodeToString()
     }
 
+    /** Whether [ring] has a user ID with `<[email]>`, in any case, that it has certified itself and not revoked. */
+    internal fun hasEmail(ring: PGPPublicKeyRing, email: String): Boolean {
+        val primary = ring.publicKey
+        return primary.rawUserIDs.asSequence()
+            .filter { it.decodeToString().contains("<$email>", ignoreCase = true) }
+            .any { primary.currentCertification(it) != null }
+    }
+
     /** Health of the best encryption and authentication subkeys of [ring], the key found for the recipient [spec]. */
     fun health(spec: String, ring: PGPPublicKeyRing?, now: Instant, warnWithin: Duration): KeyHealth {
         fun state(usage: SubkeyUsage): SubkeyState =

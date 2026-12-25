@@ -23,12 +23,16 @@ import no.rosbach.pass.core.StoreListing
 import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.core.errors.EntryNotFound
 import no.rosbach.pass.core.errors.GitIoFailure
+import no.rosbach.pass.core.errors.ImportKeyError
+import no.rosbach.pass.core.errors.KeyChanged
 import no.rosbach.pass.core.errors.OpenError
 import no.rosbach.pass.core.errors.ReadEntryError
 import no.rosbach.pass.core.errors.RecipientExpired
 import no.rosbach.pass.core.errors.StoreIoFailure
+import no.rosbach.pass.core.errors.TrustKeyError
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.map
 import no.rosbach.pass.core.ok
@@ -81,6 +85,7 @@ class StoreSession private constructor(
     private val settings: SettingsFile,
     private val session: CardSession,
     private val credentials: CardCredentials,
+    private val localKeys: LocalKeys,
     opened: Outcome<GitStoreRepository, OpenError>,
     /** See [AppPaths.setAside]. */
     val setAside: Path,
@@ -89,8 +94,14 @@ class StoreSession private constructor(
     /** The clone, or null as [sync] is. */
     internal val repository: GitStoreRepository? = opened.valueOrNull()
 
+    /** The one that [crypto] has. This and [inStore] are only used while the keys are loaded. */
+    private var keyring = PublicKeyring.of()
+
+    /** The keys in [keyring] that the store has. */
+    private var inStore = emptySet<Fingerprint>()
+
     // Without keys until they are loaded. That is enough for reading, which takes the card's key.
-    private val crypto = ReloadingCrypto(passCrypto(PublicKeyring.of(), settings.current.value.trusted()))
+    private val crypto = ReloadingCrypto(passCrypto(keyring, settings.current.value.trusted()))
 
     val syncProblem: OpenError? = opened.errorOrNull()
 
@@ -113,6 +124,15 @@ class StoreSession private constructor(
 
     /** What is wrong with the keys of the recipients in the store, as of the last [refresh]. Most urgent first. */
     val keyWarnings: StateFlow<List<KeyWarning>> = mutableKeyWarnings.asStateFlow()
+
+    private val mutableUntrustedKeys = MutableStateFlow(emptyList<UntrustedKey>())
+    private val mutableBrokenKeys = MutableStateFlow(emptyList<AppFileUnusable>())
+
+    /** The keys in [keyWarnings] that aren't trusted, once each, as of the last [refresh]. */
+    val untrustedKeys: StateFlow<List<UntrustedKey>> = mutableUntrustedKeys.asStateFlow()
+
+    /** The files in [AppPaths.keys] that can't be used, and so are left out, as of the last [refresh]. */
+    val brokenKeys: StateFlow<List<AppFileUnusable>> = mutableBrokenKeys.asStateFlow()
 
     /**
      * Whether logging in to the remote may ask the user for the PIN. When not, and none is cached, a sync that needs it
@@ -185,8 +205,9 @@ class StoreSession private constructor(
     private val closed = AtomicBoolean()
 
     /**
-     * Lists the entries again, and reads the key files again. [Settings.trustedKeys] and [Settings.expiryWarningDays]
-     * count from here on. Call it after a sync, after changing those settings, and now and then, as keys expire.
+     * Lists the entries again, and reads the key files again, those of [LocalKeys] too. [Settings.trustedKeys]
+     * and [Settings.expiryWarningDays] count from here on. Call it after a sync, after changing those settings, and now
+     * and then, as keys expire.
      *
      * A key file that is damaged is left out. When the store can't be listed, nothing changes. When only the key files
      * can't be read, the result is an error too, but just the keys stay as they were.
@@ -197,6 +218,36 @@ class StoreSession private constructor(
             mutableRefreshes.update { it + 1 }
             loadKeys()
         }
+    }
+
+    /**
+     * Keeps the key in [file] that is for [recipient], see [LocalKeys.find]. It isn't trusted by this, so it is among
+     * the [untrustedKeys] afterwards, unless the user has trusted it before.
+     */
+    suspend fun importKey(file: Path, recipient: String): Outcome<Unit, ImportKeyError> {
+        withContext(Dispatchers.IO) {
+            val found = localKeys.find(file, recipient).ifError { return@withContext it.err() }
+            localKeys.keep(found)
+        }.ifError { return it.err() }
+        refresh().ifError { return AppFileUnusable(it.operation, it.detail).err() }
+        return Unit.ok()
+    }
+
+    /**
+     * Has new passwords encrypted to [key], which the user was shown as it is here, one of [untrustedKeys]. The key
+     * files are read again first. When another key is there for one of its recipients by now, or it is for others too,
+     * that is [KeyChanged], and nothing is trusted.
+     */
+    suspend fun trustKey(key: UntrustedKey): Outcome<Unit, TrustKeyError> {
+        refresh().ifError { return it.err() }
+        if (key.fingerprint in settings.current.value.trusted()) return Unit.ok()
+        val now = untrustedKeys.value.find { it.fingerprint == key.fingerprint }
+        if (now?.recipients != key.recipients) return KeyChanged.err()
+        withContext(Dispatchers.IO) {
+            settings.update { it.copy(trustedKeys = it.trustedKeys + key.fingerprint.hex) }
+        }.ifError { return it.err() }
+        refresh().ifError { return it.err() }
+        return Unit.ok()
     }
 
     private fun list(): Outcome<Unit, StoreIoFailure> {
@@ -212,11 +263,34 @@ class StoreSession private constructor(
     private fun loadKeys(): Outcome<Unit, StoreIoFailure> {
         val now = settings.current.value
         val trusted = now.trusted()
-        val loaded = store.publicKeyFiles().map { crypto.current = passCrypto(PublicKeyring.load(it), trusted) }
+        val local = localKeys.load(trusted)
+        mutableBrokenKeys.value = local.broken
+        val loaded = store.publicKeyFiles().map { files ->
+            inStore = PublicKeyring.load(files).fingerprints()
+            // The store's first, so that a key that it gets for a recipient goes before the one that was imported.
+            keyring = PublicKeyring.load(files + local.files)
+            crypto.current = passCrypto(keyring, trusted)
+        }
         val health = crypto.keyHealth(recipients(), clock.now(), now.expiryWarningDays.days)
-        mutableKeyWarnings.value = keyWarnings(health, trusted)
+        val warnings = keyWarnings(health, trusted)
+        // Before the warnings, which are what leads to them.
+        mutableUntrustedKeys.value = untrusted(warnings)
+        mutableKeyWarnings.value = warnings
         return loaded
     }
+
+    private fun untrusted(warnings: List<KeyWarning>): List<UntrustedKey> =
+        warnings.filterIsInstance<KeyWarning.Untrusted>().groupBy { it.fingerprint }.map { [fingerprint, same] ->
+            UntrustedKey(
+                fingerprint,
+                userId = keyring.resolve(fingerprint.hex)?.let(KeyInspector::primaryUserId),
+                recipients = same.map { it.recipient }.toSet(),
+                isLocal = fingerprint !in inStore,
+            )
+        }
+
+    private fun PublicKeyring.fingerprints(): Set<Fingerprint> =
+        rings.map { Fingerprint.of(it.publicKey.fingerprint) }.toSet()
 
     /**
      * Everyone in the `.gpg-id` files. When one of those, or any folder, can't be read, it is everyone that the entries
@@ -266,7 +340,9 @@ class StoreSession private constructor(
                     val opened = GitStoreRepository.open(
                         paths.store, committer(store, settings.current.value), access,
                     )
-                    val session = StoreSession(store, settings, card.session, credentials, opened, paths.setAside, clock)
+                    val session = StoreSession(
+                        store, settings, card.session, credentials, LocalKeys(paths), opened, paths.setAside, clock,
+                    )
                     session.list().ifError {
                         session.close()
                         return@withContext it.err()
@@ -291,6 +367,17 @@ class StoreSession private constructor(
         }
     }
 }
+
+/**
+ * A key that there is for [recipients], but that the user hasn't trusted. [userId] is null when it has no valid one.
+ * [isLocal] is whether the store doesn't have it, so that it is from [LocalKeys].
+ */
+data class UntrustedKey(
+    val fingerprint: Fingerprint,
+    val userId: String?,
+    val recipients: Set<String>,
+    val isLocal: Boolean,
+)
 
 /** Logs in with the card's key that is in the settings at that moment. */
 internal class CardCredentials(private val settings: SettingsFile, private val session: CardSession) :

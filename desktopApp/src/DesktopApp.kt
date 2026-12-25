@@ -545,6 +545,7 @@ private fun MainWindow(desktop: DesktopApp) {
                 waitingCopy = copies?.waiting,
                 isQuitWanted = desktop.isQuitWanted,
                 onStay = desktop::stay,
+                chooseFile = { chooseKeyFile(window) },
                 onQuit = desktop::quit,
             )
         }

@@ -1,9 +1,14 @@
 package no.rosbach.pass.crypto.keys
 
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.MalformedMessage
+import no.rosbach.pass.core.ok
 import org.bouncycastle.bcpg.ArmoredInputStream
 import org.bouncycastle.openpgp.PGPException
 import org.bouncycastle.openpgp.PGPObjectFactory
 import org.bouncycastle.openpgp.PGPPublicKeyRing
+import org.bouncycastle.openpgp.PGPSecretKeyRing
 import org.bouncycastle.openpgp.operator.bc.BcKeyFingerprintCalculator
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -12,32 +17,42 @@ import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
+/**
+ * What is in a key file that all could be read: its public keys, and whether it [hasSecretKey] too, which is never
+ * among them.
+ */
+class KeyFile(val keyring: PublicKeyring, val hasSecretKey: Boolean)
+
 /** The public keys that entries can be encrypted to. Versions of the same key are merged into one ring. */
 class PublicKeyring private constructor(
-    private val rings: List<PGPPublicKeyRing>,
+    /** One for each key, in the order they were loaded in. */
+    val rings: List<PGPPublicKeyRing>,
     /** One line per unreadable file: `<file name>: <reason>`. */
     val warnings: List<String>,
 ) {
     /**
      * Finds the key for a `.gpg-id` line: a primary fingerprint (40 hex digits, spaces allowed), a long key ID of a
-     * primary or subkey (16 hex digits), or an email address. Hex forms may start with `0x`. The first loaded match
-     * wins, and primary key IDs go before subkey IDs. Null when nothing matches or the form isn't supported.
+     * primary or subkey (16 hex digits), or an email address in a user ID that the key itself has certified. Hex forms
+     * may start with `0x`. The first loaded match wins, and primary key IDs go before subkey IDs. Null when nothing
+     * matches or the form isn't supported.
      */
-    fun resolve(spec: String): PGPPublicKeyRing? {
+    fun resolve(spec: String): PGPPublicKeyRing? = matches(spec).firstOrNull()
+
+    /** All keys that match as in [resolve], which gives the first of them. */
+    fun resolveAll(spec: String): List<PGPPublicKeyRing> = matches(spec).distinct().toList()
+
+    private fun matches(spec: String): Sequence<PGPPublicKeyRing> {
         val trimmed = spec.trim()
+        val all = rings.asSequence()
         FINGERPRINT.matchEntire(trimmed.replace(" ", ""))?.let { match ->
             val fingerprint = match.groupValues[1].hexToByteArray()
-            return rings.firstOrNull { it.publicKey.hasFingerprint(fingerprint) }
+            return all.filter { it.publicKey.hasFingerprint(fingerprint) }
         }
         LONG_KEY_ID.matchEntire(trimmed)?.let { match ->
             val keyId = match.groupValues[1].hexToLong()
-            return rings.firstOrNull { it.publicKey.keyID == keyId }
-                ?: rings.firstOrNull { KeyInspector.hasBoundSubkey(it, keyId) }
+            return all.filter { it.publicKey.keyID == keyId } + all.filter { KeyInspector.hasBoundSubkey(it, keyId) }
         }
-        if (!EMAIL.matches(trimmed)) return null
-        return rings.firstOrNull { ring ->
-            ring.publicKey.userIDs.asSequence().any { it.contains("<$trimmed>", ignoreCase = true) }
-        }
+        return if (EMAIL.matches(trimmed)) all.filter { KeyInspector.hasEmail(it, trimmed) } else emptySequence()
     }
 
     companion object {
@@ -51,7 +66,7 @@ class PublicKeyring private constructor(
             val warnings = mutableListOf<String>()
             for (file in files) {
                 try {
-                    val loaded = parse(Files.readAllBytes(file))
+                    val loaded = parse(Files.readAllBytes(file)).filterIsInstance<PGPPublicKeyRing>()
                     if (loaded.isEmpty()) warnings += "${file.fileName}: contains no public key"
                     rings = loaded.fold(rings, ::merge)
                 } catch (e: IOException) {
@@ -67,6 +82,23 @@ class PublicKeyring private constructor(
             return PublicKeyring(rings, warnings)
         }
 
+        /** Reads the [content] of a key file, armored or binary. It is an error when any of it can't be read. */
+        fun parseFile(content: ByteArray): Outcome<KeyFile, MalformedMessage> {
+            fun malformed(e: Exception) = MalformedMessage(e.reason()).err()
+            return try {
+                val objects = parse(content)
+                val rings = objects.filterIsInstance<PGPPublicKeyRing>()
+                KeyFile(of(*rings.toTypedArray()), hasSecretKey = objects.any { it is PGPSecretKeyRing }).ok()
+            } catch (e: IOException) {
+                malformed(e)
+            } catch (e: PGPException) {
+                malformed(e)
+            } catch (e: RuntimeException) {
+                // As in [load]. Nothing here suspends, so this can't swallow a CancellationException.
+                malformed(e)
+            }
+        }
+
         fun of(vararg rings: PGPPublicKeyRing): PublicKeyring =
             PublicKeyring(rings.fold(emptyList(), ::merge), emptyList())
 
@@ -76,22 +108,22 @@ class PublicKeyring private constructor(
             return rings.toMutableList().also { it[index] = PGPPublicKeyRing.join(it[index], added) }
         }
 
-        private fun parse(content: ByteArray): List<PGPPublicKeyRing> {
+        private fun parse(content: ByteArray): List<Any> {
             // Binary OpenPGP packets always start with the high bit set; armor is ASCII.
             val isBinary = content.isNotEmpty() && content[0] < 0
-            if (isBinary) return publicKeyRings(PGPObjectFactory(content, BcKeyFingerprintCalculator()))
+            if (isBinary) return objects(PGPObjectFactory(content, BcKeyFingerprintCalculator()))
 
             val input = ByteArrayInputStream(content)
             return buildList {
                 // Each armored stream ends with its block; a file may hold several.
                 while (input.available() > 0) {
-                    addAll(publicKeyRings(PGPObjectFactory(ArmoredInputStream(input), BcKeyFingerprintCalculator())))
+                    addAll(objects(PGPObjectFactory(ArmoredInputStream(input), BcKeyFingerprintCalculator())))
                 }
             }
         }
 
-        private fun publicKeyRings(objects: PGPObjectFactory): List<PGPPublicKeyRing> =
-            generateSequence { objects.nextObject() }.filterIsInstance<PGPPublicKeyRing>().toList()
+        private fun objects(factory: PGPObjectFactory): List<Any> =
+            generateSequence { factory.nextObject() }.toList()
 
         private fun Exception.reason(): String = when (this) {
             is NoSuchFileException -> "file not found"

@@ -31,8 +31,10 @@ import no.rosbach.pass.core.errors.FieldMissing
 import no.rosbach.pass.core.errors.FilesChangedOutside
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.HostKeyChanged
+import no.rosbach.pass.core.errors.ImportKeyError
 import no.rosbach.pass.core.errors.IntegrityCheckFailed
 import no.rosbach.pass.core.errors.InvalidEntryName
+import no.rosbach.pass.core.errors.KeyChanged
 import no.rosbach.pass.core.errors.MalformedCardData
 import no.rosbach.pass.core.errors.MalformedMessage
 import no.rosbach.pass.core.errors.MoveEntryError
@@ -62,6 +64,7 @@ import no.rosbach.pass.core.errors.SshIdentityError
 import no.rosbach.pass.core.errors.StartError
 import no.rosbach.pass.core.errors.StoreIoFailure
 import no.rosbach.pass.core.errors.SyncError
+import no.rosbach.pass.core.errors.TrustKeyError
 import no.rosbach.pass.core.errors.UnknownHostKey
 import no.rosbach.pass.core.errors.UnrepresentableNames
 import no.rosbach.pass.core.errors.UnsupportedCardKey
@@ -81,8 +84,9 @@ import kotlin.time.toJavaInstant
 // What to tell the user about each error: what is wrong, and what to do about it if there is something to do.
 //
 // Each `message()` is for one set, and leaves what it shares with other sets to theirs, so that every leaf has its
-// words in one place. Only GitIoFailure has two, as it means something else for a change: that this was made. The
-// function for the narrowest type is the one that is called, also after a smart cast.
+// words in one place. GitIoFailure has two, as it means something else for a change: that this was made. So do those of
+// ImportKeyError, which are about a file that the user chose. The function for the narrowest type is the one that is
+// called, also after a smart cast.
 // Everything from outside the app goes through forDisplay().
 
 /** For a failed copy of an entry. */
@@ -277,6 +281,20 @@ fun OpenError.message(): String = when (this) {
     is NotAClone -> "The store can't be synced. ${detail.sentence()}"
     is UnsupportedRemote -> message()
     is GitIoFailure -> message()
+}
+
+/** For a key that couldn't be imported. */
+fun ImportKeyError.message(): String = when (this) {
+    is AppFileUnusable -> "No key was imported. ${file.forDisplay()} can't be used. ${detail.sentence()}"
+    is RecipientNotFound ->
+        "No key was imported. The file has no key that can be used for ${spec.forDisplay()}. Choose another file."
+}
+
+/** For a key that isn't trusted, although the user wanted that. */
+fun TrustKeyError.message(): String = when (this) {
+    is AppFileUnusable -> message()
+    is StoreIoFailure -> message()
+    KeyChanged -> "The key has changed since you were asked, so it wasn't trusted. Cancel, and look at it again."
 }
 
 // Leaves of several sets.

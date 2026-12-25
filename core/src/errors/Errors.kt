@@ -104,6 +104,12 @@ sealed interface SetupError
 /** Future: typealias StartError = AppFileUnusable | StoreIoFailure */
 sealed interface StartError
 
+/** Future: typealias ImportKeyError = AppFileUnusable | RecipientNotFound */
+sealed interface ImportKeyError
+
+/** Future: typealias TrustKeyError = AppFileUnusable | StoreIoFailure | KeyChanged */
+sealed interface TrustKeyError
+
 // Store leaves.
 
 /** An entry name failed validation. The store never returns it, but what the user types can give it. */
@@ -136,15 +142,23 @@ data class NoGpgId(val name: String) : RecipientsError, SetupError
 
 /** A filesystem operation failed; translated from java.nio `IOException` at the boundary. */
 data class StoreIoFailure(val operation: String, val detail: String) :
-    StoreAccessError, StoreMoveError, RecipientsError, SaveError, SetupError, StartError
+    StoreAccessError, StoreMoveError, RecipientsError, SaveError, SetupError, StartError,
+    TrustKeyError
 
 /** A change to the store's files was refused. Nothing was changed. [detail] says why. */
 data class NotChanged(val detail: String) : ChangeError
 
 // App leaves.
 
-/** A file of the app's own can't be read, understood or written. [detail] never quotes its content. */
-data class AppFileUnusable(val file: String, val detail: String) : UseCardError, SetupError, StartError
+/**
+ * A file of the app's own can't be read, understood or written, or one that the user gave it can't be used. [detail]
+ * never quotes its content.
+ */
+data class AppFileUnusable(val file: String, val detail: String) :
+    UseCardError, SetupError, StartError, ImportKeyError, TrustKeyError
+
+/** The key isn't the one that the user was asked about any more, or not for the same recipients. It isn't trusted. */
+data object KeyChanged : TrustKeyError
 
 // Copy leaves.
 
@@ -194,7 +208,7 @@ data class MalformedMessage(val detail: String) : DecryptError
 
 // Encrypt leaves.
 
-data class RecipientNotFound(val spec: String) : EncryptError, SetupError
+data class RecipientNotFound(val spec: String) : EncryptError, SetupError, ImportKeyError
 
 data class RecipientUntrusted(val spec: String, val primaryFingerprint: Fingerprint) : EncryptError
 

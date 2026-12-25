@@ -11,8 +11,9 @@ class AppPathsTest {
         val paths = AppPaths(root)
 
         assertEquals(
-            listOf("settings.json", "usage.json", "known_hosts", "store", "set-aside", "lock").map(root::resolve),
-            listOf(paths.settings, paths.usage, paths.knownHosts, paths.store, paths.setAside, paths.lock),
+            listOf("settings.json", "usage.json", "known_hosts", "store", "set-aside", "keys", "lock")
+                .map(root::resolve),
+            listOf(paths.settings, paths.usage, paths.knownHosts, paths.store, paths.setAside, paths.keys, paths.lock),
         )
     }
 }

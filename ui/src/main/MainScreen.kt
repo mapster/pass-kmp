@@ -1,5 +1,6 @@
 package no.rosbach.pass.ui.main
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,6 +24,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -61,6 +64,7 @@ import no.rosbach.pass.ui.components.now
 import no.rosbach.pass.ui.edit.DraftFields
 import no.rosbach.pass.ui.edit.EditActions
 import no.rosbach.pass.ui.edit.EditScreen
+import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -69,7 +73,7 @@ import kotlin.time.Duration.Companion.seconds
  * question, the form and the others.
  *
  * For [waitingCopy], see `AppScreen`. [onQuit] ends the app. While [isQuitWanted], it is called if there is no changed
- * draft, or when the user has discarded that. Otherwise [onStay] is.
+ * draft, or when the user has discarded that. Otherwise [onStay] is. For [chooseFile], see `AppScreen`.
  */
 @Composable
 internal fun MainScreen(
@@ -77,6 +81,7 @@ internal fun MainScreen(
     waitingCopy: Copied? = null,
     isQuitWanted: Boolean = false,
     onStay: () -> Unit = {},
+    chooseFile: (suspend () -> Path?)? = null,
     onQuit: () -> Unit,
 ) {
     val browser = model.browser
@@ -85,6 +90,12 @@ internal fun MainScreen(
     val health = model.health
     var panel by remember { mutableStateOf(Panel.ENTRY) }
     var isPuttingBack by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val currentChooseFile by rememberUpdatedState(chooseFile)
+    val canChoose = chooseFile != null
+    val keys = remember(model, canChoose) {
+        KeyActions(model, scope, if (canChoose) suspend { currentChooseFile?.invoke() } else null)
+    }
     val draft by editor.state.collectAsState()
     val fields = draft?.let { begun -> remember(begun.draftNumber) { DraftFields(editor, begun) } }
     if (fields != null) DisposableEffect(fields) { onDispose { fields.leave() } }
@@ -163,6 +174,7 @@ internal fun MainScreen(
     fun back(): Boolean {
         val editing = draft?.phase
         when {
+            keys.asked != null && phase().isResting -> keys.cancel()
             isPuttingBack && phase().isResting -> isPuttingBack = false
             panel == Panel.CONFLICTS && conflicts.back() -> {}
             panel == Panel.HEALTH && health.back() -> {}
@@ -244,7 +256,9 @@ internal fun MainScreen(
                 )
                 VerticalDivider()
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    KeyWarnings(model.keyWarnings.collectAsState().value)
+                    // The question takes the room of the warnings.
+                    keys.asked?.let { KeyQuestion(it, keys, guard) } ?: KeyWarnings(model, keys)
+                    FailedImport(keys)
                     Column(Modifier.weight(1f).fillMaxWidth()) {
                         val edited = draft
                         when {
@@ -352,19 +366,55 @@ private fun ChangeNote(failure: GitIoFailure?) {
     }
 }
 
-/** All of [warnings], in the order they come in. */
+/** All that is wrong with the keys, in the order of the warnings, and what can be done about it. */
 @Composable
-internal fun KeyWarnings(warnings: List<KeyWarning>) {
-    if (warnings.isEmpty()) return
+private fun KeyWarnings(model: MainModel, keys: KeyActions) {
+    val warnings by model.keyWarnings.collectAsState()
+    val untrusted by model.untrustedKeys.collectAsState()
+    val broken by model.brokenKeys.collectAsState()
+    if (warnings.isEmpty() && broken.isEmpty()) return
     val colors = MaterialTheme.colorScheme
     ScrollArea(Modifier.heightIn(max = 120.dp), PaddingValues(horizontal = 16.dp, vertical = 10.dp)) {
         for (warning in warnings) {
-            Text(
-                text = warning.message(),
-                color = if (warning is KeyWarning.ExpiresSoon) colors.onSurface else colors.error,
-                style = MaterialTheme.typography.bodySmall,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = warning.message(),
+                    modifier = Modifier.weight(1f),
+                    color = if (warning is KeyWarning.ExpiresSoon) colors.onSurface else colors.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                when (warning) {
+                    is KeyWarning.NotFound -> ImportButton("Import key…", warning.recipient, keys)
+                    is KeyWarning.Untrusted -> Column(horizontalAlignment = Alignment.End) {
+                        TextButton(onClick = { keys.ask(warning.recipient) }, enabled = !keys.isBusy) { Text("Trust…") }
+                        // Or a wrong file would leave no way but to trust what was in it.
+                        if (untrusted.any { it.isLocal && it.fingerprint == warning.fingerprint }) {
+                            ImportButton("Import another key…", warning.recipient, keys)
+                        }
+                    }
+                    is KeyWarning.Revoked, is KeyWarning.Expired, is KeyWarning.ExpiresSoon -> Unit
+                }
+            }
         }
+        for (error in broken) Text(error.message(), color = colors.error, style = MaterialTheme.typography.bodySmall)
+    }
+    HorizontalDivider()
+}
+
+@Composable
+private fun ImportButton(label: String, recipient: String, keys: KeyActions) {
+    if (keys.canImport) TextButton(onClick = { keys.import(recipient) }, enabled = !keys.isBusy) { Text(label) }
+}
+
+/** Tells why no key was imported, until the user has read it. */
+@Composable
+private fun FailedImport(keys: KeyActions) {
+    val error = keys.importError ?: return
+    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        ScrollArea(Modifier.weight(1f).heightIn(max = 96.dp), PaddingValues(vertical = 8.dp)) {
+            ErrorText(error.message())
+        }
+        TextButton(keys::dismissImportError) { Text("Dismiss") }
     }
     HorizontalDivider()
 }

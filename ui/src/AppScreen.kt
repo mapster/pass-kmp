@@ -26,6 +26,7 @@ import no.rosbach.pass.ui.components.ErrorText
 import no.rosbach.pass.ui.components.PlainText
 import no.rosbach.pass.ui.main.MainScreen
 import no.rosbach.pass.ui.setup.SetupScreen
+import java.nio.file.Path
 
 /**
  * Shows whatever [app] is doing: starting, setting up, ready or broken. It fills its window, which can be as small as
@@ -40,6 +41,9 @@ import no.rosbach.pass.ui.setup.SetupScreen
  *
  * [onQuit] ends the app. For quitting that is chosen elsewhere, the caller sets [isQuitWanted] while there is a changed
  * draft. The user is asked here, and either [onQuit] or [onStay] is called.
+ *
+ * [chooseFile] has the user choose a file with a key, and gives null when they don't. Without it, keys can't be
+ * imported.
  */
 @Composable
 fun AppScreen(
@@ -51,13 +55,14 @@ fun AppScreen(
     waitingCopy: Copied? = null,
     isQuitWanted: Boolean = false,
     onStay: () -> Unit = {},
+    chooseFile: (suspend () -> Path?)? = null,
     onQuit: () -> Unit,
 ) = Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
     when (app) {
         AppState.Starting -> Starting()
         is AppState.SettingUp -> if (clipboard == null) Starting() else SetupScreen(app.setup, card, clipboard, scope)
         is AppState.Ready ->
-            if (main == null) Starting() else MainScreen(main, waitingCopy, isQuitWanted, onStay, onQuit)
+            if (main == null) Starting() else MainScreen(main, waitingCopy, isQuitWanted, onStay, chooseFile, onQuit)
         is AppState.Broken -> Centered {
             ErrorText(app.error.message())
             OutlinedButton(onQuit) { Text("Quit") }
