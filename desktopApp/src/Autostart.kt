@@ -64,18 +64,22 @@ internal fun isSway(os: Os, env: (String) -> String?): Boolean =
     os == Os.LINUX && !env("SWAYSOCK").isNullOrEmpty()
 
 private const val ARGUMENT = "--background"
-private const val NOT_OURS = "the app didn't make it, so it is left alone"
+
+private fun notOurs(what: String) = "$what, and the app didn't make it, so it is left alone"
 
 /** A [file] that the system reads at login. What the app made has [marker] on a line of its own. */
 private abstract class AutostartFile(private val file: Path, private val marker: String) : Autostart {
-    /** What to write, or null when the launcher can't be written in such a file. */
-    protected abstract val content: String?
+    /** Why the system couldn't start the launcher by such a file, or null when it can. */
+    protected abstract val problem: String?
+
+    /** What to write when there is no [problem]. */
+    protected abstract val content: String
 
     /** Whether the system starts this launcher by [text]. */
     protected abstract fun starts(text: String): Boolean
 
     override fun isOn(): Boolean? = try {
-        read()?.let(::starts) ?: false
+        read()?.let { problem == null && starts(it) } ?: false
     } catch (_: IOException) {
         null
     }
@@ -83,13 +87,11 @@ private abstract class AutostartFile(private val file: Path, private val marker:
     override fun set(on: Boolean): Outcome<Unit, AppFileUnusable> = try {
         val there = read()
         val isOurs = there != null && !Files.isSymbolicLink(file) && marker in there.lines()
-        val new = content
         when {
             // Also a link that leads nowhere.
-            !isOurs && (there != null || Files.isSymbolicLink(file)) -> unusable(NOT_OURS)
+            !isOurs && (there != null || Files.isSymbolicLink(file)) -> unusable(notOurs("there is $file"))
             !on -> Files.deleteIfExists(file).let { Unit.ok() }
-            new == null -> unusable("the path of the app has characters that can't be in such a file")
-            else -> PrivateFile(file).write(new.encodeToByteArray()).ok()
+            else -> problem?.let(::unusable) ?: PrivateFile(file).write(content.encodeToByteArray()).ok()
         }
     } catch (e: IOException) {
         unusable(e.toString())
@@ -105,41 +107,39 @@ private class DesktopEntry(config: Path, launcher: String) :
     AutostartFile(config.resolve("autostart/passkmp.desktop"), DESKTOP_MARKER) {
 
     /**
-     * By the Desktop Entry Specification, "The Exec key" and "Possible value types". An argument in quotes has a \
-     * before each ", `, $ and \, and a % is written twice. Then each \ is written twice, as in any value. The path may
-     * not have an =, and a value has no control characters.
+     * Only what every desktop starts. The Desktop Entry Specification has no = in a path. It has ways to write the
+     * others, but GLib and systemd look for the program before they turn %% into %, and systemd 259 takes away each \
+     * once more, and refuses a program with a quote, $ or ` in its path. Java has U+FFFD for what it couldn't read, so
+     * such a path isn't the real one.
      */
-    private val exec: String? = launcher.takeIf { path -> path.none { it == '=' || it.isISOControl() } }?.let { path ->
-        val quoted = path.replace(QUOTED) { "\\" + it.value }.replace("%", "%%")
-        "\"$quoted\" $ARGUMENT".replace("\\", "\\\\")
-    }
+    override val problem = launcher.firstOrNull { it in "=%\\\"'$`" }
+        ?.let { "the path of the app, $launcher, has a $it, and some desktops can't start it then" }
+        ?: NOT_IN_FILE.takeIf { launcher.any { it.isISOControl() || it == '\uFFFD' } }
 
-    override val content = exec?.let {
-        """
+    /** What is left needs only the quotes, by "The Exec key" in the specification. */
+    private val exec = "\"$launcher\" $ARGUMENT"
+
+    override val content = """
         [Desktop Entry]
         Type=Application
         Name=passkmp
-        Exec=$it
+        Exec=$exec
         Terminal=false
         $DESKTOP_MARKER
 
-        """.trimIndent()
-    }
+    """.trimIndent()
 
     /** Desktops turn it off with `Hidden`, or as GNOME does. */
     override fun starts(text: String): Boolean {
         val values = text.lines().dropWhile { it.trim() != "[Desktop Entry]" }.drop(1)
             .takeWhile { !it.startsWith("[") }
             .associate { it.substringBefore('=').trim() to it.substringAfter('=').trim() }
-        return exec != null && values["Exec"] == exec && values["Hidden"] != "true" &&
+        return values["Exec"] == exec && values["Hidden"] != "true" &&
             values["X-GNOME-Autostart-enabled"] != "false"
-    }
-
-    private companion object {
-        val QUOTED = Regex("""["`$\\]""")
     }
 }
 
+private const val NOT_IN_FILE = "the path of the app has a character that can't be in such a file"
 private const val DESKTOP_MARKER = "X-passkmp-MadeByApp=true"
 
 /** For macOS, by `launchd.plist(5)`. `launchctl` isn't told, so it counts from the next login. */
@@ -147,9 +147,11 @@ private class LaunchAgent(home: Path, launcher: String) :
     AutostartFile(home.resolve("Library/LaunchAgents/no.rosbach.pass.plist"), PLIST_MARKER) {
 
     /** XML 1.0 has no control characters but white space, which a parser may change. */
-    override val content = launcher.takeIf { path -> path.none { it.isISOControl() } }?.let { path ->
-        val escaped = path.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        """
+    override val problem = NOT_IN_FILE.takeIf { launcher.any { it.isISOControl() } }
+
+    private val escaped = launcher.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    override val content = """
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
         $PLIST_MARKER
@@ -167,8 +169,7 @@ private class LaunchAgent(home: Path, launcher: String) :
         </dict>
         </plist>
 
-        """.trimIndent()
-    }
+    """.trimIndent()
 
     override fun starts(text: String) = text == content
 }
@@ -202,9 +203,9 @@ private class RunValue(
 
     override fun set(on: Boolean): Outcome<Unit, AppFileUnusable> {
         val value = find().ifError { return it.err() }
-        if (value != null && !value.isOurs()) return unusable(NOT_OURS)
+        if (value != null && !value.isOurs()) return unusable(notOurs("there is a value $NAME in the registry"))
         if (!on && value == null) return Unit.ok()
-        if (on && !isValid) return unusable("the path of the app has characters that can't be in such a value")
+        if (on && !isValid) return unusable("the path of the app has a character that can't be in such a value")
         if (on && command.length > MAX_LENGTH) return unusable("the path of the app is too long for Windows")
         val ran = if (on) reg("add", KEY, "/v", NAME, "/t", TYPE, "/d", command, "/f")
         else reg("delete", KEY, "/v", NAME, "/f")
@@ -214,7 +215,18 @@ private class RunValue(
     /** Null when there is none. Lists the whole key, since `reg` fails in the same way for no value as for an error. */
     private fun find(): Outcome<Value?, AppFileUnusable> {
         val ran = reg("query", KEY)
-        return if (ran.exitCode == 0) valueIn(ran).ok() else unusable("the registry can't be read")
+        return when {
+            ran.exitCode == 0 -> valueIn(ran).ok()
+            isKeyMissing() -> null.ok()
+            else -> unusable("the registry can't be read")
+        }
+    }
+
+    /** Only when that is certain, as another error may hide a value that isn't ours. Adding a value makes the key. */
+    private fun isKeyMissing(): Boolean {
+        val ran = reg("query", PARENT)
+        val end = "\\CurrentVersion\\Run"
+        return ran.exitCode == 0 && ran.output.lines().none { it.trim().endsWith(end, ignoreCase = true) }
     }
 
     private fun valueIn(ran: Autostart.Ran): Value? = ran.output.lines().firstNotNullOfOrNull(LINE::matchEntire)
@@ -227,7 +239,8 @@ private class RunValue(
     private fun unusable(detail: String) = AppFileUnusable("$KEY\\$NAME", detail).err()
 
     private companion object {
-        const val KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+        const val PARENT = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion"
+        const val KEY = "$PARENT\\Run"
         const val NAME = "passkmp"
         const val TYPE = "REG_SZ"
 

@@ -250,9 +250,11 @@ class SettingsPanelTest {
     @Test
     fun `start at login stays as it is when it can't be changed, with the reason`() {
         runComposeUiTest {
-            show(StartAtLogin.Switch({ false }) { AppFileUnusable("passkmp.desktop", "the app didn't make it").err() })
+            show(StartAtLogin.Switch({ false }) { AppFileUnusable("x.desktop", "the app didn't make x.desktop").err() })
             loginSwitch().performScrollTo().performClick()
-            waitUntil { onAllNodesWithText("didn't make it", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            waitUntil { onAllNodesWithText("didn't make", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            // It isn't always about a file, nor about one of the app's.
+            onNodeWithText("Start at login wasn't changed. The app didn't make x.desktop.").assertExists()
             loginSwitch().assertIsOff()
         }
     }

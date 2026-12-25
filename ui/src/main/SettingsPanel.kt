@@ -43,6 +43,7 @@ import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.hotkey
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
+import no.rosbach.pass.app.text.startAtLoginMessage
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.errors.AppFileUnusable
@@ -174,7 +175,7 @@ private fun StartAtLoginSwitch(system: StartAtLogin.Switch) {
     fun change(on: Boolean) {
         isBusy = true
         scope.launch {
-            error = (system.set(on) as? Outcome.Err)?.error?.message()
+            error = (system.set(on) as? Outcome.Err)?.error?.startAtLoginMessage()
             isOn = system.isOn()
             isBusy = false
         }

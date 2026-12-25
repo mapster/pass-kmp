@@ -131,6 +131,14 @@ class DesktopAppTest {
     }
 
     @Test
+    fun `start at login is a line for the config under Sway`() {
+        assertEquals(StartAtLogin.InSwayConfig, app.start(isSway = true).startAtLogin)
+    }
+
+    @Test
+    fun `without a way to start at login, the settings get none`() = assertNull(app.start().startAtLogin)
+
+    @Test
     fun `quick while the app starts opens the popup once it is ready`() {
         app.setUp(listOf("personal/example.com"))
         val desktop = app.start()

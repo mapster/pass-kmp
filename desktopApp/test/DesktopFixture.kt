@@ -198,10 +198,11 @@ internal class DesktopFixture(
         onQuit: () -> Unit = {},
         createHotkey: (() -> Unit) -> GlobalHotkey? = { null },
         autostart: Autostart? = null,
+        isSway: Boolean = false,
     ): DesktopApp {
         desktop = DesktopApp(
             paths, socket, connector, clipboard(), copiesNeedFocus, onQuit, createTray, HOTKEY, createHotkey,
-            autostart,
+            autostart, isSway,
         )
         return desktop
     }

@@ -342,6 +342,9 @@ fun RecipientNotFound.message(): String =
 fun AppFileUnusable.message(): String =
     "The app can't use its file ${file.forDisplay()}. ${detail.sentence()} Check the file and try again."
 
+/** For starting at login. It may be about a file that isn't the app's, or no file at all, so the detail says it all. */
+fun AppFileUnusable.startAtLoginMessage(): String = "Start at login wasn't changed. ${detail.sentence()}"
+
 fun StoreIoFailure.message(): String =
     "The store's files can't be used (${operation.forDisplay()}). ${detail.sentence()}"
 

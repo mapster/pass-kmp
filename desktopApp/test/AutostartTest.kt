@@ -114,15 +114,10 @@ class AutostartTest {
     }
 
     @Test
-    fun `a launcher with spaces, quotes and percent signs is quoted right`() {
-        // By the Desktop Entry Specification: first for the argument, and then for the value, which doubles each \.
-        val odd = "/opt/my \"app\" 'x' 100%f \$HOME `id` a\\b;c"
-        val linux = autostart(Os.LINUX, odd)
+    fun `a launcher with spaces, quotes and percent signs is quoted right, where it can be`() {
+        val linux = autostart(Os.LINUX, "/opt/my app; (new) & ~ #1 *?|<> ø")
         linux.set(true).throwIfError()
-        assertEquals(
-            """"/opt/my \\"app\\" 'x' 100%%f \\${'$'}HOME \\`id\\` a\\\\b;c" --background""",
-            desktopFile.readText().exec(),
-        )
+        assertEquals("\"/opt/my app; (new) & ~ #1 *?|<> ø\" --background", desktopFile.readText().exec())
         assertEquals(true, linux.isOn())
 
         val mac = autostart(Os.MAC, "/Applications/R&D <\"it's\"> 100%.app/x")
@@ -153,8 +148,16 @@ class AutostartTest {
 
     @Test
     fun `a launcher that can't be written down is refused`() {
-        assertRefused(autostart(Os.LINUX, "/opt/a=b").set(true), "$desktopFile", "can't be in such a file")
-        assertRefused(autostart(Os.LINUX, "/opt/a\nb").set(true), "$desktopFile", "can't be in such a file")
+        for (sign in listOf("=", "%", "\\", "\"", "'", "$", "`")) {
+            val linux = autostart(Os.LINUX, "/opt/a${sign}b")
+            assertRefused(linux.set(true), "$desktopFile", "has a $sign, and some desktops can't start it then")
+            assertEquals(false, linux.isOn())
+            linux.set(false).throwIfError()
+        }
+        // The last is what Java has for a letter that it couldn't read.
+        for (sign in listOf("\n", "\uFFFD")) {
+            assertRefused(autostart(Os.LINUX, "/opt/a${sign}b").set(true), "$desktopFile", "can't be in such a file")
+        }
         assertRefused(autostart(Os.MAC, "/opt/a\u0001b").set(true), "$plist", "can't be in such a file")
         assertRefused(autostart(Os.WINDOWS, "C:\\a\"b").set(true), VALUE, "can't be in such a value")
         assertRefused(autostart(Os.WINDOWS, "C:\\" + "a".repeat(260)).set(true), VALUE, "too long")
@@ -169,14 +172,16 @@ class AutostartTest {
             file.writeText("something else")
             val autostart = autostart(os, "/opt/passkmp")
             assertEquals(false, autostart.isOn())
-            for (on in listOf(true, false)) assertRefused(autostart.set(on), "$file", "didn't make it")
+            for (on in listOf(true, false)) {
+                assertRefused(autostart.set(on), "$file", "there is $file, and the app didn't make it")
+            }
             assertEquals("something else", file.readText())
         }
         for (other in listOf("REG_SZ" to "C:\\other.exe", "REG_EXPAND_SZ" to "\"C:\\passkmp.exe\" --background")) {
             registry.value = other
             val autostart = autostart(Os.WINDOWS, "C:\\passkmp.exe")
             assertEquals(false, autostart.isOn())
-            for (on in listOf(true, false)) assertRefused(autostart.set(on), VALUE, "didn't make it")
+            for (on in listOf(true, false)) assertRefused(autostart.set(on), VALUE, "passkmp in the registry, and")
             assertEquals(other, registry.value)
         }
     }
@@ -248,6 +253,29 @@ class AutostartTest {
     }
 
     @Test
+    fun `on Windows, it is off without the key for it, and turning it on makes that`() {
+        registry.hasKey = false
+        val windows = autostart(Os.WINDOWS, "C:\\passkmp.exe")
+        assertEquals(false, windows.isOn())
+        windows.set(false).throwIfError()
+        assertFalse(registry.hasKey)
+
+        windows.set(true).throwIfError()
+
+        assertTrue(registry.hasKey)
+        assertEquals(true, windows.isOn())
+    }
+
+    @Test
+    fun `on Windows, a key that is there but can't be read isn't taken for a missing one`() {
+        registry.isKeyLocked = true
+        val windows = autostart(Os.WINDOWS, "C:\\passkmp.exe")
+        assertNull(windows.isOn())
+        for (on in listOf(true, false)) assertRefused(windows.set(on), VALUE, "can't be read")
+        assertNull(registry.value)
+    }
+
+    @Test
     fun `on Windows, a path that isn't printed right is still found`() {
         // reg prints in the code page of the console, which may lack a letter.
         val windows = autostart(Os.WINDOWS, "C:\\Users\\Zoë\\passkmp.exe")
@@ -287,6 +315,9 @@ class AutostartTest {
     private class FakeRegistry {
         /** Its type and data. */
         var value: Pair<String, String>? = null
+        var hasKey = true
+        /** Whether only its name can be read. */
+        var isKeyLocked = false
         var isBroken = false
         var isReadOnly = false
         val programs = mutableListOf<String>()
@@ -296,7 +327,12 @@ class AutostartTest {
             if (isBroken) return Autostart.Ran(1, "ERROR: Access is denied.")
             val arguments = command.drop(1)
             fun after(option: String) = arguments[arguments.indexOf(option) + 1]
+            if (arguments == listOf("query", PARENT)) {
+                val names = listOfNotNull("RunOnce", "Run".takeIf { hasKey })
+                return Autostart.Ran(0, names.joinToString("") { "HKEY_CURRENT_USER${PARENT.drop(4)}\\$it\r\n" })
+            }
             assertEquals(KEY, arguments[1])
+            if (isKeyLocked || !hasKey && arguments.first() != "add") return Autostart.Ran(1, "ERROR: …")
             return when (arguments.first()) {
                 "query" -> {
                     val searched = if ("/f" in arguments) after("/f") else null
@@ -306,7 +342,10 @@ class AutostartTest {
                     val exitCode = if (searched != null && found == null) 1 else 0
                     Autostart.Ran(exitCode, "\r\nHKEY_CURRENT_USER\\…\r\n$other$line")
                 }
-                "add" -> change { value = after("/t") to after("/d") }
+                "add" -> change {
+                    hasKey = true
+                    value = after("/t") to after("/d")
+                }
                 "delete" -> change { value = null }
                 else -> error("Not a command: $arguments")
             }.also { if (arguments.first() != "query") assertTrue("/f" in arguments && after("/v") == "passkmp") }
@@ -322,7 +361,8 @@ class AutostartTest {
     }
 
     private companion object {
-        const val KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+        const val PARENT = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion"
+        const val KEY = "$PARENT\\Run"
         const val VALUE = "$KEY\\passkmp"
     }
 }
