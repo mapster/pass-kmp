@@ -1,5 +1,7 @@
 package no.rosbach.pass.app.browse
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import no.rosbach.pass.app.UsageFile
 import no.rosbach.pass.app.copy.EntryCopier
@@ -11,11 +13,15 @@ import no.rosbach.pass.core.errors.EntryAlreadyExists
 import no.rosbach.pass.core.errors.EntryChanged
 import no.rosbach.pass.core.errors.InvalidEntryName
 import no.rosbach.pass.core.errors.NameTooSimilar
+import no.rosbach.pass.core.throwIfError
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.text.Normalizer
+import java.util.concurrent.CountDownLatch
+import kotlin.io.path.readBytes
+import kotlin.io.path.writeBytes
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -44,6 +50,7 @@ class BrowserChangesTest {
     }
 
     private val changing get() = browser.changing.value
+    private val failure get() = browser.failedChange.value
     private val selected get() = browser.state.value.selected?.path
 
     private fun select(path: String) = browser.select(clone.name(path))
@@ -173,6 +180,84 @@ class BrowserChangesTest {
         browser.confirmRename("work/new")
         browser.hide()
         clone.until { selected == "work/new" }
+    }
+
+    /** Confirms a deletion of [MAIL] that will fail, calls [leave] while it goes on, and lets it end. */
+    private suspend fun failToDelete(leave: () -> Unit) {
+        select(MAIL)
+        browser.askDelete()
+        browser.awaitVersion()
+        val held = CountDownLatch(1)
+        val reached = CompletableDeferred<Unit>()
+        val holding = clone.scope.launch {
+            checkNotNull(clone.store.repository).exclusive { reached.complete(Unit); held.await() }
+        }
+        reached.await()
+        browser.confirmDelete()
+        leave()
+        // Something else changes it before the deletion gets that far.
+        val file = clone.paths.store.resolve("$MAIL.gpg")
+        val content = file.readBytes()
+        file.writeBytes(content + 1)
+        held.countDown()
+        holding.join()
+        clone.until { failure != null || changing?.isBusy == false }
+        file.writeBytes(content)
+    }
+
+    @Test
+    fun `a confirmed deletion that fails after the question was left is told about until it is dismissed`() =
+        runBlocking {
+            start()
+            for (leave in listOf(browser::hide, { select(SHOP) }, browser::cancelChange)) {
+                failToDelete(leave)
+                assertNull(changing)
+                assertEquals(ChangeState.Deleting(clone.name(MAIL), false, EntryChanged(MAIL)), failure)
+                browser.hide()
+                select(SHOP)
+                assertNotNull(failure)
+                browser.dismissFailure()
+                assertNull(failure)
+            }
+        }
+
+    @Test
+    fun `a failure that the question shows is kept when that is left, but not when it is cancelled`() = runBlocking {
+        start()
+        failToDelete {}
+        assertNotNull(changing)
+        assertNull(failure)
+        browser.cancelChange()
+        assertNull(failure)
+
+        failToDelete {}
+        browser.hide()
+        assertNull(changing)
+        assertNotNull(failure)
+        browser.dismissFailure()
+
+        // This one was never tried.
+        select(MAIL)
+        browser.askRename()
+        browser.confirmRename("a//b")
+        select(SHOP)
+        assertNull(failure)
+    }
+
+    @Test
+    fun `a failure is told about until the next change works, whoever makes that`() = runBlocking {
+        start()
+        failToDelete { select(SHOP) }
+        rename(MAIL)
+        assertNotNull(failure, "that didn't work")
+        browser.confirmRename("work/new")
+        clone.until { failure == null && selected == "work/new" }
+
+        failToDelete(browser::hide)
+        assertNotNull(failure)
+        clone.sync.change { it.delete(clone.name("work/new"), it.versionOf(clone.name("work/new")).throwIfError()) }
+            .throwIfError()
+        clone.until { failure == null }
     }
 
     @Test

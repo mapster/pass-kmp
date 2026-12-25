@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -23,6 +24,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -32,17 +34,20 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.map
+import no.rosbach.pass.app.browse.Browser
 import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.edit.EditorPhase
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.store.KeyWarning
+import no.rosbach.pass.app.text.failure
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
 import no.rosbach.pass.app.text.recordedMessage
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.search.profile
+import no.rosbach.pass.ui.components.ErrorText
 import no.rosbach.pass.ui.components.NoteText
 import no.rosbach.pass.ui.components.PinOverlay
 import no.rosbach.pass.ui.components.ScrollArea
@@ -207,6 +212,7 @@ internal fun MainScreen(
                             else -> EntryDetails(state, model, guard, onEdit = { goTo { model.edit() } })
                         }
                     }
+                    FailedChange(browser)
                     ChangeNote(model.changeNote.collectAsState().value)
                     ClipboardNote(model.clipboard, waitingCopy)
                     HorizontalDivider()
@@ -221,6 +227,17 @@ internal fun MainScreen(
 private fun MainModel.edit() {
     val [name, opened] = browser.takeForEditing() ?: return
     val _ = editor.edit(opened, name)
+}
+
+/** Tells that a rename or deletion failed after its question was left, until the user has read it. */
+@Composable
+private fun FailedChange(browser: Browser) {
+    val failure = browser.failedChange.collectAsState().value?.failure() ?: return
+    HorizontalDivider()
+    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        ScrollArea(Modifier.weight(1f).heightIn(max = 96.dp), PaddingValues(vertical = 8.dp)) { ErrorText(failure) }
+        TextButton(browser::dismissFailure) { Text("Dismiss") }
+    }
 }
 
 /** Tells that the last change is saved, although the files don't have it yet. That is no error, nor shown as one. */

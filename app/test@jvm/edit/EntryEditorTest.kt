@@ -135,8 +135,10 @@ class EntryEditorTest {
     }
 
     @Test
-    fun `a sync that goes on doesn't delay the end of a save`() = runBlocking {
+    fun `a sync that goes on doesn't delay the end of a save, nor the wiping of the password`() = runBlocking {
         start()
+        val copies = CopyOnWriteArrayList<CharArray>()
+        editor.onSave = { copies += it.password }
         val release = CountDownLatch(1)
         val reached = CompletableDeferred<Unit>()
         clone.server.beforeCommand = {
@@ -149,6 +151,7 @@ class EntryEditorTest {
             assertSaved(NEW)
             reached.await()
             assertNull(editor.state.value)
+            assertTrue(isWiped(copies.single()), "the password must be wiped before the sync")
         } finally {
             release.countDown()
         }
@@ -400,6 +403,27 @@ class EntryEditorTest {
         assertEquals("mine\nlogin: me\nnote\n", clone.content(NEW))
     }
 
+    @Test
+    fun `an old name that can't be typed can be changed when it is saved as new`() = runBlocking {
+        start(" /mail" to CONTENT, SHOP to CONTENT)
+        edit(" /mail")
+        type("mine")
+        clone.commit(" /mail" to null)
+        clone.syncNow()
+        save()
+        assertEquals(EntryNotFound(" /mail"), error)
+
+        editor.saveAsNew()
+
+        assertNull(state.editing)
+        assertNotNull(state.nameProblem)
+        assertEquals(EditorPhase.Editing, phase)
+        editor.change { it.copy(name = NEW) }
+        save()
+        assertSaved(NEW)
+        assertEquals("mine\nlogin: me\nnote\n", clone.content(NEW))
+    }
+
     // Keys.
 
     @Test
@@ -643,6 +667,8 @@ class EntryEditorTest {
         reached.await()
         createNew()
         val password = assertNotNull(editor.passwordInPlace())
+        val copies = CopyOnWriteArrayList<CharArray>()
+        editor.onSave = { copies += it.password }
         editor.save()
         clone.scope.cancel()
         try {
@@ -651,6 +677,7 @@ class EntryEditorTest {
         } finally {
             held.countDown()
         }
+        clone.until { isWiped(copies.single()) }
     }
 
     @Test

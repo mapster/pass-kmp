@@ -1,5 +1,6 @@
 package no.rosbach.pass.app.text
 
+import no.rosbach.pass.app.browse.ChangeState
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.ExpiredRecipient
@@ -131,6 +132,12 @@ fun MoveEntryError.message(): String = when (this) {
     }
     is StoreIoFailure -> message()
     is GitIoFailure -> recordedMessage()
+}
+
+/** For a rename or deletion that failed, when the question that it was about isn't shown. Null when it didn't fail. */
+fun ChangeState.failure(): String? = when (this) {
+    is ChangeState.Renaming -> error?.let { "${name.path.forDisplay()} wasn't renamed. ${it.message()}" }
+    is ChangeState.Deleting -> error?.let { "${name.path.forDisplay()} wasn't deleted. ${it.message()}" }
 }
 
 /** For what both a new entry and a changed one can fail with. */

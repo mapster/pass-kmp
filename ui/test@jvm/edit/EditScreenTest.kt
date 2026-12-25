@@ -63,6 +63,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.awt.datatransfer.StringSelection
 import java.nio.file.Path
+import kotlin.io.path.appendText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -805,6 +806,30 @@ class EditScreenTest {
             click("Delete")
             await { browser.changing.value == null }
             assertShows("The change is saved, so don't make it again.")
+        }
+    }
+
+    @Test
+    fun `a deletion that fails after another entry was selected is told about until it is dismissed`() {
+        runComposeUiTest {
+            show()
+            select("shop")
+            click("Unlock")
+            await { browser.state.value.entry != null }
+            click("Delete")
+            val held = fixture.holdChanges()
+            click("Delete")
+            select("mail")
+            assertNull(browser.changing.value)
+            fixture.paths.store.resolve("$SHOP.gpg").appendText("changed")
+            held.countDown()
+            await { browser.failedChange.value != null }
+            assertShows("$SHOP wasn't deleted. $SHOP was changed on another device")
+            // Also while something else is shown.
+            click("Settings")
+            assertShows("$SHOP wasn't deleted.")
+            click("Dismiss")
+            assertGone("wasn't deleted")
         }
     }
 

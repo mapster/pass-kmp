@@ -64,6 +64,14 @@ class StoreSync(
      */
     val changeNote: StateFlow<GitIoFailure?> = mutableChangeNote.asStateFlow()
 
+    private val mutableChanges = MutableStateFlow(0)
+
+    /** How many changes were recorded here. This tells them apart, as two can fail in the same way after that. */
+    internal val changes: StateFlow<Int> = mutableChanges.asStateFlow()
+
+    /** Held while [changes] and [changeNote] change, so that they are about the same change. */
+    private val noting = Any()
+
     /** Held during a sync, so that [StoreSession.syncMayPrompt] is for that one only. */
     private val syncing = Mutex()
 
@@ -136,7 +144,10 @@ class StoreSync(
     internal suspend fun <E : Any> change(make: suspend (PassService) -> Outcome<Unit, E>): Outcome<Unit, E> {
         val outcome = withContext(Dispatchers.IO) { make(store.passwords) }
         if (!outcome.isRecorded()) return outcome
-        mutableChangeNote.value = (outcome as? Outcome.Err)?.error as? GitIoFailure
+        synchronized(noting) {
+            mutableChanges.value++
+            mutableChangeNote.value = (outcome as? Outcome.Err)?.error as? GitIoFailure
+        }
         // What can't be read now is as it was, and the change is made in any case.
         val _ = store.refresh()
         withContext(Dispatchers.IO) { store.sync?.refresh() }
@@ -205,13 +216,13 @@ class StoreSync(
     private suspend fun <T : Outcome<SyncResult, SyncError>?> refreshingAfter(block: suspend () -> T): T {
         var mayHavePulled = true
         // The files get that change at the start of a sync, whatever is pulled.
-        val note = changeNote.value
+        val [before, hadNote] = synchronized(noting) { changes.value to (changeNote.value != null) }
         try {
             return block().also {
-                mayHavePulled = note != null || it.mayHavePulled()
+                mayHavePulled = hadNote || it.mayHavePulled()
                 // Not one about a change that was made since.
-                if (it is Outcome.Ok<*>) {
-                    val _ = mutableChangeNote.compareAndSet(note, null)
+                if (it is Outcome.Ok<*>) synchronized(noting) {
+                    if (changes.value == before) mutableChangeNote.value = null
                 }
             }
         } finally {

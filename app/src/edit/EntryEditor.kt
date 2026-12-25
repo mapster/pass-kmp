@@ -238,6 +238,9 @@ class EntryEditor(
         update()
     }
 
+    /** Gets the copy that is being saved, for tests to see that it is wiped. */
+    internal var onSave: (Entry) -> Unit = {}
+
     /** The array itself, for tests to see that it is wiped. */
     internal fun passwordInPlace(): CharArray? = synchronized(lock) { open?.password }
 
@@ -311,6 +314,9 @@ class EntryEditor(
         val current = open ?: return
         if (failure(current) !is EntryNotFound) return
         current.editing = null
+        current.phase = EditorPhase.Editing
+        // The name may be one that can't be given to a new entry. Then this is as far as it gets.
+        update()
         save(current)
     }
 
@@ -347,17 +353,23 @@ class EntryEditor(
         val name = editing ?: EntryName.fromInput(current.draft.name, store.listing.value.names).ifError { return }
         // Its own copy, as the draft can be wiped while this is being saved.
         val entry = current.toEntry()
+        onSave(entry)
         current.phase = EditorPhase.Saving
         update()
         val job = scope.launch {
-            val outcome = sync.change { passwords ->
-                if (editing == null) return@change passwords.create(name, entry, store.confirmedKeys)
-                if (replaceNewer) {
-                    val newest = passwords.versionOf(name).ifError { return@change it.err() }
-                    synchronized(lock) { current.replaces = newest }
+            val outcome = try {
+                sync.change { passwords ->
+                    if (editing == null) return@change passwords.create(name, entry, store.confirmedKeys)
+                    if (replaceNewer) {
+                        val newest = passwords.versionOf(name).ifError { return@change it.err() }
+                        synchronized(lock) { current.replaces = newest }
+                    }
+                    val replaces = synchronized(lock) { checkNotNull(current.replaces) }
+                    passwords.edit(name, entry, replaces, store.confirmedKeys)
                 }
-                val replaces = synchronized(lock) { checkNotNull(current.replaces) }
-                passwords.edit(name, entry, replaces, store.confirmedKeys)
+            } finally {
+                // Not only at the end of the job, as the sync below can take long.
+                entry.clear()
             }
             val error = (outcome as? Outcome.Err)?.error?.takeUnless { outcome.isRecorded() }
             val failed = error?.let { phaseAfter(it, name) }

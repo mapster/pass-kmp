@@ -21,6 +21,7 @@ import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.AuthenticationRejected
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
+import no.rosbach.pass.core.errors.ChangeError
 import no.rosbach.pass.core.errors.FilesChangedOutside
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.NoAuthenticationKey
@@ -59,11 +60,13 @@ import java.nio.file.attribute.FileTime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.appendText
+import kotlin.io.path.createFile
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.writeText
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -557,6 +560,41 @@ class StoreSyncTest {
             sync.inBackground()
             assertEquals(connections + 1, server.connections, "it is due again")
         }
+
+    @Test
+    fun `a sync doesn't clear the note of a change that failed like the last one while it ran`() = runBlocking {
+        start()
+        val lock = paths.store.resolve(".git/index.lock")
+        lock.createFile()
+        val first = assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(make("first")).error)
+        assertEquals(first, sync.changeNote.value)
+        lock.deleteExisting()
+        val reached = CompletableDeferred<Unit>()
+        server.beforeCommand = {
+            if (it.startsWith("git-receive-pack") && reached.complete(Unit)) release.await()
+        }
+        val running = async(Dispatchers.Default) { sync.now() }
+        reached.await()
+        lock.createFile()
+        assertEquals(first.err(), make("second"))
+        release.countDown()
+        val _ = running.await().throwIfError()
+
+        assertEquals(first, sync.changeNote.value)
+
+        lock.deleteExisting()
+        sync.afterChange()
+        assertNull(sync.changeNote.value)
+        assertTrue(isPushed("second"))
+        assertContains(listed(), "second")
+    }
+
+    /** As [save], but as the app makes its changes, so that a failure is noted. */
+    private suspend fun make(entry: String): Outcome<Unit, ChangeError> = sync.change {
+        checkNotNull(store.repository).exclusive {
+            change("Make it", listOf(FileChange("$entry.gpg", Ciphertext(entry.encodeToByteArray()))))
+        }
+    }
 
     // The host.
 

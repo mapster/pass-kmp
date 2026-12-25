@@ -3,6 +3,7 @@ package no.rosbach.pass.app.text
 import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
+import no.rosbach.pass.app.browse.ChangeState
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.ExpiredRecipient
@@ -127,6 +128,20 @@ class MessagesTest {
             val expected = if (error is GitIoFailure) 2 else 1
             assertEquals(expected, messages(error).toSet().size, "$error: ${messages(error)}")
         }
+    }
+
+    @Test
+    fun `a change that failed names the entry`() {
+        val name = EntryName.parse("personal/a\u202Eb").throwIfError()
+        assertEquals(
+            "personal/a\uFFFDb wasn't renamed. There is an entry work/new already. Choose another name.",
+            ChangeState.Renaming(name, isBusy = false, EntryAlreadyExists("work/new")).failure(),
+        )
+        assertEquals(
+            "personal/a\uFFFDb wasn't deleted. ${EntryNotFound("x").message()}",
+            ChangeState.Deleting(name, isBusy = false, EntryNotFound("x")).failure(),
+        )
+        assertNull(ChangeState.Deleting(name, isBusy = true, error = null).failure())
     }
 
     @Test

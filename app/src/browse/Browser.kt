@@ -93,6 +93,17 @@ class Browser(
 
     /** What the user is asked about the selected entry, or null. It stays while that is done, and when it failed. */
     val changing: StateFlow<ChangeState?> = mutableChanging.asStateFlow()
+    private val mutableFailedChange = MutableStateFlow<ChangeState?>(null)
+
+    /**
+     * What the user said yes to, but failed, when that isn't shown in [changing] any more. It stays until
+     * [dismissFailure], or until another change to the store works.
+     */
+    val failedChange: StateFlow<ChangeState?> = mutableFailedChange.asStateFlow()
+
+    /** The last change that failed, as [changing] shows it, and how many had been made to the store by then. */
+    private var lastFailure: ChangeState? = null
+    private var changesBeforeFailure = 0
     private val tasks: EntryTasks = EntryTasks(copier, card, scope, lock, onChange = ::update)
 
     private val mutableState = MutableStateFlow(currentState())
@@ -119,6 +130,11 @@ class Browser(
         }
         scope.launch { store.listing.collect { follow() } }
         scope.launch { store.refreshes.collect { hideIfChanged() } }
+        scope.launch {
+            sync.changes.collect { count ->
+                synchronized(lock) { if (count > changesBeforeFailure) mutableFailedChange.value = null }
+            }
+        }
     }
 
     /** Only while holding [lock]. */
@@ -264,7 +280,7 @@ class Browser(
         opened = null
         clearing?.cancel()
         clearing = null
-        cancelChange()
+        leaveQuestion()
         update()
         name to taken
     }
@@ -352,8 +368,10 @@ class Browser(
                         val names = store.listing.value.names
                         change(listOf(selectedAfter(), busy.name).firstOrNull { it != null && it in names })
                     }
-                } else if (isShown) {
-                    mutableChanging.value = (outcome as? Outcome.Err)?.let { failed(it.error) }
+                } else {
+                    lastFailure = (outcome as? Outcome.Err)?.let { failed(it.error) }
+                    changesBeforeFailure = sync.changes.value
+                    if (isShown) mutableChanging.value = lastFailure else mutableFailedChange.value = lastFailure
                 }
                 // What a sync deleted meanwhile.
                 follow()
@@ -371,11 +389,29 @@ class Browser(
         }
     }
 
-    /** Ends the question in [changing]. What the user has said yes to already is done all the same. */
+    /**
+     * Ends the question in [changing]. What the user has said yes to already is done all the same, and [failedChange]
+     * tells if it fails. An error that the question shows is gone, as the user has read it.
+     */
     fun cancelChange(): Unit = synchronized(lock) {
         deleting = null
         mutableChanging.value = null
     }
+
+    /**
+     * As [cancelChange], for when the user goes elsewhere, and may not have seen that the change failed. A name that
+     * couldn't be used isn't a change that failed. Only while holding [lock].
+     */
+    private fun leaveQuestion() {
+        val shown = mutableChanging.value
+        if (shown != null && shown === lastFailure && sync.changes.value == changesBeforeFailure) {
+            mutableFailedChange.value = shown
+        }
+        cancelChange()
+    }
+
+    /** The user has read [failedChange]. */
+    fun dismissFailure(): Unit = synchronized(lock) { mutableFailedChange.value = null }
 
     /** Only while holding [lock]. */
     private fun change(selected: EntryName?) {
@@ -387,10 +423,10 @@ class Browser(
     /**
      * Clears the decrypted entry, and stops what goes on. For when the window is closed or minimised: what the user
      * can't see should neither ask for a PIN nor copy anything. The entry stays selected. A question in [changing]
-     * ends.
+     * ends, but what the user has said yes to goes on, and [failedChange] tells if it failed.
      */
     fun hide(): Unit = synchronized(lock) {
-        cancelChange()
+        leaveQuestion()
         clear()
         tasks.stop()
         tasks.forgetFailure()
