@@ -70,6 +70,8 @@ class EntryEditor(
     ) {
         var draft = begun
         var isPasswordShown = false
+        var areOtherLinesShown = true
+        var failedSaves = 0
         var phase: EditorPhase = EditorPhase.Editing
 
         /** The version that a save may replace. */
@@ -165,6 +167,8 @@ class EntryEditor(
             losesBytes = open.losesBytes,
             passwordNumber = open.passwordNumber,
             isPasswordShown = open.isPasswordShown,
+            areOtherLinesShown = open.areOtherLinesShown,
+            failedSaves = open.failedSaves,
             hasPassword = open.password.isNotEmpty(),
             nameProblem = nameProblem,
             nameWarning = (name as? Outcome.Ok)?.value?.portabilityWarning(),
@@ -235,6 +239,24 @@ class EntryEditor(
     fun showPassword(isShown: Boolean): Unit = synchronized(lock) {
         val current = open ?: return
         current.isPasswordShown = isShown
+        update()
+    }
+
+    /**
+     * Hides the password and the other lines, which can hold recovery codes and the like. For when the user may be
+     * leaving the computer. The draft stays.
+     */
+    fun hide(): Unit = synchronized(lock) {
+        val current = open ?: return
+        current.isPasswordShown = false
+        current.areOtherLinesShown = false
+        update()
+    }
+
+    /** Shows the other lines again after [hide]. */
+    fun showOtherLines(): Unit = synchronized(lock) {
+        val current = open ?: return
+        current.areOtherLinesShown = true
         update()
     }
 
@@ -377,6 +399,7 @@ class EntryEditor(
                 if (open !== current) return@synchronized
                 if (failed == null) return@synchronized end(current)
                 current.phase = failed
+                current.failedSaves++
                 update()
             }
             if (failed != null) return@launch
@@ -390,6 +413,7 @@ class EntryEditor(
                 // Something that nobody expected. The user can try again.
                 if (open !== current || current.phase != EditorPhase.Saving) return@synchronized
                 current.phase = EditorPhase.Editing
+                current.failedSaves++
                 update()
             }
         }
@@ -412,10 +436,11 @@ class EntryEditor(
  * and not the user, sets the password, so it is time to get that from [EntryEditor.password]. Without
  * [isPasswordExact], the password has bytes that aren't text, and is kept as it is until another one is set.
  * [losesBytes] is whether another line that was changed had such bytes too, and still has U+FFFD for them, which would
- * be saved in their place.
+ * be saved in their place. [areOtherLinesShown] is false after [EntryEditor.hide], until the user wants to see them.
  *
  * [nameProblem] and [passwordProblem] keep it from being saved, and [nameWarning] doesn't. [canSave] is whether there
- * is no problem, and the password isn't missing. That may only be missing in an entry that had none.
+ * is no problem, and the password isn't missing. That may only be missing in an entry that had none. [failedSaves] goes
+ * up each time that a save ends with the draft still here, which [phase] doesn't tell when it ends as the last one did.
  */
 data class EditorState(
     val draftNumber: Int,
@@ -426,6 +451,8 @@ data class EditorState(
     val losesBytes: Boolean,
     val passwordNumber: Int,
     val isPasswordShown: Boolean,
+    val areOtherLinesShown: Boolean,
+    val failedSaves: Int,
     val hasPassword: Boolean,
     val nameProblem: String?,
     val nameWarning: String?,

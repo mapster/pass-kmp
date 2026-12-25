@@ -95,15 +95,27 @@ private fun run(instance: SingleInstance, paths: AppPaths, socket: Path, command
     if (desktop.close()) instance.close()
 }
 
-/** On macOS, Quit in the menu of the app, which has ⌘Q, comes from the system, and would end the process at once. */
+/**
+ * On macOS, Quit in the menu of the app, which has ⌘Q, comes from the system, as does the end of the session. Without
+ * this, that would end the process at once, whatever is in a draft.
+ *
+ * When there is nothing to ask, the system is told that the app quits, so that a logout goes on. That runs the shutdown
+ * hook, which clears the clipboard, forgets the PIN and locks the card, as [DesktopApp.close] does. Otherwise a logout
+ * is cancelled, and the user has to choose it again.
+ *
+ * It hasn't been tried on a Mac.
+ */
 private fun handleSystemQuit(desktop: DesktopApp) {
     if (Os.current != Os.MAC || !Desktop.isDesktopSupported()) return
     val system = Desktop.getDesktop()
     if (!system.isSupported(Desktop.Action.APP_QUIT_HANDLER)) return
     system.setQuitHandler { _, response ->
-        // It ends in its own way, or asks first.
-        response.cancelQuit()
-        desktop.askToQuit()
+        if (desktop.askToQuit()) {
+            response.cancelQuit()
+        } else {
+            // It ends the process, and waits for the hook, which must not wait for this thread, the one for the UI.
+            val _ = thread(name = "quit", isDaemon = true) { response.performQuit() }
+        }
     }
 }
 

@@ -112,11 +112,22 @@ internal fun MainScreen(
         val _ = editor.create(browser.state.value.profile)
     }
 
+    /** Does what waited for the draft to be gone. Returns whether there was something. */
+    fun goOn(): Boolean {
+        val then = leaving ?: return false
+        leaving = null
+        then()
+        return true
+    }
+
     val actions = remember(model, onStay, fields) {
         object : EditActions {
             override fun save() {
                 fields?.push()
+                val state = editor.state.value ?: return
                 editor.save()
+                // Without changes, it isn't saved again, and nothing tells that it is done.
+                if (!state.isDirty && editor.state.value == null) goOn()
             }
 
             override fun cancel() = goTo {}
@@ -127,10 +138,8 @@ internal fun MainScreen(
             }
 
             override fun discard() {
-                val then = leaving
-                leaving = null
                 editor.discard()
-                then?.invoke()
+                goOn()
             }
         }
     }
@@ -155,19 +164,21 @@ internal fun MainScreen(
         if (browser.state.value.phase.let { it != QuickPhase.Searching && it !is QuickPhase.Failed }) return false
         when {
             event.isShortcut(Key.N) -> if (model.canChange) create()
-            event.isShortcut(Key.S) -> if (leaving == null) actions.save()
+            event.isShortcut(Key.S) -> actions.save()
             else -> return false
         }
         return true
     }
 
+    // What was chosen during a save that failed isn't done, so that the user sees why it did, and loses nothing.
+    LaunchedEffect(draft?.draftNumber, draft?.failedSaves) {
+        if (leaving != null && draft.let { it != null && it.failedSaves > 0 }) actions.keepEditing()
+    }
     LaunchedEffect(isQuitWanted) { if (isQuitWanted) leaveForm(onQuit) }
     LaunchedEffect(editor) {
         editor.saved.collect { name ->
-            val then = leaving
-            leaving = null
             // The files may not have it yet.
-            if (then != null) then() else if (name in model.listing.value.names) browser.select(name)
+            if (!goOn() && name in model.listing.value.names) browser.select(name)
         }
     }
 

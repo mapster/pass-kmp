@@ -98,6 +98,8 @@ internal fun EditScreen(
     val isSaving = state.phase == EditorPhase.Saving
     val place = remember { RestingPlace() }
     val nameFocus = remember { FocusRequester() }
+    val otherLinesFocus = remember { FocusRequester() }
+    var areLinesWanted by remember { mutableStateOf(false) }
 
     // Again when a save has ended, for what the draft didn't take meanwhile.
     LaunchedEffect(fields, isSaving) { fields.pushChanges() }
@@ -108,6 +110,13 @@ internal fun EditScreen(
         if (isAsking || !guard.takesTyping) return@LaunchedEffect
         guard.rest(place)
         if (state.editing == null && !state.isDirty) nameFocus.requestFocus()
+    }
+
+    LaunchedEffect(areLinesWanted, state.areOtherLinesShown) {
+        if (!areLinesWanted || !state.areOtherLinesShown) return@LaunchedEffect
+        areLinesWanted = false
+        // The button that was pressed is gone.
+        if (guard.takesTyping) otherLinesFocus.requestFocus()
     }
 
     if (isLeaving && !isSaving) LeaveQuestion(actions, guard) else PhaseQuestion(state, editor, actions, guard)
@@ -125,7 +134,14 @@ internal fun EditScreen(
         Password(model, state, fields, guard)
         LineField(fields.login, "Login", fields, guard)
         LineField(fields.url, "URL", fields, guard)
-        OtherLines(fields, guard)
+        if (state.areOtherLinesShown) {
+            OtherLines(fields, guard, otherLinesFocus)
+        } else {
+            HiddenLines {
+                editor.showOtherLines()
+                areLinesWanted = true
+            }
+        }
         if (state.losesBytes) {
             ErrorText(
                 "A line that you changed has bytes that aren't text, shown as \uFFFD. If you save it with that, those " +
@@ -252,14 +268,22 @@ private fun LineField(
     lineLimits = TextFieldLineLimits.SingleLine,
 )
 
+/** Takes the place of [OtherLines] while those are hidden. */
+@Composable
+private fun HiddenLines(onShow: () -> Unit) = Buttons {
+    NoteText("The other lines are hidden.")
+    TextButton(onShow) { Text("Show other lines") }
+}
+
 /** Tab goes on from here too, as from the other fields. */
 @Composable
-private fun OtherLines(fields: DraftFields, guard: PinGuard) {
+private fun OtherLines(fields: DraftFields, guard: PinGuard, requester: FocusRequester) {
     val focus = LocalFocusManager.current
     OutlinedTextField(
         state = fields.otherLines,
         modifier = Modifier
             .fillMaxWidth()
+            .focusRequester(requester)
             .forgetsUndo(fields.otherLines)
             .onPreviewKeyEvent { event ->
                 if (event.key != Key.Tab) return@onPreviewKeyEvent false

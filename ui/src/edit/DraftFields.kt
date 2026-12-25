@@ -4,6 +4,9 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.placeCursorAtEnd
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.map
@@ -38,6 +41,9 @@ internal class DraftFields(private val editor: EntryEditor, begun: EditorState) 
     private var passwordNumber = begun.passwordNumber
     private var isLeft = false
 
+    /** Whether the last text for the password had a line break, and wasn't taken. */
+    var isPasswordRefused by mutableStateOf(false)
+
     init {
         fillPassword(begun.passwordNumber)
     }
@@ -66,6 +72,7 @@ internal class DraftFields(private val editor: EntryEditor, begun: EditorState) 
         }
         password.undoState.clearHistory()
         passwordNumber = number
+        isPasswordRefused = false
     }
 
     /** Gives the draft what is in the fields, unless there is another draft by now. */

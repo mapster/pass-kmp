@@ -25,7 +25,6 @@ import no.rosbach.pass.app.edit.EntryEditor
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
-import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.StoreListing
 import no.rosbach.pass.core.err
@@ -36,7 +35,6 @@ import no.rosbach.pass.core.errors.OpenError
 import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.errors.UnknownHostKey
 import no.rosbach.pass.core.errors.UseCardError
-import no.rosbach.pass.core.fromInput
 import no.rosbach.pass.core.generator.PasswordGenerator
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
@@ -133,8 +131,8 @@ class MainModel(
             password.fill('\u0000')
         }
         mutableDraftCopyError.value = null
-        val name = state.editing ?: (EntryName.fromInput(state.draft.name, emptyList()) as? Outcome.Ok)?.value
-        val copy = Copied(name, EntryField.PASSWORD, number)
+        // Not the name of a new entry, as this ends up in a notification, and a draft is told to nobody.
+        val copy = Copied(state.editing, EntryField.PASSWORD, number)
         draftCopy = copy
         check(mutableDraftCopied.tryEmit(copy))
     }

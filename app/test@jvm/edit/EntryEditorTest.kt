@@ -697,6 +697,31 @@ class EntryEditorTest {
     }
 
     @Test
+    fun `the other lines are shown until the draft is hidden, and then when asked for`() = runBlocking {
+        start()
+        createNew()
+        editor.change { it.copy(otherLines = "example code") }
+        editor.showPassword(true)
+        assertTrue(state.areOtherLinesShown)
+
+        editor.hide()
+
+        assertFalse(state.areOtherLinesShown)
+        assertFalse(state.isPasswordShown)
+        editor.showPassword(true)
+        assertFalse(state.areOtherLinesShown)
+        editor.showOtherLines()
+        assertTrue(state.areOtherLinesShown)
+        assertEquals("example code", state.draft.otherLines)
+
+        editor.hide()
+        editor.discard()
+        editor.hide()
+        assertTrue(editor.create(null))
+        assertTrue(state.areOtherLinesShown)
+    }
+
+    @Test
     fun `each draft has a number of its own`() = runBlocking {
         start()
         createNew()

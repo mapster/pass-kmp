@@ -31,6 +31,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -461,6 +462,55 @@ class EditScreenTest {
         }
     }
 
+    @Test
+    fun `the refusal of a line break goes when a password is generated`() {
+        runComposeUiTest {
+            show()
+            click("New entry")
+            field("Password").performTextInput("one\ntwo")
+            waitForIdle()
+            assertShows("That text has a line break")
+            click("Generate")
+            click("New password")
+            assertGone("That text has a line break")
+        }
+    }
+
+    @Test
+    fun `after a lock the other lines aren't in the semantics tree until they are asked for`() {
+        runComposeUiTest {
+            show()
+            edit()
+            type("Other lines", "example code")
+            assertTrue("example code" in semantics())
+            field("Other lines").requestFocus()
+
+            // As the app does when the computer is locked, or the window is minimised or closed.
+            editor.hide()
+            waitForIdle()
+
+            assertTrue("example code" !in semantics())
+            field("Other lines").assertDoesNotExist()
+            // What is typed on goes nowhere.
+            typeText("X")
+            waitForIdle()
+            assertEquals("example code", draft.draft.otherLines)
+            click("Show other lines")
+            assertEquals("example code", text("Other lines"))
+            field("Other lines").assertIsFocused()
+
+            editor.hide()
+            waitForIdle()
+            type("Login", "you")
+            click("Save")
+            awaitSaved()
+            assertEquals(
+                "hunter2-example\nlogin: you\nurl: https://example.com\nexample code\n",
+                fixture.content(SHOP),
+            )
+        }
+    }
+
     // Leaving it.
 
     /** Has a changed draft, and does [leave], which must ask. Then it is discarded. */
@@ -558,10 +608,11 @@ class EditScreenTest {
             isShown = false
             waitForIdle()
             // As the window does when it is closed.
-            editor.showPassword(false)
+            editor.hide()
             isShown = true
             waitForIdle()
             assertEquals("work/new", text("Name"))
+            click("Show other lines")
             assertEquals("note", text("Other lines"))
             assertEquals("pw-example", password)
             assertTrue("pw-example" !in semantics())
@@ -570,7 +621,101 @@ class EditScreenTest {
         }
     }
 
+    @Test
+    fun `while it asks, Ctrl+S saves as Save does, and goes on`() {
+        runComposeUiTest {
+            show()
+            edit()
+            val saves = listOf<Pair<String, () -> Unit>>("one" to { ctrl(Key.S) }, "two" to { click("Save") })
+            for ([login, save] in saves) {
+                if (editor.state.value == null) edit()
+                type("Login", login)
+                select("mail")
+                assertShows("Discard your changes?")
+                save()
+                awaitSaved()
+                await { browser.state.value.selected?.path == MAIL }
+                assertEquals(CONTENT.replace("login: me", "login: $login"), fixture.content(SHOP))
+            }
+        }
+    }
+
+    @Test
+    fun `saving a draft whose changes were undone while it asked goes on too`() {
+        runComposeUiTest {
+            show()
+            edit()
+            type("Login", "you")
+            select("mail")
+            type("Login", "me")
+            assertShows("Discard your changes?")
+            click("Save")
+            assertNull(editor.state.value)
+            assertEquals(MAIL, browser.state.value.selected?.path)
+        }
+    }
+
     // What a save may answer.
+
+    /** Saves, leaves the form in both ways while that waits, and expects to stay there with [message]. */
+    private fun ComposeUiTest.assertStaysWhenNotSaved(message: String, isExpected: (EditorPhase) -> Boolean) {
+        for (leave in listOf({ select("mail") }, { isQuitWanted = true })) {
+            val held = fixture.holdSaves()
+            try {
+                click("Save")
+                leave()
+                waitForIdle()
+                assertEquals(EditorPhase.Saving, draft.phase)
+            } finally {
+                held.countDown()
+            }
+            await { isExpected(draft.phase) }
+            assertGone("Discard your changes?")
+            assertShows(message)
+            assertEquals(false, isQuitWanted)
+            assertEquals(0, quits)
+            assertEquals("mine", draft.draft.login)
+            assertEquals(SHOP, browser.state.value.selected?.path)
+        }
+    }
+
+    @Test
+    fun `a save that fails after something else was chosen is told about, and nothing is left`() {
+        runComposeUiTest {
+            show()
+            edit()
+            type("Login", "mine")
+            fixture.paths.store.resolve("$SHOP.gpg").appendText("changed")
+            val message = "$SHOP was changed on another device"
+            assertStaysWhenNotSaved(message) { it is EditorPhase.Failed }
+
+            // The same failure again, from the question.
+            select("mail")
+            assertShows("Discard your changes?")
+            click("Save")
+            await { onAllNodesWithText(message, substring = true).fetchSemanticsNodes().isNotEmpty() }
+            assertGone("Discard your changes?")
+            assertEquals(SHOP, browser.state.value.selected?.path)
+            // Leaving after that asks as before.
+            select("mail")
+            click("Discard")
+            assertEquals(MAIL, browser.state.value.selected?.path)
+        }
+    }
+
+    @Test
+    fun `a question about expired keys is asked after something else was chosen, and nothing is left`() {
+        runComposeUiTest {
+            show(recipients = listOf(EditFixture.testKey, EditFixture.expiredKey))
+            edit()
+            type("Login", "mine")
+            assertStaysWhenNotSaved("Encrypt to the expired key anyway?") { it is EditorPhase.ConfirmExpired }
+            click("Encrypt anyway")
+            awaitSaved()
+            assertEquals(CONTENT.replace("login: me", "login: mine"), fixture.content(SHOP))
+            assertEquals(SHOP, browser.state.value.selected?.path)
+        }
+    }
 
     @Test
     fun `an entry that was changed elsewhere can be replaced, or mine discarded`() {

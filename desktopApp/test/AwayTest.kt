@@ -99,7 +99,7 @@ class AwayTest {
     }
 
     @Test
-    fun `a draft stays, with its password hidden`() {
+    fun `a draft stays, with its password and other lines hidden`() {
         start()
         val editor = checkNotNull(desktop.main).editor
         assertTrue(editor.create(null))
@@ -112,6 +112,7 @@ class AwayTest {
         desktop.onAway()
 
         assertFalse(checkNotNull(editor.state.value).isPasswordShown)
+        assertFalse(checkNotNull(editor.state.value).areOtherLinesShown)
         assertEquals(password, editor.password().concatToString())
         assertNothingLeft()
     }

@@ -147,6 +147,23 @@ class EditingTest {
         until("it is listed") { "personal/new.example" in main.listing.value.names.map { it.path } }
     }
 
+    /** Sway can't minimise a window, so this is only the event. */
+    @Test
+    fun `minimising the window hides the password and the other lines of a draft`() {
+        open()
+        create()
+        EventQueue.invokeAndWait { main.editor.generate(GeneratorOptions()) }
+        val generated = password
+        assertEquals(true, draft?.isPasswordShown)
+
+        val window = Frame.getFrames().single { it.title == "pass" && it.isDisplayable }
+        EventQueue.invokeAndWait { window.dispatchEvent(WindowEvent(window, WindowEvent.WINDOW_ICONIFIED)) }
+
+        assertEquals(false, draft?.isPasswordShown)
+        assertEquals(false, draft?.areOtherLinesShown)
+        assertEquals(generated, password)
+    }
+
     @Test
     fun `Ctrl+Q with a draft asks, and quits only after a yes`() {
         open()

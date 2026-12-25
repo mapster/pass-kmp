@@ -156,6 +156,9 @@ class DesktopApp(
     internal var isQuitWanted: Boolean by mutableStateOf(false)
         private set
 
+    /** Whether the main window failed when it was to ask that, and hasn't worked since. */
+    private var hasFailedToAsk = false
+
     /** Whether the popup was asked for before it was known whether there is a store. */
     private var isPopupWanted = false
 
@@ -265,7 +268,7 @@ class DesktopApp(
      * popup is hidden, and so is what is decrypted, the PIN is forgotten, and what the app copied is cleared. Nothing
      * that began before this copies or shows anything after it, or has a PIN remembered. A sync goes on until it needs
      * the PIN. A public key that was copied to be pasted elsewhere stays, as it is no secret. So does a draft, with its
-     * password hidden.
+     * password and other lines hidden.
      *
      * It doesn't wait for the UI thread, which only hides the popup, nor for the card, which is locked in the
      * background, maybe after the computer has slept. Can be called from any thread.
@@ -281,11 +284,11 @@ class DesktopApp(
         step("Clearing the clipboard") { secrets?.clearNow() }
     }
 
-    /** Locks the entry in the main window, and hides the password of the draft, which stays. */
+    /** Locks the entry in the main window, and hides the password and the other lines of the draft, which stays. */
     internal fun hideSecrets() {
         val main = main ?: return
         main.browser.hide()
-        main.editor.showPassword(false)
+        main.editor.hide()
     }
 
     private fun openMain() {
@@ -342,12 +345,18 @@ class DesktopApp(
         mainCopies?.onClosed()
         isMainOpen = false
         isQuitWanted = false
+        hasFailedToAsk = false
     }
 
     /** The main window can't be used any more after a failure in it. A new one can. */
     internal fun onMainFailed(e: Throwable) {
         LOG.error("The main window failed: {}", e.withoutMessage())
-        ui.launch { closeMain() }
+        ui.launch {
+            // It may have failed before this too.
+            val hasFailed = hasFailedToAsk || isQuitWanted
+            closeMain()
+            hasFailedToAsk = hasFailed
+        }
     }
 
     internal fun onPopupFailed(e: Throwable) {
@@ -358,11 +367,22 @@ class DesktopApp(
         }
     }
 
-    /** As the user chooses it: ends the app, but when that would lose a draft, the main window asks first. */
-    internal fun askToQuit() {
-        if (main?.editor?.state?.value?.isDirty != true) return quit()
+    /**
+     * As the user chooses it: ends the app, but when that would lose a draft, the main window asks first. Returns
+     * whether it is up to that window now. If it can't be shown, the second time ends the app.
+     */
+    @IgnorableReturnValue
+    internal fun askToQuit(): Boolean {
+        val draft = main?.editor?.state?.value
+        // The fields of an open window may have changes that the draft hasn't got yet.
+        val mayLoseDraft = draft != null && (draft.isDirty || isMainOpen)
+        if (!mayLoseDraft || hasFailedToAsk && !isMainOpen) {
+            quit()
+            return false
+        }
         isQuitWanted = true
         openMain()
+        return true
     }
 
     /** The user keeps the draft, and so the app goes on. */
@@ -472,7 +492,7 @@ internal fun FailingTo(onFailure: (Throwable) -> Unit, content: @Composable () -
 
 /**
  * The main window. It is made anew each time that it opens, so nothing that it showed before can come back. When it is
- * minimised, the password in it is cleared at once, and that of a draft is hidden.
+ * minimised, the password in it is cleared at once, and what is secret in a draft is hidden.
  */
 @Composable
 private fun MainWindow(desktop: DesktopApp) {

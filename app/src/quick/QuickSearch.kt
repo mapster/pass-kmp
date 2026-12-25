@@ -321,7 +321,7 @@ class QuickSearch(
 
 /** That something was [copied] when [QuickSearch.openings] was [opening]. */
 data class QuickCopy(val copied: Copied, val opening: Int) {
-    // Only the password of a draft can be without one.
+    // Only the password of a new entry can be without one.
     val entry: EntryName get() = checkNotNull(copied.entry)
 }
 

@@ -147,12 +147,21 @@ class DesktopAppTest {
         assertFalse(desktop.app.card.pinCached.value)
     }
 
-    @Test
-    fun `quitting from the tray opens the main window when there is a draft, and else just quits`() {
+    /** With what the tray calls. */
+    private fun startWithTray(): Pair<DesktopApp, (TrayAction) -> Unit> {
         lateinit var choose: (TrayAction) -> Unit
         app.setUp(listOf("personal/example.com"))
         val desktop = app.start(createTray = { onAction -> null.also { choose = onAction } })
         until("the app is ready") { desktop.state is AppState.Ready }
+        return desktop to choose
+    }
+
+    /** Waits for what was sent to the UI thread before this. */
+    private fun awaitUi() = java.awt.EventQueue.invokeAndWait {}
+
+    @Test
+    fun `quitting from the tray opens the main window when there is a draft, and else just quits`() {
+        val [desktop, choose] = startWithTray()
         val editor = checkNotNull(desktop.main).editor
         assertTrue(editor.create("personal"))
         editor.change { it.copy(login = "me") }
@@ -167,6 +176,60 @@ class DesktopAppTest {
         editor.discard()
         choose(TrayAction.QUIT)
         until("it quits") { desktop.isQuitting }
+    }
+
+    @Test
+    fun `while the main window is open, it decides about any draft, as its fields may be ahead of that`() {
+        val [desktop, choose] = startWithTray()
+        assertTrue(checkNotNull(desktop.main).editor.create("personal"))
+        desktop.handle(Command.OPEN)
+        until("the main window is open") { desktop.isMainOpen }
+
+        choose(TrayAction.QUIT)
+
+        until("it is asked, or it quits") { desktop.isQuitWanted || desktop.isQuitting }
+        assertFalse(desktop.isQuitting)
+    }
+
+    @Test
+    fun `a second Quit only quits when the main window failed to ask`() {
+        val [desktop, choose] = startWithTray()
+        val editor = checkNotNull(desktop.main).editor
+        assertTrue(editor.create("personal"))
+        editor.change { it.copy(login = "me") }
+        fun assertAsks() {
+            choose(TrayAction.QUIT)
+            until("the main window asks") { desktop.isQuitWanted && desktop.isMainOpen }
+            assertFalse(desktop.isQuitting)
+        }
+
+        fun fail() {
+            desktop.onMainFailed(IllegalStateException())
+            until("the main window is gone") { !desktop.isMainOpen }
+            // One failure can be told about more than once.
+            desktop.onMainFailed(IllegalStateException())
+            awaitUi()
+        }
+
+        assertAsks()
+        assertAsks()
+        awaitUi()
+        assertFalse(desktop.isQuitting)
+        fail()
+        // It works again.
+        desktop.handle(Command.OPEN)
+        until("the main window is open") { desktop.isMainOpen }
+        java.awt.EventQueue.invokeAndWait { desktop.closeMain() }
+        assertAsks()
+        fail()
+        assertFalse(desktop.isQuitting)
+
+        choose(TrayAction.QUIT)
+
+        until("it quits") { desktop.isQuitting || desktop.isQuitWanted }
+        assertTrue(desktop.isQuitting)
+        assertTrue(desktop.close())
+        assertNull(editor.state.value)
     }
 
     @Test

@@ -71,7 +71,7 @@ private val SyncError.needsUser: Boolean
         -> false
     }
 
-/** For any field of [entry], or without one, for the password of a new entry that has no name yet. */
+/** For any field of [entry], or without one, for the password of a new entry that isn't saved yet. */
 internal fun copiedNotice(entry: EntryName?, secondsLeft: Long): Notice {
     val seconds = if (secondsLeft == 1L) "1 second" else "$secondsLeft seconds"
     val what = entry?.path?.forDisplay() ?: "the new password"

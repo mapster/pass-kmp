@@ -265,7 +265,7 @@ class MainModelTest {
     }
 
     @Test
-    fun `the password of a draft is copied before it is saved, with or without a name`() = runBlocking {
+    fun `the password of a draft is copied before it is saved, and its name isn't told`() = runBlocking {
         start()
         val copies = CopyOnWriteArrayList<Copied>()
         val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) { model.draftCopied.collect { copies += it } }
@@ -282,7 +282,7 @@ class MainModelTest {
         model.editor.change { it.copy(name = "personal/new") }
         model.copyDraftPassword()
         withTimeout(5.seconds) { while (copies.size < 2) delay(2) }
-        assertEquals(listOf(null, "personal/new"), copies.map { it.entry?.path })
+        assertEquals(listOf(null, null), copies.map { it.entry?.path })
     }
 
     @Test

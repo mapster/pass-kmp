@@ -51,7 +51,6 @@ internal fun PasswordField(fields: DraftFields, isShown: Boolean, guard: PinGuar
     verticalArrangement = Arrangement.spacedBy(4.dp),
 ) {
     val text = fields.password
-    var isRefused by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     var isFocused by remember { mutableStateOf(false) }
     val interactions = remember { MutableInteractionSource() }
@@ -59,8 +58,8 @@ internal fun PasswordField(fields: DraftFields, isShown: Boolean, guard: PinGuar
         guard.guard.then(fields.whileEditing).then(
             InputTransformation {
                 val ranges = (0..<changes.changeCount).map { changes.getRange(it) }
-                isRefused = ranges.any { hasLineBreak(asCharSequence().subSequence(it.min, it.max)) }
-                if (isRefused) revertAllChanges()
+                fields.isPasswordRefused = ranges.any { hasLineBreak(asCharSequence().subSequence(it.min, it.max)) }
+                if (fields.isPasswordRefused) revertAllChanges()
             },
         )
     }
@@ -68,8 +67,8 @@ internal fun PasswordField(fields: DraftFields, isShown: Boolean, guard: PinGuar
     /** For accessibility services. */
     fun type(typed: AnnotatedString, replace: Boolean): Boolean {
         if (!guard.takesTyping || fields.isSaving) return false
-        isRefused = hasLineBreak(typed)
-        if (isRefused) return false
+        fields.isPasswordRefused = hasLineBreak(typed)
+        if (fields.isPasswordRefused) return false
         text.edit { if (replace) replace(0, length, typed) else replace(selection.min, selection.max, typed) }
         return true
     }
@@ -108,9 +107,11 @@ internal fun PasswordField(fields: DraftFields, isShown: Boolean, guard: PinGuar
             outputTransformation = null,
             interactionSource = interactions,
             label = { Text("Password") },
-            isError = problem != null || isRefused,
+            isError = problem != null || fields.isPasswordRefused,
         ),
     )
-    if (isRefused) ErrorText("That text has a line break, which a password can't have. Nothing was changed.")
+    if (fields.isPasswordRefused) {
+        ErrorText("That text has a line break, which a password can't have. Nothing was changed.")
+    }
     if (problem != null) ErrorText(problem)
 }

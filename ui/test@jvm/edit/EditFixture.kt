@@ -128,8 +128,9 @@ internal class EditFixture(private val directory: Path, private val recipients: 
             .commitFiles("main", *files.map { [path, bytes] -> RemoteFile(path, bytes) }.toTypedArray())
     }
 
-    /** Has another device change [entries], and syncs. */
+    /** Has another device change [entries], and syncs. What was saved here is pushed first, so there is no conflict. */
     fun changeElsewhere(vararg entries: Pair<String, String?>) = runBlocking {
+        val _ = sync.now().throwIfError()
         commit(*entries)
         val _ = sync.now().throwIfError()
     }
@@ -168,6 +169,22 @@ internal class EditFixture(private val directory: Path, private val recipients: 
         }
         reached.await()
         held
+    }
+
+    /** Keeps every save waiting before it has read anything, until the latch is let go. */
+    fun holdSaves(): CountDownLatch {
+        val held = CountDownLatch(1)
+        // All that `Dispatchers.IO` has.
+        val threads = maxOf(64, Runtime.getRuntime().availableProcessors())
+        val busy = CountDownLatch(threads)
+        repeat(threads) {
+            scope.launch(Dispatchers.IO) {
+                busy.countDown()
+                held.await()
+            }
+        }
+        busy.await()
+        return held
     }
 
     /** Has the PIN asked for, as a sync does. */
