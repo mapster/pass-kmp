@@ -964,7 +964,7 @@ class IntegratorTest {
         assertEquals(mine, head)
         assertStore("a.gpg" to "a2", "b.gpg" to "b2", "mine.gpg" to "mine")
         val why = assertIs<GitIoFailure>(assertIs<Outcome.Err<*>>(integrate()).error)
-        assertTrue("git merge --no-edit -X no-renames refs/passkmp/integrating" in why.detail, why.detail)
+        assertTrue("git merge --no-ff --no-edit -X no-renames refs/passkmp/integrating" in why.detail, why.detail)
         assertEquals(mine, head)
     }
 

@@ -20,6 +20,7 @@ import java.awt.datatransfer.StringSelection
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.path.deleteExisting
+import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -100,6 +101,47 @@ class TrayAndAppTest {
         app.popup.search.choose(EntryField.LOGIN)
         enterPin()
         until("it is told about") { copies == listOf(copied) }
+    }
+
+    /** The popup can't always show it, as when it is opened again before the copy is handed over. */
+    @Test
+    fun `a copy that may be old is told about as such, wherever the user is by then`() {
+        for (copiesNeedFocus in listOf(false, true)) {
+            DesktopFixture(directory.resolve("$copiesNeedFocus")) { AwtClipboard(FakeAwtClipboard()) }.use { app ->
+                app.setUpClone(isHostKnown = true, entry = "password\n")
+                lateinit var tray: FakeTray
+                val desktop = app.start(copiesNeedFocus, createTray = { choose -> FakeTray(choose).also { tray = it } })
+                until("the app is ready") { desktop.state is AppState.Ready }
+                // So that the rename is recorded, but isn't in the files yet.
+                app.paths.store.resolve(".git/index.lock").writeText("")
+                val main = checkNotNull(desktop.main)
+                main.browser.select(main.listing.value.names.single())
+                main.browser.askRename()
+                main.browser.confirmRename("personal/new")
+                until("it is recorded") { main.changeNote.value != null }
+                desktop.handle(Command.QUICK)
+                until("the popup is open") { app.popup.isVisible }
+                until("the entry is found") { app.popup.search.state.value.hits.isNotEmpty() }
+                onUi { app.popup.onScreen(true); app.popup.onKeys(true); app.popup.onFocusGained() }
+                until("it has the focus for good") { !app.popup.isPresenting }
+
+                app.popup.search.choose(EntryField.PASSWORD)
+                until("the PIN is asked for") { app.phase is QuickPhase.Pin }
+                onUi { app.popup.onFocusLost() }
+                (app.phase as QuickPhase.Pin).prompt.submit(Pin("123456".toCharArray()))
+                if (copiesNeedFocus) {
+                    until("it waits for the focus") { app.popup.waiting != null }
+                    onUi { app.popup.show() }
+                    onUi { app.popup.onScreen(false) }
+                    until("it is visible again") { app.popup.isVisible }
+                    onUi { app.popup.onScreen(true); app.popup.onKeys(true); app.popup.onFocusGained() }
+                }
+
+                until("it is told about") { tray.notices.any { it.kind == NoticeKind.COPIED } }
+                val notice = tray.notices.first { it.kind == NoticeKind.COPIED }
+                assertTrue("The copy from personal/new may be an old one." in notice.body, notice.body)
+            }
+        }
     }
 
     @Test

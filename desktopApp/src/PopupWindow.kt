@@ -36,7 +36,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.quick.QuickCopy
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.quick.QuickSearch
@@ -85,7 +84,7 @@ class Popup internal constructor(
     val search: QuickSearch,
     private val handOver: HandOver?,
     private val scope: CoroutineScope,
-    private val onDelivered: (Copied) -> Unit = {},
+    private val onDelivered: (QuickCopy) -> Unit = {},
 ) {
     private enum class Focus { NOT_YET, HERE, GONE }
 
@@ -128,7 +127,7 @@ class Popup internal constructor(
         override fun onDelivered() {
             val done = checkNotNull(copied)
             forgetCopy()
-            onDelivered(done.copy.copied)
+            onDelivered(done.copy)
             if (done.closes) closeAfter(done.copy)
         }
 
@@ -268,7 +267,7 @@ class Popup internal constructor(
     }
 
     private fun onCopied(copy: QuickCopy) {
-        if (handOver == null) onDelivered(copy.copied)
+        if (handOver == null) onDelivered(copy)
         if (!isVisible && presenting == null) return
         // Otherwise it was asked for between the copy and this.
         val closes = copy.opening == search.openings.value

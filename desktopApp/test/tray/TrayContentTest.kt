@@ -2,6 +2,7 @@ package no.rosbach.pass.tray
 
 import no.rosbach.pass.app.AppState
 import no.rosbach.pass.app.store.KeyWarning
+import no.rosbach.pass.app.text.mayBeOldMessage
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.crypto.Fingerprint
@@ -113,6 +114,15 @@ class TrayContentTest {
         val misleading = EntryName.parse("personal/a\u202Eb").throwIfError()
         assertEquals("Copied personal/a\uFFFDb", copiedNotice(misleading, 45).title)
         assertEquals("Copied the new password", copiedNotice(null, 45).title)
+    }
+
+    @Test
+    fun `a copy that may be old is told about as such, for as long as it takes to read`() {
+        val name = EntryName.parse("personal/example.com").throwIfError()
+        val notice = copiedNotice(name, 45, mayBeOld = true)
+        assertEquals("Copied personal/example.com", notice.title)
+        assertEquals("${name.mayBeOldMessage()} Clears in 45 seconds", notice.body)
+        assertFalse(notice.isBrief)
     }
 
     @Test

@@ -15,6 +15,7 @@ import org.eclipse.jgit.lib.FileMode
 import org.eclipse.jgit.lib.ObjectId
 import org.eclipse.jgit.lib.RefUpdate
 import org.eclipse.jgit.lib.Repository
+import org.eclipse.jgit.lib.RepositoryState
 import org.eclipse.jgit.revwalk.RevCommit
 import org.eclipse.jgit.revwalk.RevWalk
 import org.eclipse.jgit.treewalk.TreeWalk
@@ -137,7 +138,7 @@ internal class InterruptedIntegration(
                 forget(kind)
             } else {
                 // Not thrown, as what is thrown gets cut short, and the commands are needed whole.
-                if (!isAsBefore(head, new, kind, walk)) return GitIoFailure(kind.operation, howToMerge(kind)).err()
+                if (!isAsBefore(head, new, kind, walk)) return GitIoFailure(kind.operation, advice(kind)).err()
                 updateFiles(head.tree, new.tree, kind)
                 beforeStep(ChangeStep.REPLACE_INDEX)
                 replaceIndex(repository, new.tree)
@@ -154,13 +155,37 @@ internal class InterruptedIntegration(
     }
 
     /**
+     * What to do in git. While that is in the middle of a merge, such as the one that [howToMerge] tells of, never to
+     * commit everything and merge again: that would commit a file with both versions in it.
+     */
+    private fun advice(kind: Kind): String = when (repository.repositoryState) {
+        RepositoryState.MERGING -> howToSettle()
+        RepositoryState.MERGING_RESOLVED ->
+            "A merge isn't finished. Run \"git commit --no-edit\" in ${printable("$root")}."
+        else -> howToMerge(kind)
+    }
+
+    /** In the merge that [howToMerge] tells of, what is merged in is what the app had begun. */
+    private fun howToSettle(): String {
+        val index = repository.readDirCache()
+        val paths = (0..<index.entryCount).map(index::getEntry).filter { it.stage != DirCacheEntry.STAGE_0 }
+            .map { printable(it.pathString) }.distinct()
+        val shown = paths.take(MAX_SHOWN).joinToString() + if (paths.size > MAX_SHOWN) " and others" else ""
+        return "A merge has stopped, as both sides have changed the same files: $shown. Choose for each of them in " +
+            "${printable("$root")}: \"git checkout --theirs <file>\" gives what was being merged in, which the app had " +
+            "begun with, and \"git checkout --ours <file>\" what was there. Delete a file that should be gone. Then " +
+            "run \"git add -A\" and \"git commit --no-edit\"."
+    }
+
+    /**
      * Some of the files may have the change already, and be in that commit or not. So what is there is committed first,
      * which git would else refuse to overwrite, and that is no error when there is nothing. Git would take a file that
      * one side has renamed, and the other only deleted so far, for a conflict, if it looked for renames.
      */
     private fun howToMerge(kind: Kind): String {
         val commands = listOf(
-            "git add -A", "git commit --allow-empty -m outside", "git merge --no-edit -X no-renames ${kind.ref}",
+            "git add -A", "git commit --allow-empty -m outside",
+            "git merge --no-ff --no-edit -X no-renames ${kind.ref}",
         )
         return "Something else has made a commit in the store since. Run these in ${printable("$root")}, one after " +
             "the other: ${commands.joinToString(", ") { "\"$it\"" }}"
@@ -365,6 +390,9 @@ internal class InterruptedIntegration(
     private companion object {
         /** Where the branch was before an integration that has begun. */
         const val BEFORE = "refs/passkmp/before"
+
+        /** How many files an advice names. */
+        const val MAX_SHOWN = 5
 
         val RECORDED = setOf(
             RefUpdate.Result.NEW, RefUpdate.Result.FORCED, RefUpdate.Result.FAST_FORWARD, RefUpdate.Result.NO_CHANGE,

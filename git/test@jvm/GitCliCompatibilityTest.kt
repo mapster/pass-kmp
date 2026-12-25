@@ -205,6 +205,49 @@ class GitCliCompatibilityTest {
         }
     }
 
+    /** Why the app can't finish what it had begun. */
+    private suspend fun whyUnfinished(): String {
+        mine.store.close()
+        return mine.tryOpen().throwIfError().use { checkNotNull(it.unfinished) }.why.detail
+    }
+
+    @Test
+    fun `when the merge that it advises has conflicts, it says how to settle those, and not to merge again`() =
+        runBlocking<Unit> {
+            // The merge must work with this too.
+            git(mine.target, "config", "merge.ff", "only")
+            for ([side, kept] in listOf("theirs" to "new\n", "ours" to "outside\n")) {
+                mine.reopen { if (it == ChangeStep.CHANGE_FILE) throw Killed() }
+                assertFailsWith<Killed> {
+                    mine.store.exclusive {
+                        change("Change", listOf(FileChange(A, Ciphertext("new\n".encodeToByteArray()))))
+                    }
+                }
+                mine.write(A, "outside\n")
+                git(mine.target, *AUTHOR, "commit", "--quiet", "-a", "-m", "Outside")
+                assertFalse(follow(whyUnfinished()), "it is a conflict")
+
+                val settle = whyUnfinished()
+                assertTrue(A in settle, settle)
+                assertFalse("git merge" in settle, settle)
+                assertTrue("\"git checkout --$side <file>\"" in settle, settle)
+                git(mine.target, "checkout", "--$side", A)
+                git(mine.target, "add", "-A")
+
+                val end = whyUnfinished()
+                assertFalse("git merge" in end || "checkout" in end, end)
+                assertTrue("\"git commit --no-edit\"" in end, end)
+                git(mine.target, *AUTHOR, "commit", "--no-edit")
+
+                mine.reopen()
+                assertEquals(kept, mine.files[A]?.replace("\r\n", "\n"))
+                assertUnchanged(mine.target)
+                assertEquals(1, mine.messages.count { it.trim() == "Outside" })
+                git(mine.target, "reset", "--quiet", "--hard", "origin/main")
+                mine.reopen()
+            }
+        }
+
     @Test
     fun `the advice after a commit from outside works for a sync too`() = runBlocking<Unit> {
         theirs.save(B, "b\n")

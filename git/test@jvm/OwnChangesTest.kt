@@ -678,7 +678,7 @@ class OwnChangesTest {
         assertEquals(mine, device.head)
         assertEquals(files, device.files)
         // GitCliCompatibilityTest runs the commands that this tells of.
-        val merge = "git merge --no-edit -X no-renames refs/passkmp/changing"
+        val merge = "git merge --no-ff --no-edit -X no-renames refs/passkmp/changing"
         assertTrue(merge in unfinished.why.detail, unfinished.why.detail)
         device.inspect {
             val merged = merge().include(repository.exactRef("refs/passkmp/changing")).call()

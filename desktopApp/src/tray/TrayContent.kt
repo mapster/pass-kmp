@@ -3,6 +3,7 @@ package no.rosbach.pass.tray
 import no.rosbach.pass.app.AppState
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.app.text.forDisplay
+import no.rosbach.pass.app.text.mayBeOldMessage
 import no.rosbach.pass.app.text.message
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.Outcome
@@ -71,11 +72,16 @@ private val SyncError.needsUser: Boolean
         -> false
     }
 
-/** For any field of [entry], or without one, for the password of a new entry that isn't saved yet. */
-internal fun copiedNotice(entry: EntryName?, secondsLeft: Long): Notice {
+/**
+ * For any field of [entry], or without one, for the password of a new entry that isn't saved yet. One that [mayBeOld]
+ * says so, as the window that was copied in may be gone, or show something else by now.
+ */
+internal fun copiedNotice(entry: EntryName?, secondsLeft: Long, mayBeOld: Boolean = false): Notice {
     val seconds = if (secondsLeft == 1L) "1 second" else "$secondsLeft seconds"
     val what = entry?.path?.forDisplay() ?: "the new password"
-    return Notice(NoticeKind.COPIED, "Copied $what", "Clears in $seconds", isBrief = true)
+    val warning = if (mayBeOld) entry?.mayBeOldMessage() else null
+    val body = listOfNotNull(warning, "Clears in $seconds").joinToString(" ")
+    return Notice(NoticeKind.COPIED, "Copied $what", body, isBrief = warning == null)
 }
 
 /** Decides when there is something new to tell. For one run of the app, and one thread at a time. */

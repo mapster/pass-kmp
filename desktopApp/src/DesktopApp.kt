@@ -59,6 +59,7 @@ import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.hotkey
+import no.rosbach.pass.app.quick.QuickCopy
 import no.rosbach.pass.app.quick.QuickSearch
 import no.rosbach.pass.app.text.message
 import no.rosbach.pass.crypto.card.CardConnector
@@ -250,12 +251,15 @@ class DesktopApp(
             hotkey = HotkeyStatus(default, wanted, if (isThere) HotkeyAnswer.DONE else HotkeyAnswer.REFUSED)
         }
 
-    /** Tells the user that other programs can get [copy], unless something else was copied since. */
-    private fun tellCopied(copy: Copied) {
+    /**
+     * Tells the user that other programs can get [copy], and whether it [may be old][QuickCopy.mayBeOld], unless
+     * something else was copied since.
+     */
+    private fun tellCopied(copy: Copied, mayBeOld: Boolean = false) {
         val secrets = secrets ?: return
         val left = (secrets.clearsAt.value ?: return) - Clock.System.now()
         if (!secrets.isCurrent(copy.number)) return
-        tray?.notify(copiedNotice(copy.entry, ceil(left / 1.seconds).toLong().coerceAtLeast(1)))
+        tray?.notify(copiedNotice(copy.entry, ceil(left / 1.seconds).toLong().coerceAtLeast(1), mayBeOld))
     }
 
     /** Opens the window that [command] asks for. Returns at once, and can be called from any thread. */
@@ -392,8 +396,8 @@ class DesktopApp(
             .also { this.main = it }
         val search = QuickSearch(ready.store, ready.sync, copier, app.card, usage, app.settings, scope)
         val handOver = if (copiesNeedFocus) HandOver(secrets, clipboard, ui) else null
-        popup = Popup(search, handOver, ui, ::tellCopied)
-        val copies = MainCopies(main, handOver, ::tellCopied).also { mainCopies = it }
+        popup = Popup(search, handOver, ui) { tellCopied(it.copied, it.mayBeOld) }
+        val copies = MainCopies(main, handOver) { tellCopied(it) }.also { mainCopies = it }
         // At once, or a copy could be missed.
         ui.launch(start = CoroutineStart.UNDISPATCHED) { browser.copied.collect(copies::onCopied) }
         ui.launch(start = CoroutineStart.UNDISPATCHED) { main.draftCopied.collect(copies::onCopied) }
