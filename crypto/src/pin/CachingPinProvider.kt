@@ -28,7 +28,7 @@ import kotlin.time.TimeSource
  * the caller. [clear], [isCached] and [policy] may be used from any thread at any time.
  *
  * A cached PIN is only for the card that accepted it, which is known by its serial: [mayUseFor] wipes it when another
- * card is there. A card without a serial can't be told from others, so its PIN isn't cached.
+ * card is there. A card without a serial, which reports only zeros, can't be told from others, so its PIN isn't cached.
  *
  * There is one slot, shared by both [PinPurpose]s, since on the OpenPGP card both verify PW1 in mode 0x82.
  */
@@ -103,13 +103,15 @@ class CachingPinProvider(
         lockedReportingExpiry {
             // Drops a PIN that expired while it was in use, which keeps it from being cached again.
             val previous = liveSlotLocked()
-            if (policy != PinCachePolicy.Never && requestedGeneration == generation && serial.isNotBlank()) {
+            if (policy != PinCachePolicy.Never && requestedGeneration == generation && isSerial(serial)) {
                 slot = Slot(pin.copy(), serial, timeSource.markNow(), clock.now())
                 previous?.pin?.close()
             }
         }
         delegate.pinAccepted(pin, serial)
     }
+
+    private fun isSerial(serial: String) = serial.any { it != '0' && !it.isWhitespace() }
 
     override fun pinRejected() {
         clear()

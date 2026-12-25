@@ -342,8 +342,8 @@ class CachingPinProviderTest {
 
     @Test
     fun `a cached PIN may not be used for another card, and is wiped`() {
-        // An empty serial says nothing about which card it is.
-        for (serial in listOf("0000BEEF", "", " ")) {
+        // An empty serial, or one of zeros, says nothing about which card it is.
+        for (serial in listOf("0000BEEF", "", " ", "00000000")) {
             for (cachedOnly in listOf(false, true)) {
                 val p = provider(PinCachePolicy.UntilCleared)
                 p.unlock()
@@ -389,12 +389,15 @@ class CachingPinProviderTest {
 
     @Test
     fun `a PIN that a card without a serial accepted isn't cached`() {
-        val p = provider(PinCachePolicy.UntilCleared)
+        val serials = listOf("", " ", "00000000")
+        for (serial in serials) {
+            val p = provider(PinCachePolicy.UntilCleared)
 
-        p.pinAccepted(assertNotNull(request(p)), "")
+            p.pinAccepted(assertNotNull(request(p)), serial)
 
-        assertFalse(p.isCached)
-        assertEquals(1, delegate.accepted)
+            assertFalse(p.isCached)
+        }
+        assertEquals(serials.size, delegate.accepted)
     }
 
     private fun <T> runSync(block: suspend () -> T): T {
