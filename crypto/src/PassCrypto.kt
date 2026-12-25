@@ -34,8 +34,8 @@ class PassCrypto(
     override fun encrypt(
         plaintext: Plaintext,
         recipients: List<String>,
-        allowExpired: Boolean,
-    ): Outcome<Ciphertext, EncryptError> = encryptor.encrypt(plaintext, recipients, allowExpired)
+        acceptedExpired: Set<String>,
+    ): Outcome<Ciphertext, EncryptError> = encryptor.encrypt(plaintext, recipients, acceptedExpired)
 
     override fun keyHealth(recipients: List<String>, now: Instant, warnWithin: Duration): List<KeyHealth> =
         recipients.map { spec -> KeyInspector.health(spec, keyring.resolve(spec), now, warnWithin) }

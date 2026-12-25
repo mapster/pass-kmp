@@ -36,7 +36,7 @@ class PassCryptoTest {
     fun `an encrypted entry is protected and decrypts to the same bytes`() = runBlocking {
         val plaintext = Plaintext("example-password\nlogin: test\n".encodeToByteArray())
 
-        val message = crypto.encrypt(plaintext, listOf(key.recipient), allowExpired = false).throwIfError()
+        val message = crypto.encrypt(plaintext, listOf(key.recipient)).throwIfError()
 
         assertEquals(true.ok(), crypto.isIntegrityProtected(message))
         assertContentEquals(plaintext.bytes, crypto.decrypt(message).throwIfError().bytes)

@@ -189,7 +189,7 @@ class MessagesTest {
     fun `a change that is refused says why`() {
         assertEquals(
             "personal/example.com was changed on another device, or by another program, since you opened it. Nothing " +
-                "was saved.",
+                "was changed.",
             EntryChanged("personal/example.com").message(),
         )
         assertEquals("This name can't be used: name is empty.", InvalidEntryName("", "name is empty").message())

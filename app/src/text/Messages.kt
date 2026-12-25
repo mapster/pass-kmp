@@ -258,7 +258,8 @@ fun EntryNotFound.message(): String = "${name.forDisplay()} is no longer in the 
 fun EntryAlreadyExists.message(): String = "There is an entry ${name.forDisplay()} already. Choose another name."
 
 fun EntryChanged.message(): String =
-    "${name.forDisplay()} was changed on another device, or by another program, since you opened it. Nothing was saved."
+    "${name.forDisplay()} was changed on another device, or by another program, since you opened it. Nothing " +
+        "was changed."
 
 fun NameTooSimilar.message(): String =
     "${name.forDisplay()} is too much like ${existing.forDisplay()}, which is in the store already: some computers " +

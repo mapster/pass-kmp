@@ -22,13 +22,13 @@ interface EntryCrypto {
     fun isIntegrityProtected(ciphertext: Ciphertext): Outcome<Boolean, MalformedMessage>
 
     /**
-     * Encrypts [plaintext], which the caller still owns, to [recipients] (`.gpg-id` specs). Expired keys are refused
-     * unless [allowExpired].
+     * Encrypts [plaintext], which the caller still owns, to [recipients] (`.gpg-id` specs). An expired key is refused
+     * unless its ID is in [acceptedExpired], as [SubkeyState.Expired.keyId] has it. A revoked one always is.
      */
     fun encrypt(
         plaintext: Plaintext,
         recipients: List<String>,
-        allowExpired: Boolean,
+        acceptedExpired: Set<String> = emptySet(),
     ): Outcome<Ciphertext, EncryptError>
 
     /** Health of each recipient's keys at [now]; a subkey expiring within [warnWithin] is `ExpiringSoon`. */

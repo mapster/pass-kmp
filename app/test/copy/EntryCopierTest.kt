@@ -118,7 +118,7 @@ class EntryCopierTest {
         paths.store.resolve(".gpg-id").writeText(testKey.recipient + "\n")
         for ([name, text] in listOf(FULL to "secret\nlogin: me\nurl: example.com\n", BARE to "secret\nlogin:\n")) {
             val ciphertext = Plaintext(text.encodeToByteArray())
-                .use { crypto.encrypt(it, listOf(testKey.recipient), allowExpired = false) }.throwIfError()
+                .use { crypto.encrypt(it, listOf(testKey.recipient)) }.throwIfError()
             paths.store.resolve("$name.gpg").writeBytes(ciphertext.bytes)
         }
         val store = StoreSession.open(paths, settings, card, KnownHosts(paths.knownHosts), clock).throwIfError()

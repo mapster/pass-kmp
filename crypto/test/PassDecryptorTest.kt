@@ -72,7 +72,7 @@ class PassDecryptorTest {
         PassEncryptor(
             PublicKeyring.of(*keys.map { it.publicRing }.toTypedArray()),
             keys.map { it.primaryFingerprint }.toSet(),
-        ).encrypt(Plaintext(content), keys.map { it.recipient }, allowExpired = false).throwIfError().bytes
+        ).encrypt(Plaintext(content), keys.map { it.recipient }).throwIfError().bytes
 
     private fun decrypt(message: ByteArray, allowUnprotected: Boolean = false) =
         runBlocking { decryptor.decrypt(Ciphertext(message), allowUnprotected) }

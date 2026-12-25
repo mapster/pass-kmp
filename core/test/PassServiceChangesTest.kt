@@ -9,6 +9,7 @@ import no.rosbach.pass.core.errors.EntryNotFound
 import no.rosbach.pass.core.errors.NameTooSimilar
 import no.rosbach.pass.core.errors.NoGpgId
 import no.rosbach.pass.core.errors.OtherRecipients
+import no.rosbach.pass.core.errors.RecipientExpired
 import no.rosbach.pass.core.errors.StoreIoFailure
 import no.rosbach.pass.core.sync.NoChanges
 import no.rosbach.pass.core.sync.PlainFiles
@@ -136,6 +137,16 @@ class PassServiceChangesTest {
         val seen = version(name)
         givenEntry(name, "theirs")
         assertRefused(EntryChanged(name.path)) { service.edit(name, entry(), seen) }
+    }
+
+    @Test
+    fun `an outdated edit is EntryChanged before anyone is asked about a key`() {
+        givenEntry(name)
+        val seen = version(name)
+        givenEntry(name, "theirs")
+        crypto.failure = RecipientExpired(ALICE, "0123456789ABCDEF", Instant.fromEpochSeconds(0))
+        assertRefused(EntryChanged(name.path)) { service.edit(name, entry(), seen) }
+        assertEquals(emptyList(), crypto.encryptedTo)
     }
 
     @Test

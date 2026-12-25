@@ -68,7 +68,10 @@ internal class OwnChange(
         return interrupted.finish()
     }
 
-    /** Why the change can't be made, or null when it can. [old] is what the last commit has. */
+    /**
+     * Why the change can't be made, or null when it can. It never starts with a name, since the app shows it as a
+     * sentence. [old] is what the last commit has.
+     */
     private fun findProblem(old: Map<String, TreeFile>, changes: List<FileChange>, relyingOn: List<String>): String? {
         for (change in changes) {
             val submodule = (change.path.parents() + change.path).find { old[it]?.mode == FileMode.GITLINK } ?: continue
@@ -84,12 +87,12 @@ internal class OwnChange(
 
         // Also a file that is missing, or that has what it is to become: neither was made by the app.
         (changed + relyingOn).find { !interrupted.isAs(it, old[it]?.id) }
-            ?.let { return "${printable(it)} was changed or deleted outside the app" }
+            ?.let { return "a file was changed or deleted outside the app: ${printable(it)}" }
         for (change in changes) {
             if (change.content != null && interrupted.isBlocked(change.path)) {
                 return "there is a file where ${printable(change.path)} needs a folder"
             }
-            if (!isWritable(change)) return "${printable(change.path)} can't be written to"
+            if (!isWritable(change)) return "the app can't write to ${printable(change.path)}"
         }
         return if (isBranchWritable()) null else "the repository can't be written to"
     }

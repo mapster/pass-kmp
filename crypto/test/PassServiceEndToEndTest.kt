@@ -7,6 +7,7 @@ import no.rosbach.pass.cardsim.TestKey
 import no.rosbach.pass.cardsim.TestKeys
 import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.ExpiredRecipient
 import no.rosbach.pass.core.IntegrityScan
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.PassService
@@ -38,6 +39,8 @@ import no.rosbach.pass.core.errors.RecipientRevoked
 import no.rosbach.pass.core.errors.StoreIoFailure
 import no.rosbach.pass.core.errors.UnsupportedMessage
 import no.rosbach.pass.core.errors.WrongPin
+import no.rosbach.pass.core.ifError
+import no.rosbach.pass.core.map
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.PlainFiles
 import no.rosbach.pass.core.throwIfError
@@ -66,6 +69,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
@@ -94,7 +98,11 @@ class PassServiceEndToEndTest {
     }
 
     /** A service over the temp store as it is, that trusts [keys]. The first of them is on the card. */
-    private fun service(keyring: PublicKeyring, keys: List<TestKey>): PassService {
+    private fun service(
+        keyring: PublicKeyring,
+        keys: List<TestKey>,
+        wrap: (EntryCrypto) -> EntryCrypto = { it },
+    ): PassService {
         val pins = CachingPinProvider(
             object : PinProvider {
                 override suspend fun requestPin(request: PinRequest) = Pin("123456".toCharArray())
@@ -106,7 +114,7 @@ class PassServiceEndToEndTest {
             keys.map { it.primaryFingerprint }.toSet(),
             CardSession(SimCardConnector(SoftwareOpenPgpCard(keys.first())), pins),
         )
-        return PassService(store, crypto, PlainFiles(store))
+        return PassService(store, wrap(crypto), PlainFiles(store))
     }
 
     private fun entry() = Entry.new("pw".toCharArray(), "alice", "https://example.com")
@@ -114,10 +122,10 @@ class PassServiceEndToEndTest {
     private fun PassService.readNow(name: EntryName, allowUnprotected: Boolean = false) =
         runBlocking { read(name, allowUnprotected) }
 
-    private fun PassService.writeNow(name: EntryName, entry: Entry, allowExpiredRecipients: Boolean = false) =
+    private fun PassService.writeNow(name: EntryName, entry: Entry, acceptedExpired: Set<String> = emptySet()) =
         runBlocking {
-            if (exists(name)) edit(name, entry, versionOf(name).throwIfError(), allowExpiredRecipients)
-            else create(name, entry, allowExpiredRecipients)
+            if (exists(name)) edit(name, entry, versionOf(name).throwIfError(), acceptedExpired)
+            else create(name, entry, acceptedExpired)
         }
 
     private fun assertExampleEntry(entry: Entry) {
@@ -138,31 +146,75 @@ class PassServiceEndToEndTest {
     }
 
     @Test
-    fun `an expired key is refused unless allowed`() {
+    fun `an expired key is refused unless accepted`() {
         val service = service(expiredKey)
 
-        assertIs<RecipientExpired>(assertIs<Outcome.Err<*>>(service.writeNow(name, entry())).error)
+        val error = assertIs<RecipientExpired>(assertIs<Outcome.Err<*>>(service.writeNow(name, entry())).error)
         assertEquals(StoreListing(emptyList(), emptyList()).ok(), service.list())
 
-        service.writeNow(name, entry(), allowExpiredRecipients = true).throwIfError()
+        service.writeNow(name, entry(), acceptedExpired = setOf(error.keyId)).throwIfError()
         assertExampleEntry(service.readNow(name).throwIfError())
     }
 
+    /** Makes [keys] the recipients of the temp store, as a sync could at any time. */
+    private fun setRecipients(vararg keys: TestKey) {
+        val _ = Files.write(root.resolve(".gpg-id"), keys.map { it.recipient })
+    }
+
+    private fun keyringOf(vararg keys: TestKey) = PublicKeyring.of(*keys.map { it.publicRing }.toTypedArray())
+
+    private fun ExpiredRecipient.asError() = RecipientExpired(spec, keyId, expiredAt)
+
+    /** What is in the entry's file, or null when there is none. */
+    private fun stored(): List<Byte>? = store.read(name).map { it.bytes.toList() }.ifError { null }
+
     @Test
-    fun `an expired key is reported for each recipient, and saving needs allowExpiredRecipients`() {
-        setUpStore()
-        val keys = listOf(validKey, expiredKey, otherExpiredKey)
-        Files.write(root.resolve(".gpg-id"), keys.map { it.recipient })
-        val service = service(PublicKeyring.of(*keys.map { it.publicRing }.toTypedArray()), keys)
+    fun `an expired key is reported for each recipient, and saving needs a yes to each`() {
+        setRecipients(validKey, expiredKey, otherExpiredKey)
+        val service = service(
+            keyringOf(validKey, expiredKey, otherExpiredKey), listOf(validKey, expiredKey, otherExpiredKey),
+        )
 
         val expired = service.expiredRecipients(name).throwIfError()
+        val [first, second] = expired
+        val both = expired.map { it.keyId }.toSet()
 
         assertEquals(listOf(expiredKey, otherExpiredKey).map { it.recipient }, expired.map { it.spec })
-        val first = RecipientExpired(expired[0].spec, expired[0].keyId, expired[0].expiredAt)
-        assertEquals(first.err(), service.writeNow(name, entry()))
-        service.writeNow(name, entry(), allowExpiredRecipients = true).throwIfError()
-        assertEquals(first.err(), service.writeNow(name, entry()), "an edit")
-        service.writeNow(name, entry(), allowExpiredRecipients = true).throwIfError()
+        for (what in listOf("a new entry", "an edit")) {
+            val before = stored()
+            assertEquals(first.asError().err(), service.writeNow(name, entry()), what)
+            assertEquals(second.asError().err(), service.writeNow(name, entry(), setOf(first.keyId)), what)
+            assertEquals(first.asError().err(), service.writeNow(name, entry(), setOf(second.keyId)), what)
+            assertEquals(before, stored(), what)
+
+            service.writeNow(name, entry(), both).throwIfError()
+            assertNotEquals(before, stored(), what)
+        }
+    }
+
+    @Test
+    fun `a yes doesn't cover an expired key that becomes a recipient during the encryption`() {
+        for (what in listOf("a new entry", "an edit")) {
+            setRecipients(expiredKey)
+            var onEncrypted: () -> Unit = {}
+            val service = service(keyringOf(expiredKey, otherExpiredKey), listOf(expiredKey, otherExpiredKey)) { real ->
+                object : EntryCrypto by real {
+                    override fun encrypt(plaintext: Plaintext, recipients: List<String>, acceptedExpired: Set<String>) =
+                        real.encrypt(plaintext, recipients, acceptedExpired).also { onEncrypted() }
+                }
+            }
+            val accepted = service.expiredRecipients(name).throwIfError().map { it.keyId }.toSet()
+            onEncrypted = { setRecipients(expiredKey, otherExpiredKey) }
+            val before = stored()
+
+            val error = assertIs<Outcome.Err<*>>(service.writeNow(name, entry(), accepted), what).error
+
+            assertEquals(otherExpiredKey.recipient, assertIs<RecipientExpired>(error, what).spec)
+            assertEquals(before, stored(), what)
+            onEncrypted = {}
+            setRecipients(expiredKey)
+            service.writeNow(name, entry(), accepted).throwIfError()
+        }
     }
 
     @Test
@@ -170,7 +222,8 @@ class PassServiceEndToEndTest {
         val service = service(revokedKey)
 
         assertEquals(emptyList(), service.expiredRecipients(name).throwIfError())
-        val result = service.writeNow(name, entry(), allowExpiredRecipients = true)
+        val id = revokedKey.encryptionKeyId.toHexString(HexFormat.UpperCase)
+        val result = service.writeNow(name, entry(), acceptedExpired = setOf(id))
 
         assertIs<RecipientRevoked>(assertIs<Outcome.Err<*>>(result).error)
         assertEquals(StoreListing(emptyList(), emptyList()).ok(), service.list())
@@ -284,7 +337,7 @@ class PassServiceEndToEndTest {
                 override fun encrypt(
                     plaintext: Plaintext,
                     recipients: List<String>,
-                    allowExpired: Boolean,
+                    acceptedExpired: Set<String>,
                 ): Outcome<Ciphertext, EncryptError> {
                     assertContentEquals(expected, plaintext.bytes)
                     captured = plaintext.bytes
@@ -341,7 +394,7 @@ class PassServiceEndToEndTest {
         val unusedCrypto: EntryCrypto = object : EntryCrypto {
             override suspend fun decrypt(ciphertext: Ciphertext, allowUnprotected: Boolean) = error("unused")
             override fun isIntegrityProtected(ciphertext: Ciphertext) = error("unused")
-            override fun encrypt(plaintext: Plaintext, recipients: List<String>, allowExpired: Boolean) =
+            override fun encrypt(plaintext: Plaintext, recipients: List<String>, acceptedExpired: Set<String>) =
                 error("unused")
             override fun keyHealth(
                 recipients: List<String>,

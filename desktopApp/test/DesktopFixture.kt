@@ -144,7 +144,7 @@ internal class DesktopFixture(
         val session = CardSession(sim, noPin)
         val crypto = PassCrypto(PublicKeyring.of(testKey.publicRing), setOf(testKey.primaryFingerprint), session)
         return Plaintext(content.encodeToByteArray())
-            .use { crypto.encrypt(it, listOf(testKey.recipient), allowExpired = false) }.throwIfError()
+            .use { crypto.encrypt(it, listOf(testKey.recipient)) }.throwIfError()
     }
 
     /** Starts a server with an empty repository in [directory], which knows the card. */

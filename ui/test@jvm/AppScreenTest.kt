@@ -92,7 +92,7 @@ class AppScreenTest {
         val identity = runBlocking { CardSshIdentity.read(session) }.throwIfError()
         val crypto = PassCrypto(PublicKeyring.of(testKey.publicRing), setOf(testKey.primaryFingerprint), session)
         val entry = Plaintext("secret\nlogin: me\n".encodeToByteArray())
-            .use { crypto.encrypt(it, listOf(testKey.recipient), allowExpired = false) }.throwIfError()
+            .use { crypto.encrypt(it, listOf(testKey.recipient)) }.throwIfError()
         return GitTestServer(directory.resolve("remote.git"), identity.publicKey).also {
             server = it
             val _ = it.repository.commitFiles(

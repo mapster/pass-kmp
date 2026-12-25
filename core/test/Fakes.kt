@@ -76,7 +76,7 @@ internal class FakeCrypto : EntryCrypto {
     override fun encrypt(
         plaintext: Plaintext,
         recipients: List<String>,
-        allowExpired: Boolean,
+        acceptedExpired: Set<String>,
     ): Outcome<Ciphertext, EncryptError> {
         onEncrypt()
         encryptedTo += recipients

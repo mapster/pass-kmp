@@ -58,7 +58,7 @@ class GpgRoundTripTest {
         val key = TestKeys.rsa()
         importSecretKey(key)
 
-        val message = encryptor(key).encrypt(plaintext, listOf(key.recipient), allowExpired = false)
+        val message = encryptor(key).encrypt(plaintext, listOf(key.recipient))
 
         assertContentEquals(plaintext.bytes, gpgDecrypt(message.throwIfError()))
     }
@@ -69,10 +69,10 @@ class GpgRoundTripTest {
         importSecretKey(key)
         val encryptor = encryptor(key)
         val recipients = listOf(key.recipient)
-        val refused = assertIs<Outcome.Err<*>>(encryptor.encrypt(plaintext, recipients, allowExpired = false))
-        assertIs<RecipientExpired>(refused.error)
+        val refused = assertIs<Outcome.Err<*>>(encryptor.encrypt(plaintext, recipients))
+        val expired = assertIs<RecipientExpired>(refused.error)
 
-        val message = encryptor.encrypt(plaintext, recipients, allowExpired = true).throwIfError()
+        val message = encryptor.encrypt(plaintext, recipients, acceptedExpired = setOf(expired.keyId)).throwIfError()
 
         assertContentEquals(plaintext.bytes, gpgDecrypt(message))
     }

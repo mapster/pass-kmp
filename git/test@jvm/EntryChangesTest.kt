@@ -89,7 +89,7 @@ class EntryChangesTest {
             device.target.resolve("work/b.gpg").deleteExisting()
             fun state() = Triple(device.files, device.committed, device.head)
             val before = state()
-            val refused = StoreIoFailure("save", "work/b.gpg was changed or deleted outside the app").err()
+            val refused = StoreIoFailure("save", "a file was changed or deleted outside the app: work/b.gpg").err()
 
             assertEquals(refused, device.passwords.create(b, entry()))
             assertEquals(refused, device.passwords.move(a, b))

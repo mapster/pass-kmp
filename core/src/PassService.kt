@@ -95,8 +95,9 @@ class PassService(
     }
 
     /**
-     * Encrypts [entry] to the recipients that apply to [name] and stores it as a new entry. Expired recipient keys are
-     * an error unless [allowExpiredRecipients], and revoked ones always are. The caller still owns [entry].
+     * Encrypts [entry] to the recipients that apply to [name] and stores it as a new entry. The key of a
+     * recipient that has expired is an error unless its [ExpiredRecipient.keyId] is in [acceptedExpired], also when a
+     * sync has only just made it a recipient. A revoked one always is. The caller still owns [entry].
      *
      * It never replaces an entry, and refuses a name that some system would take for one that is in the store already.
      *
@@ -107,8 +108,8 @@ class PassService(
     suspend fun create(
         name: EntryName,
         entry: Entry,
-        allowExpiredRecipients: Boolean = false,
-    ): Outcome<Unit, CreateEntryError> = encrypted(name, entry, allowExpiredRecipients) { ciphertext ->
+        acceptedExpired: Set<String> = emptySet(),
+    ): Outcome<Unit, CreateEntryError> = encrypted(name, entry, acceptedExpired) { ciphertext ->
         findSimilar(name).ifError { return@encrypted it.err() }?.let { return@encrypted it.err() }
         if (store.exists(name)) return@encrypted EntryAlreadyExists(name.path).err()
         val message = "Add given password for ${name.path} to store."
@@ -123,13 +124,21 @@ class PassService(
         name: EntryName,
         entry: Entry,
         from: EntryVersion,
-        allowExpiredRecipients: Boolean = false,
-    ): Outcome<Unit, EditEntryError> = encrypted(name, entry, allowExpiredRecipients) { ciphertext ->
-        val current = versionOf(name).ifError { return@encrypted it.err() }
-        if (current != from) return@encrypted EntryChanged(name.path).err()
-        val message = "Edit password for ${name.path} using passkmp."
-        save(message, listOf(FileChange(name.file, ciphertext)), relyingOn = name.gpgIds())
-    }.ifError { return it.err() }
+        acceptedExpired: Set<String> = emptySet(),
+    ): Outcome<Unit, EditEntryError> {
+        // Only so that nobody is asked about a key for an edit that can't be saved. The check that counts is below.
+        checkVersion(name, from).ifError { return it.err() }
+        return encrypted(name, entry, acceptedExpired) { ciphertext ->
+            checkVersion(name, from).ifError { return@encrypted it.err() }
+            val message = "Edit password for ${name.path} using passkmp."
+            save(message, listOf(FileChange(name.file, ciphertext)), relyingOn = name.gpgIds())
+        }.ifError { return it.err() }
+    }
+
+    private fun checkVersion(name: EntryName, expected: EntryVersion): Outcome<Unit, EditEntryError> {
+        val current = versionOf(name).ifError { return it.err() }
+        return if (current == expected) Unit.ok() else EntryChanged(name.path).err()
+    }
 
     /**
      * Gives [save] the [entry], encrypted to the recipients that apply to [name]. They are still the same while [save]
@@ -138,14 +147,14 @@ class PassService(
     private suspend fun <T : Any> encrypted(
         name: EntryName,
         entry: Entry,
-        allowExpiredRecipients: Boolean,
+        acceptedExpired: Set<String>,
         save: StoreHistory.Scope.(Ciphertext) -> T,
     ): Outcome<T, WriteEntryError> {
         var recipients = store.recipientsFor(name).ifError { return it.err() }
         while (true) {
             val encryptedTo = recipients
             val ciphertext = entry.toBytes()
-                .use { plaintext -> crypto.encrypt(plaintext, encryptedTo, allowExpiredRecipients) }
+                .use { plaintext -> crypto.encrypt(plaintext, encryptedTo, acceptedExpired) }
                 .ifError { return it.err() }
             // Null when a sync has changed the recipients since they were read, so the entry must be encrypted again.
             val saved: Outcome<T, WriteEntryError>? = history.exclusive {

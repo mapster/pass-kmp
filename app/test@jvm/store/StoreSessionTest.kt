@@ -131,7 +131,7 @@ class StoreSessionTest {
         val crypto = PassCrypto(PublicKeyring.of(testKey.publicRing), setOf(testKey.primaryFingerprint), card.session)
         val encrypted = entries.map { path ->
             val ciphertext = Plaintext("secret of $path\n".encodeToByteArray())
-                .use { crypto.encrypt(it, listOf(testKey.recipient), allowExpired = false) }.throwIfError()
+                .use { crypto.encrypt(it, listOf(testKey.recipient)) }.throwIfError()
             RemoteFile("$path.gpg", ciphertext.bytes)
         }
         val keyFiles = keys.mapIndexed { i, key -> RemoteFile(".gpg-identities/$i.asc", key.publicArmored()) }

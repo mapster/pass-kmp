@@ -174,7 +174,7 @@ class SetupTest {
         val session = CardSession(SimCardConnector(null), PinPrompts())
         val crypto = PassCrypto(PublicKeyring.of(testKey.publicRing), setOf(testKey.primaryFingerprint), session)
         val ciphertext = Plaintext("secret\n".encodeToByteArray())
-            .use { crypto.encrypt(it, listOf(testKey.recipient), allowExpired = false) }.throwIfError()
+            .use { crypto.encrypt(it, listOf(testKey.recipient)) }.throwIfError()
         val keyFiles = keys.mapIndexed { i, key -> RemoteFile(".gpg-identities/$i.asc", key.publicArmored()) }
         val gpgId = file(".gpg-id", recipients.joinToString("") { it + "\n" })
         return (listOf(RemoteFile("$NAME.gpg", ciphertext.bytes), gpgId) + keyFiles).toTypedArray()

@@ -108,7 +108,7 @@ class QuickSearchSyncTest {
         val crypto = PassCrypto(PublicKeyring.of(testKey.publicRing), setOf(testKey.primaryFingerprint), card.session)
         val files = names.map { name ->
             val ciphertext = Plaintext("secret\n".encodeToByteArray())
-                .use { crypto.encrypt(it, listOf(testKey.recipient), allowExpired = false) }.throwIfError()
+                .use { crypto.encrypt(it, listOf(testKey.recipient)) }.throwIfError()
             RemoteFile("$name.gpg", ciphertext.bytes)
         }
         val _ = server.repository.commitFiles("main", *files.toTypedArray())

@@ -26,8 +26,8 @@ internal class ReloadingCrypto(@Volatile var current: PassCrypto) : EntryCrypto 
     override fun encrypt(
         plaintext: Plaintext,
         recipients: List<String>,
-        allowExpired: Boolean,
-    ): Outcome<Ciphertext, EncryptError> = current.encrypt(plaintext, recipients, allowExpired)
+        acceptedExpired: Set<String>,
+    ): Outcome<Ciphertext, EncryptError> = current.encrypt(plaintext, recipients, acceptedExpired)
 
     override fun keyHealth(recipients: List<String>, now: Instant, warnWithin: Duration): List<KeyHealth> =
         current.keyHealth(recipients, now, warnWithin)

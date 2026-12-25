@@ -596,7 +596,7 @@ class BrowserTest {
             val session = CardSession(card, PinPrompts())
             val crypto = PassCrypto(PublicKeyring.of(testKey.publicRing), setOf(testKey.primaryFingerprint), session)
             return Plaintext("secret\nlogin: me\n".encodeToByteArray())
-                .use { crypto.encrypt(it, listOf(testKey.recipient), allowExpired = false) }.throwIfError()
+                .use { crypto.encrypt(it, listOf(testKey.recipient)) }.throwIfError()
         }
     }
 }

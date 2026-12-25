@@ -61,7 +61,7 @@ class PcscHardwareTest {
         )
         val crypto = PassCrypto(keyring, setOf(fingerprint), session)
         val plaintext = Plaintext(ByteArray(64).also(SecureRandom()::nextBytes))
-        val message = crypto.encrypt(plaintext, listOf(fingerprint.hex), allowExpired = false).throwIfError()
+        val message = crypto.encrypt(plaintext, listOf(fingerprint.hex)).throwIfError()
 
         assertContentEquals(plaintext.bytes, crypto.decrypt(message).throwIfError().bytes)
 

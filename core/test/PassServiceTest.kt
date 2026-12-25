@@ -105,7 +105,8 @@ class PassServiceTest {
         }
 
         override suspend fun decrypt(ciphertext: Ciphertext, allowUnprotected: Boolean) = error("unused")
-        override fun encrypt(plaintext: Plaintext, recipients: List<String>, allowExpired: Boolean) = error("unused")
+        override fun encrypt(plaintext: Plaintext, recipients: List<String>, acceptedExpired: Set<String>) =
+            error("unused")
         override fun keyHealth(recipients: List<String>, now: Instant, warnWithin: Duration): List<KeyHealth> =
             error("unused")
     }

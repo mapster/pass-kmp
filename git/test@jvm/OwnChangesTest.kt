@@ -561,7 +561,8 @@ class OwnChangesTest {
     fun `a file that can't be written to refuses a change to it`() = runBlocking {
         withPermissions(path("personal/a.gpg"), "r--------") {
             for (content in listOf("new", null)) {
-                val _ = assertRefused("$content") { change("personal/a.gpg" to content) }
+                val detail = assertRefused("$content") { change("personal/a.gpg" to content) }
+                assertEquals("the app can't write to personal/a.gpg", detail)
             }
         }
     }

@@ -73,8 +73,8 @@ class PassEncryptorTest {
 
     private fun keyringOf(vararg keys: TestKey) = PublicKeyring.of(*keys.map { it.publicRing }.toTypedArray())
 
-    private fun TestKey.encryptToSelf(allowExpired: Boolean = false) =
-        encryptor(this).encrypt(plaintext, listOf(recipient), allowExpired)
+    private fun TestKey.encryptToSelf(vararg acceptedExpired: String) =
+        encryptor(this).encrypt(plaintext, listOf(recipient), acceptedExpired.toSet())
 
     private fun encryptedData(message: Ciphertext): List<PGPPublicKeyEncryptedData> {
         val objects = PGPObjectFactory(message.bytes, BcKeyFingerprintCalculator())
@@ -97,7 +97,7 @@ class PassEncryptorTest {
         val bob = key()
 
         val message = encryptor(alice, bob)
-            .encrypt(plaintext, listOf(alice.recipient, bob.recipient), allowExpired = false)
+            .encrypt(plaintext, listOf(alice.recipient, bob.recipient))
             .throwIfError()
 
         assertEquals(listOf(alice.encryptionKeyId, bob.encryptionKeyId), recipientKeyIds(message))
@@ -118,7 +118,7 @@ class PassEncryptorTest {
         val alice = key()
         val bob = key()
         val message = encryptor(alice, bob)
-            .encrypt(plaintext, listOf(alice.recipient, bob.recipient), allowExpired = false)
+            .encrypt(plaintext, listOf(alice.recipient, bob.recipient))
             .throwIfError()
 
         for ([index, recipient] in listOf(alice, bob).withIndex()) {
@@ -143,7 +143,7 @@ class PassEncryptorTest {
 
         assertEquals(
             RecipientUntrusted("test@example.invalid", key.primaryFingerprint).err(),
-            encryptor.encrypt(plaintext, listOf("test@example.invalid"), allowExpired = true),
+            encryptor.encrypt(plaintext, listOf("test@example.invalid"), setOf(key.encryptionHexId)),
         )
     }
 
@@ -151,7 +151,7 @@ class PassEncryptorTest {
     fun `an unknown recipient is RecipientNotFound`() {
         assertEquals(
             RecipientNotFound("nobody@example.invalid").err(),
-            encryptor(key()).encrypt(plaintext, listOf("nobody@example.invalid"), allowExpired = false),
+            encryptor(key()).encrypt(plaintext, listOf("nobody@example.invalid")),
         )
     }
 
@@ -163,7 +163,7 @@ class PassEncryptorTest {
         assertEquals(
             RecipientNotFound(key.recipient).err(),
             PassEncryptor(primaryOnly, setOf(key.primaryFingerprint), fixedClock)
-                .encrypt(plaintext, listOf(key.recipient), allowExpired = true),
+                .encrypt(plaintext, listOf(key.recipient), setOf(key.encryptionHexId)),
         )
     }
 
@@ -175,7 +175,7 @@ class PassEncryptorTest {
 
         assertEquals(
             RecipientExpired(expired.recipient, expired.encryptionHexId, now - 10.days).err(),
-            encryptor(valid, expired).encrypt(plaintext, recipients, allowExpired = false),
+            encryptor(valid, expired).encrypt(plaintext, recipients),
         )
     }
 
@@ -207,21 +207,44 @@ class PassEncryptorTest {
     }
 
     @Test
-    fun `an expired subkey is used when expired keys are allowed`() {
+    fun `an expired subkey is used when it was accepted`() {
         val key = key(expiresIn = (-10).days)
 
-        val message = key.encryptToSelf(allowExpired = true).throwIfError()
+        val message = key.encryptToSelf(key.encryptionHexId).throwIfError()
 
         assertEquals(listOf(key.encryptionKeyId), recipientKeyIds(message))
     }
 
     @Test
-    fun `a revoked subkey is RecipientRevoked even when expired keys are allowed`() {
+    fun `accepting one expired subkey doesn't accept another`() {
+        val [first, second] = List(2) { key(expiresIn = (-10).days) }
+        val recipients = listOf(first.recipient, second.recipient)
+        val ids = listOf(first.encryptionHexId, second.encryptionHexId)
+        fun encrypt(vararg accepted: String) = encryptor(first, second).encrypt(plaintext, recipients, accepted.toSet())
+
+        assertEquals(RecipientExpired(second.recipient, ids[1], now - 10.days).err(), encrypt(ids[0]))
+        assertEquals(RecipientExpired(first.recipient, ids[0], now - 10.days).err(), encrypt(ids[1]))
+        val message = encrypt(ids[0], ids[1]).throwIfError()
+        assertEquals(listOf(first.encryptionKeyId, second.encryptionKeyId), recipientKeyIds(message))
+    }
+
+    @Test
+    fun `accepting what isn't expired, or isn't a recipient, changes nothing`() {
+        val [valid, expired] = key() to key(expiresIn = (-10).days)
+
+        val message = encryptor(valid, expired)
+            .encrypt(plaintext, listOf(valid.recipient), setOf(valid.encryptionHexId, expired.encryptionHexId, "other"))
+
+        assertEquals(listOf(valid.encryptionKeyId), recipientKeyIds(message.throwIfError()))
+    }
+
+    @Test
+    fun `a revoked subkey is RecipientRevoked even when it was accepted`() {
         val key = key(revoked = true)
 
         assertEquals(
             RecipientRevoked(key.recipient, key.encryptionHexId).err(),
-            key.encryptToSelf(allowExpired = true),
+            key.encryptToSelf(key.encryptionHexId),
         )
     }
 
@@ -230,9 +253,9 @@ class PassEncryptorTest {
         val old = key(expiresIn = (-10).days)
         val [key, newKeyId] = old.withSecondEncryptionSubkey(expiresIn = 200.days)
 
-        // The valid one wins with or without allowExpired.
-        for (allowExpired in listOf(false, true)) {
-            assertEquals(listOf(newKeyId), recipientKeyIds(key.encryptToSelf(allowExpired).throwIfError()))
+        // The valid one wins, whether or not the expired one was accepted.
+        for (accepted in listOf(emptyArray(), arrayOf(old.encryptionHexId))) {
+            assertEquals(listOf(newKeyId), recipientKeyIds(key.encryptToSelf(*accepted).throwIfError()))
         }
     }
 
@@ -247,10 +270,10 @@ class PassEncryptorTest {
     @Test
     fun `an older valid subkey is chosen over a newer expired one`() {
         val old = key(expiresIn = 100.days)
-        val [key, _] = old.withSecondEncryptionSubkey(expiresIn = (-10).days, age = 50.days)
+        val [key, expiredId] = old.withSecondEncryptionSubkey(expiresIn = (-10).days, age = 50.days)
 
-        for (allowExpired in listOf(false, true)) {
-            assertEquals(listOf(old.encryptionKeyId), recipientKeyIds(key.encryptToSelf(allowExpired).throwIfError()))
+        for (accepted in listOf(emptyArray(), arrayOf(expiredId.toHexString(HexFormat.UpperCase)))) {
+            assertEquals(listOf(old.encryptionKeyId), recipientKeyIds(key.encryptToSelf(*accepted).throwIfError()))
         }
         assertEquals(SubkeyState.Valid(old.encryptionHexId, now + 100.days), encryptionHealth(key))
     }
@@ -264,11 +287,12 @@ class PassEncryptorTest {
             RecipientExpired(key.recipient, newerId.toHexString(HexFormat.UpperCase), now - 20.days).err(),
             key.encryptToSelf(),
         )
-        assertEquals(listOf(newerId), recipientKeyIds(key.encryptToSelf(allowExpired = true).throwIfError()))
+        val message = key.encryptToSelf(newerId.toHexString(HexFormat.UpperCase))
+        assertEquals(listOf(newerId), recipientKeyIds(message.throwIfError()))
     }
 
     @Test
-    fun `a revoked primary is RecipientRevoked even when expired keys are allowed`() {
+    fun `a revoked primary is RecipientRevoked even when it was accepted`() {
         val key = key()
         val revocation = key.primaryRevocation()
 
@@ -276,10 +300,10 @@ class PassEncryptorTest {
             val primary = PGPPublicKey.addCertification(key.publicRing.publicKey, signature)
             val revoked = TestKey(key.secretRing, PGPPublicKeyRing.insertPublicKey(key.publicRing, primary))
 
-            for (allowExpired in listOf(false, true)) {
+            for (accepted in listOf(emptyArray(), arrayOf(key.encryptionHexId))) {
                 assertEquals(
                     RecipientRevoked(key.recipient, key.encryptionHexId).err(),
-                    revoked.encryptToSelf(allowExpired),
+                    revoked.encryptToSelf(*accepted),
                     name,
                 )
             }
@@ -294,7 +318,8 @@ class PassEncryptorTest {
             RecipientExpired(key.recipient, expiredId.toHexString(HexFormat.UpperCase), now - 10.days).err(),
             key.encryptToSelf(),
         )
-        assertEquals(listOf(expiredId), recipientKeyIds(key.encryptToSelf(allowExpired = true).throwIfError()))
+        val message = key.encryptToSelf(expiredId.toHexString(HexFormat.UpperCase))
+        assertEquals(listOf(expiredId), recipientKeyIds(message.throwIfError()))
     }
 
     @Test
@@ -318,7 +343,7 @@ class PassEncryptorTest {
 
     @Test
     fun `no recipients is a programmer error`() {
-        assertFailsWith<IllegalArgumentException> { encryptor(key()).encrypt(plaintext, emptyList(), false) }
+        assertFailsWith<IllegalArgumentException> { encryptor(key()).encrypt(plaintext, emptyList()) }
     }
 
     private fun TestKey.primaryRevocation(): PGPSignature = PGPSignatureGenerator(

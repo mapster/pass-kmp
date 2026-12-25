@@ -122,7 +122,7 @@ internal class PopupFixture(
     fun start(names: List<String>) = runBlocking {
         val crypto = PassCrypto(PublicKeyring.of(testKey.publicRing), setOf(testKey.primaryFingerprint), card.session)
         val entry = Plaintext(content.encodeToByteArray())
-            .use { crypto.encrypt(it, listOf(testKey.recipient), allowExpired = false) }.throwIfError()
+            .use { crypto.encrypt(it, listOf(testKey.recipient)) }.throwIfError()
         for (name in names) {
             paths.store.resolve("$name.gpg").apply { parent.createDirectories() }.writeBytes(entry.bytes)
         }

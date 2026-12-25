@@ -619,7 +619,7 @@ class ConflictResolutionTest {
         )
         for ([device, text] in listOf(theirs to "remote\n", mine to "local\n")) {
             val encrypted = Plaintext(text.encodeToByteArray())
-                .use { crypto.encrypt(it, listOf(testKey.recipient), allowExpired = false) }.throwIfError()
+                .use { crypto.encrypt(it, listOf(testKey.recipient)) }.throwIfError()
             device.store.exclusive {
                 change("Edit", listOf(FileChange(A, encrypted)))
             }.throwIfError()

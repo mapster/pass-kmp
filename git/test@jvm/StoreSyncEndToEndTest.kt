@@ -69,7 +69,7 @@ class StoreSyncEndToEndTest {
         })
         val existing = Plaintext("existing\n".encodeToByteArray()).use { plaintext ->
             PassCrypto(PublicKeyring.of(testKey.publicRing), setOf(testKey.primaryFingerprint), noCard)
-                .encrypt(plaintext, listOf(testKey.recipient), allowExpired = false).throwIfError()
+                .encrypt(plaintext, listOf(testKey.recipient)).throwIfError()
         }
         server.repository.commitFiles(
             "main",
