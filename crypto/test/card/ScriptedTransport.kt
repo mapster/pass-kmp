@@ -27,6 +27,14 @@ class ScriptedTransport : CardTransport {
 
     fun assertExhausted() = assertTrue(script.isEmpty(), "${script.size} scripted APDU(s) were never sent")
 
+    /** Whether closing would reset the card. */
+    var resetsOnClose = false
+        private set
+
+    override fun resetOnClose() {
+        resetsOnClose = true
+    }
+
     override fun close() {}
 }
 

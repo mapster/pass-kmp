@@ -25,6 +25,8 @@ import java.math.BigInteger
  * A wrong PIN is answered with `6982`, as a YubiKey does, or with `63Cx` if [wrongPinReportsRetries]. [kdfDo] is the
  * content of the KDF data object (`F9`), which is absent when null. PINs are compared unhashed whatever it says.
  *
+ * With [forgetsPin] off it ignores P1 = `FF`, as a YubiKey with firmware before 5.6 may. Then only a reset helps.
+ *
  * A PIN under 6 bytes is answered with `6A80` and costs no attempt, as on a YubiKey (seen on the test YubiKey on
  * 2026-12-25, as it isn't documented).
  */
@@ -35,6 +37,7 @@ class SoftwareOpenPgpCard(
     val serial: String = "0000ABCD",
     private val wrongPinReportsRetries: Boolean = false,
     private val kdfDo: ByteArray? = null,
+    private val forgetsPin: Boolean = true,
 ) : CardTransport {
     private val pinBytes = pin.encodeToByteArray()
     private val serialBytes = serial.hexToByteArray().also { require(it.size == 4) { "The serial must be 8 hex digits" } }
@@ -65,7 +68,18 @@ class SoftwareOpenPgpCard(
         return respond(apdu).ok()
     }
 
+    /** How many times it was reset, by a [close] after [resetOnClose]. */
+    var resets = 0
+        private set
+    private var isResetWanted = false
+
+    override fun resetOnClose() {
+        isResetWanted = true
+    }
+
     override fun close() {
+        if (isResetWanted) resets++
+        isResetWanted = false
         closed = true
         pinVerified = false
     }
@@ -77,7 +91,7 @@ class SoftwareOpenPgpCard(
             "00a40400" -> status(if (data.contentEquals(OPENPGP_AID)) SW_OK else SW_FILE_NOT_FOUND)
             "00ca006e" -> ResponseApdu(applicationRelatedData(), SW_OK)
             "00ca00f9" -> kdfDo?.let { ResponseApdu(it.copyOf(), SW_OK) } ?: status(SW_REFERENCED_DATA_NOT_FOUND)
-            "00200082" -> verify(data)
+            "00200082" -> if (data.isEmpty()) pinStatus() else verify(data)
             "0020ff82" -> forgetPin(data)
             "002a8086" -> decipher(data)
             // Only P1 = 81, which reads the key. 80 would generate a new one, and no test should send it.
@@ -99,9 +113,13 @@ class SoftwareOpenPgpCard(
         }
     }
 
+    /** VERIFY without data, which only asks. */
+    private fun pinStatus() = status(if (pinVerified) SW_OK else SW_WRONG_PIN_PREFIX or userPinRetriesLeft)
+
     /** VERIFY with P1 = `FF`, which takes no [data] and leaves the retries as they are. */
     private fun forgetPin(data: ByteArray): ResponseApdu {
         if (data.isNotEmpty()) return status(SW_WRONG_LENGTH)
+        if (!forgetsPin) return pinStatus()
         pinVerified = false
         return status(SW_OK)
     }

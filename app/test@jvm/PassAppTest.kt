@@ -160,7 +160,8 @@ class PassAppTest {
         app.close()
 
         assertFalse(app.card.pinCached.value)
-        assertEquals("0020ff82", yubiKey.transmitted.last().copyOf(4).toHexString())
+        // Told to forget the PIN, and then asked whether it did.
+        assertEquals(listOf("0020ff82", "00200082"), yubiKey.transmitted.takeLast(2).map { it.toHexString() })
         assertEquals(0, useCount(repository))
         assertTrue(scope.isActive)
 

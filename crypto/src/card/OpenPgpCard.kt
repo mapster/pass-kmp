@@ -120,14 +120,25 @@ class OpenPgpCard(private val transport: CardTransport) {
 
     /**
      * Makes the card forget that the user PIN was verified (VERIFY with P1=FF). It needs no PIN and costs no attempt.
-     * Older cards refuse, with a [CardStatusError].
+     *
+     * A YubiKey only knows that from firmware 5.6. So the card is asked afterwards, and unless it says that it is locked,
+     * it is reset when the transport is closed. The result is an error only when the card can't be reached.
      *
      * Closing the transport isn't enough for that. The card remembers the PIN until it is unplugged or reset, and a
      * connector may release it without a reset, as the PC/SC one does to share the card with other programs. Until
      * then any program that can reach the card can decrypt and authenticate with it, where the card doesn't ask for a
      * touch. This ends it. The PIN for signing ([PinReference.SIGN]) is separate, and isn't affected.
      */
-    fun lock(): Outcome<Unit, CardIoError> = exchangeOk(FORGET_USER_PIN).map { }
+    fun lock(): Outcome<Unit, CardIoError> {
+        val forgotten = exchange(FORGET_USER_PIN).ifError { return it.err() }.sw == SW_OK
+        if (!forgotten || !isUserPinNeeded().ifError { return it.err() }) transport.resetOnClose()
+        return Unit.ok()
+    }
+
+    /** Whether the card says that the user PIN isn't verified now (VERIFY without data). It costs no attempt. */
+    private fun isUserPinNeeded(): Outcome<Boolean, CardIoError> = exchange(ASK_USER_PIN).map {
+        it.sw and 0xFFF0 == SW_WRONG_PIN_PREFIX || it.sw == SW_SECURITY_STATUS_NOT_SATISFIED
+    }
 
     /**
      * Sends PSO:DECIPHER with [cipherDo] as the data field, as an extended-length APDU with `Le = 0000`. For RSA the
@@ -285,6 +296,9 @@ class OpenPgpCard(private val transport: CardTransport) {
         /** VERIFY with P1 = `FF`, which takes no data. */
         private val FORGET_USER_PIN: ByteArray =
             byteArrayOf(0x00, INS_VERIFY, 0xFF.toByte(), PinReference.USER.p2)
+
+        /** VERIFY without data, which only tells whether the PIN is verified. */
+        private val ASK_USER_PIN: ByteArray = byteArrayOf(0x00, INS_VERIFY, 0x00, PinReference.USER.p2)
         private val SELECT_OPENPGP: ByteArray =
             byteArrayOf(0x00, 0xA4.toByte(), 0x04, 0x00, 0x06, 0xD2.toByte(), 0x76, 0x00, 0x01, 0x24, 0x01, 0x00)
         private val GET_DATA_APPLICATION_RELATED: ByteArray = byteArrayOf(0x00, 0xCA.toByte(), 0x00, 0x6E, 0x00)

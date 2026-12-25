@@ -104,9 +104,15 @@ private class PcscCardTransport(private val card: Card) : CardTransport {
         mapPcscFailure(e).err()
     }
 
+    private var isResetWanted = false
+
+    override fun resetOnClose() {
+        isResetWanted = true
+    }
+
     override fun close() {
         try {
-            card.disconnect(false)
+            card.disconnect(isResetWanted)
         } catch (_: CardException) {
             // The card or reader is already gone, so there is nothing left to release.
         }

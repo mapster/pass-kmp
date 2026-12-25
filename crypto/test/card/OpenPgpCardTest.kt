@@ -20,8 +20,10 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class OpenPgpCardTest {
     private val transport = ScriptedTransport()
@@ -353,17 +355,48 @@ class OpenPgpCardTest {
         assertEquals(CardStatusError(0x6982).err(), card.internalAuthenticate(bytes(0xAA)))
     }
 
+    private val forgetPin = bytes(0x00, 0x20, 0xFF, 0x82)
+    private val isVerified = bytes(0x00, 0x20, 0x00, 0x82)
+
     @Test
-    fun `lock sends VERIFY with P1 FF and no data`() {
-        transport.expect(bytes(0x00, 0x20, 0xFF, 0x82), 0x9000)
-        assertEquals(Unit.ok(), card.lock())
-        transport.assertExhausted()
+    fun `lock sends VERIFY with P1 FF and no data, and asks whether that helped`() {
+        for (locked in listOf(0x63C3, 0x6982)) {
+            transport.expect(forgetPin, 0x9000)
+            transport.expect(isVerified, locked)
+            assertEquals(Unit.ok(), card.lock())
+            transport.assertExhausted()
+        }
+        assertFalse(transport.resetsOnClose)
     }
 
     @Test
-    fun `lock on a card that doesn't know it is CardStatusError`() {
-        transport.expect(bytes(0x00, 0x20, 0xFF, 0x82), 0x6A86)
-        assertEquals(CardStatusError(0x6A86).err(), card.lock())
+    fun `a card that refuses to be locked is reset when it is closed`() {
+        transport.expect(forgetPin, 0x6A86)
+        assertEquals(Unit.ok(), card.lock())
+        transport.assertExhausted()
+        assertTrue(transport.resetsOnClose)
+    }
+
+    @Test
+    fun `a card that is still unlocked, or doesn't say, is reset when it is closed`() {
+        for (status in listOf(0x9000, 0x6700)) {
+            val transport = ScriptedTransport()
+            transport.expect(forgetPin, 0x9000)
+            transport.expect(isVerified, status)
+            assertEquals(Unit.ok(), OpenPgpCard(transport).lock())
+            transport.assertExhausted()
+            assertTrue(transport.resetsOnClose)
+        }
+    }
+
+    @Test
+    fun `losing the card while locking it is an error`() {
+        val removed = CardUnavailable(CardUnavailableReason.REMOVED).err()
+        transport.expect(forgetPin, removed)
+        assertEquals(removed, card.lock())
+        transport.expect(forgetPin, 0x9000)
+        transport.expect(isVerified, removed)
+        assertEquals(removed, card.lock())
     }
 
     @Test
