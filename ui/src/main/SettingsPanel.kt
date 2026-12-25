@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
@@ -16,8 +17,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +29,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -43,6 +47,7 @@ import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.git.ssh.CardSshIdentity
+import no.rosbach.pass.ui.StartAtLogin
 import no.rosbach.pass.ui.components.Buttons
 import no.rosbach.pass.ui.components.ErrorText
 import no.rosbach.pass.ui.components.ExactlyText
@@ -53,12 +58,13 @@ import no.rosbach.pass.ui.components.PublicKey
 import no.rosbach.pass.ui.components.ScrollArea
 import no.rosbach.pass.ui.components.onEnter
 
-/** For [hotkey], see `AppScreen`. */
+/** For [hotkey] and [startAtLogin], see `AppScreen`. */
 @Composable
 internal fun SettingsPanel(
     model: MainModel,
     guard: PinGuard,
     hotkey: HotkeyStatus?,
+    startAtLogin: StartAtLogin?,
     onHealth: () -> Unit,
     onQuit: () -> Unit,
 ) = ScrollArea(Modifier.fillMaxSize()) {
@@ -87,6 +93,18 @@ internal fun SettingsPanel(
     } else {
         NoteText("To open it with a key, add this to Sway's config:")
         ExactlyText("bindsym \$mod+p exec passkmp --quick")
+    }
+
+    if (startAtLogin != null) {
+        HorizontalDivider()
+        when (startAtLogin) {
+            StartAtLogin.InSwayConfig -> {
+                Title("Start at login")
+                NoteText("To have the app ready from login, add this to Sway's config:")
+                ExactlyText("exec passkmp --background")
+            }
+            is StartAtLogin.Switch -> StartAtLoginSwitch(startAtLogin)
+        }
     }
 
     HorizontalDivider()
@@ -139,6 +157,45 @@ private fun Title(text: String) = Text(
     modifier = Modifier.semantics { heading() },
     style = MaterialTheme.typography.titleMedium,
 )
+
+/** It shows how it really is, before and after a change, and not what was asked for. */
+@Composable
+private fun StartAtLoginSwitch(system: StartAtLogin.Switch) {
+    var isOn by remember(system) { mutableStateOf<Boolean?>(null) }
+    /** While it is read or changed. */
+    var isBusy by remember(system) { mutableStateOf(true) }
+    var error by remember(system) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(system) {
+        isOn = system.isOn()
+        isBusy = false
+    }
+
+    fun change(on: Boolean) {
+        isBusy = true
+        scope.launch {
+            error = (system.set(on) as? Outcome.Err)?.error?.message()
+            isOn = system.isOn()
+            isBusy = false
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.toggleable(
+                value = isOn == true, enabled = !isBusy, role = Role.Switch, onValueChange = ::change,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Start at login", style = MaterialTheme.typography.titleMedium)
+            Switch(checked = isOn == true, onCheckedChange = null, enabled = !isBusy)
+        }
+        NoteText("Has the app ready from the next login, without a window.")
+        if (isOn == null && !isBusy) PlainText("The app can't tell whether this is on.")
+        error?.let { ErrorText(it) }
+    }
+}
 
 /**
  * The hotkey for the popup, where [saved] is what the settings ask for. It is saved as [NumberSetting] does. [save]

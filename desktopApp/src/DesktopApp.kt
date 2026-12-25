@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
@@ -41,6 +42,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import no.rosbach.pass.app.AppPaths
@@ -70,6 +73,7 @@ import no.rosbach.pass.tray.notSynced
 import no.rosbach.pass.tray.trayStatus
 import no.rosbach.pass.ui.AppScreen
 import no.rosbach.pass.ui.AppTheme
+import no.rosbach.pass.ui.StartAtLogin
 import no.rosbach.pass.ui.components.isShortcut
 import org.slf4j.LoggerFactory
 import java.awt.Dimension
@@ -93,7 +97,8 @@ import kotlin.time.Duration.Companion.seconds
  *
  * [createTray] makes the tray, which gives what the user chooses there to the function that it gets, on any thread. It
  * is called once, and may return null. So does [createHotkey] with the hotkey for the popup, which is [defaultHotkey]
- * unless the settings have another.
+ * unless the settings have another. The settings show a switch for [autostart], if there is one, or with [isSway] the
+ * line for its config.
  *
  * An exception that nobody expected ends what threw it, or closes its window, and is logged. The rest goes on.
  */
@@ -107,6 +112,8 @@ class DesktopApp(
     createTray: (onAction: (TrayAction) -> Unit) -> AppTray? = { null },
     private val defaultHotkey: Hotkey? = null,
     createHotkey: (onPressed: () -> Unit) -> GlobalHotkey? = { null },
+    autostart: Autostart? = null,
+    isSway: Boolean = false,
 ) {
     private val onUncaught = CoroutineExceptionHandler { _, e -> LOG.error("A task failed: {}", e.withoutMessage()) }
 
@@ -193,6 +200,19 @@ class DesktopApp(
         defaultHotkey?.takeIf { globalHotkey != null }?.let { HotkeyStatus(it, wanted = null, HotkeyAnswer.DONE) },
     )
         private set
+
+    /** Null where the app can't do that. */
+    internal val startAtLogin: StartAtLogin? = when {
+        isSway -> StartAtLogin.InSwayConfig
+        autostart != null -> {
+            val mutex = Mutex()
+            StartAtLogin.Switch(
+                isOn = { scope.async(Dispatchers.IO) { mutex.withLock { autostart.isOn() } }.await() },
+                set = { on -> scope.async(Dispatchers.IO) { mutex.withLock { autostart.set(on) } }.await() },
+            )
+        }
+        else -> null
+    }
 
     private val closing = lazy { thread(name = "closing", isDaemon = true) { closeAll() } }
 
@@ -585,6 +605,7 @@ private fun MainWindow(desktop: DesktopApp) {
                 onStay = desktop::stay,
                 chooseFile = { chooseKeyFile(window) },
                 hotkey = desktop.hotkey,
+                startAtLogin = desktop.startAtLogin,
                 onQuit = desktop::quit,
             )
         }

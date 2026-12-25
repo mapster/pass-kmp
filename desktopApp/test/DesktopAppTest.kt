@@ -1,19 +1,29 @@
 package no.rosbach.pass
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import no.rosbach.pass.DesktopFixture.Companion.until
 import no.rosbach.pass.app.AppState
 import no.rosbach.pass.app.copy.EntryField
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.ipc.Command
 import no.rosbach.pass.tray.TrayAction
+import no.rosbach.pass.ui.StartAtLogin
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
@@ -81,6 +91,43 @@ class DesktopAppTest {
         assertFalse(desktop.isMainOpen)
         app.send(Command.OPEN)
         until("the main window is open") { desktop.isMainOpen }
+    }
+
+    @Test
+    fun `start at login is handled off the caller's thread, one at a time, and finished without the caller`() {
+        val threads = CopyOnWriteArrayList<Thread>()
+        val [begun, goOn] = CountDownLatch(1) to CountDownLatch(1)
+        val autostart = object : Autostart {
+            @Volatile
+            var isSet = false
+
+            override fun isOn(): Boolean {
+                threads += Thread.currentThread()
+                return isSet
+            }
+
+            override fun set(on: Boolean): Outcome<Unit, AppFileUnusable> {
+                threads += Thread.currentThread()
+                begun.countDown()
+                goOn.await()
+                isSet = on
+                return Unit.ok()
+            }
+        }
+        val switch = assertIs<StartAtLogin.Switch>(app.start(autostart = autostart).startAtLogin)
+        runBlocking {
+            val setting = launch { val _ = switch.set(true) }
+            yield()
+            assertTrue(begun.await(5, TimeUnit.SECONDS))
+            setting.cancelAndJoin()
+            val reading = async { switch.isOn() }
+            yield()
+            assertFalse(reading.isCompleted)
+            goOn.countDown()
+            assertEquals(true, reading.await())
+        }
+        assertEquals(2, threads.size)
+        assertFalse(Thread.currentThread() in threads)
     }
 
     @Test

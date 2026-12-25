@@ -6,9 +6,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -16,6 +22,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import no.rosbach.pass.app.Hotkey
 import no.rosbach.pass.app.HotkeyAnswer
@@ -26,9 +33,13 @@ import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.AppFileUnusable
+import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.git.ssh.CardSshIdentity
 import no.rosbach.pass.ui.AppTheme
+import no.rosbach.pass.ui.StartAtLogin
 import no.rosbach.pass.ui.components.PinGuard
 import no.rosbach.pass.ui.quick.PopupFixture
 import org.junit.jupiter.api.Timeout
@@ -52,10 +63,12 @@ class SettingsPanelTest {
     @AfterTest
     fun stop() = fixture.close()
 
-    private fun ComposeUiTest.show(hotkey: () -> HotkeyStatus? = { null }) {
+    private fun ComposeUiTest.show(startAtLogin: StartAtLogin? = null, hotkey: () -> HotkeyStatus? = { null }) {
         fixture.start(listOf("personal/mail"))
         val guard = PinGuard { QuickPhase.Searching }
-        setContent { AppTheme { SettingsPanel(fixture.main, guard, hotkey(), onHealth = {}) { quits++ } } }
+        setContent {
+            AppTheme { SettingsPanel(fixture.main, guard, hotkey(), startAtLogin, onHealth = {}) { quits++ } }
+        }
         waitForIdle()
     }
 
@@ -219,7 +232,66 @@ class SettingsPanelTest {
         }
     }
 
+    @Test
+    fun `start at login is switched on and off, and shows what the system says`() {
+        runComposeUiTest {
+            val isOn = MutableStateFlow(false)
+            show(StartAtLogin.Switch({ isOn.value }) { on -> Unit.ok().also { isOn.value = on } })
+            for (expected in listOf(true, false, true)) {
+                if (expected) loginSwitch().performScrollTo().assertIsOff() else loginSwitch().assertIsOn()
+                loginSwitch().performClick()
+                await { isOn.value == expected }
+            }
+            loginSwitch().assertIsOn()
+            onNodeWithText(LOGIN_LINE).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `start at login stays as it is when it can't be changed, with the reason`() {
+        runComposeUiTest {
+            show(StartAtLogin.Switch({ false }) { AppFileUnusable("passkmp.desktop", "the app didn't make it").err() })
+            loginSwitch().performScrollTo().performClick()
+            waitUntil { onAllNodesWithText("didn't make it", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            loginSwitch().assertIsOff()
+        }
+    }
+
+    @Test
+    fun `start at login says when it can't be told, and can still be turned on`() {
+        runComposeUiTest {
+            val isOn = MutableStateFlow<Boolean?>(null)
+            show(StartAtLogin.Switch({ isOn.value }) { on -> Unit.ok().also { isOn.value = on } })
+            onNodeWithText("can't tell", substring = true).performScrollTo().assertIsDisplayed()
+            loginSwitch().performClick()
+            await { isOn.value == true }
+            loginSwitch().assertIsOn()
+            onNodeWithText("can't tell", substring = true).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `start at login is a line for the config under Sway`() {
+        runComposeUiTest {
+            show(StartAtLogin.InSwayConfig)
+            onNodeWithText(LOGIN_LINE).performScrollTo().assertIsDisplayed()
+            onNodeWithText("Start at login").assertIsDisplayed()
+            onAllNodes(isToggleable()).assertCountEquals(0)
+        }
+    }
+
+    @Test
+    fun `there is nothing about start at login where the app can't do it`() {
+        runComposeUiTest {
+            show()
+            onNodeWithText("Start at login").assertDoesNotExist()
+        }
+    }
+
+    private fun ComposeUiTest.loginSwitch() = onNode(isToggleable() and hasText("Start at login"))
+
     private companion object {
+        const val LOGIN_LINE = "exec passkmp --background"
         const val HOTKEY = "Hotkey for the popup"
         const val BINDING = "bindsym \$mod+p exec passkmp --quick"
         val DEFAULT = checkNotNull(Hotkey.parse("ctrl+alt+p"))

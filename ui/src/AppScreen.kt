@@ -23,11 +23,28 @@ import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.text.message
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.ui.components.ErrorText
 import no.rosbach.pass.ui.components.PlainText
 import no.rosbach.pass.ui.main.MainScreen
 import no.rosbach.pass.ui.setup.SetupScreen
 import java.nio.file.Path
+
+/** For the settings: how the app can start when the user logs in. */
+sealed interface StartAtLogin {
+    /** By a line that the user adds to Sway's config. */
+    data object InSwayConfig : StartAtLogin
+
+    /**
+     * By a switch. [isOn] gives null when that can't be told. [set] is finished also when its caller is cancelled. Both
+     * can be called on the UI thread, and don't block it.
+     */
+    class Switch(
+        val isOn: suspend () -> Boolean?,
+        val set: suspend (Boolean) -> Outcome<Unit, AppFileUnusable>,
+    ) : StartAtLogin
+}
 
 /**
  * Shows whatever [app] is doing: starting, setting up, ready or broken. It fills its window, which can be as small as
@@ -46,7 +63,8 @@ import java.nio.file.Path
  * [chooseFile] has the user choose a file with a key, and gives null when they don't. Without it, keys can't be
  * imported.
  *
- * [hotkey] is null on Linux, where the settings show how to bind a key in Sway instead.
+ * [hotkey] is null on Linux, where the settings show how to bind a key in Sway instead. [startAtLogin] is null when the
+ * app can't do that, and then the settings don't mention it.
  */
 @Composable
 fun AppScreen(
@@ -60,6 +78,7 @@ fun AppScreen(
     onStay: () -> Unit = {},
     chooseFile: (suspend () -> Path?)? = null,
     hotkey: HotkeyStatus? = null,
+    startAtLogin: StartAtLogin? = null,
     onQuit: () -> Unit,
 ) = Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
     when (app) {
@@ -67,7 +86,7 @@ fun AppScreen(
         is AppState.SettingUp -> if (clipboard == null) Starting() else SetupScreen(app.setup, card, clipboard, scope)
         is AppState.Ready ->
             if (main == null) Starting()
-            else MainScreen(main, waitingCopy, isQuitWanted, onStay, chooseFile, hotkey, onQuit)
+            else MainScreen(main, waitingCopy, isQuitWanted, onStay, chooseFile, hotkey, startAtLogin, onQuit)
         is AppState.Broken -> Centered {
             ErrorText(app.error.message())
             OutlinedButton(onQuit) { Text("Quit") }

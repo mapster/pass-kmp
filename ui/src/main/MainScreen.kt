@@ -55,6 +55,7 @@ import no.rosbach.pass.app.text.recordedMessage
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.search.profile
+import no.rosbach.pass.ui.StartAtLogin
 import no.rosbach.pass.ui.components.ErrorText
 import no.rosbach.pass.ui.components.NoteText
 import no.rosbach.pass.ui.components.PinOverlay
@@ -74,7 +75,8 @@ import kotlin.time.Duration.Companion.seconds
  * question, the form and the others.
  *
  * For [waitingCopy], see `AppScreen`. [onQuit] ends the app. While [isQuitWanted], it is called if there is no changed
- * draft, or when the user has discarded that. Otherwise [onStay] is. For [chooseFile] and [hotkey], see `AppScreen`.
+ * draft, or when the user has discarded that. Otherwise [onStay] is. For [chooseFile], [hotkey] and
+ * [startAtLogin], see `AppScreen`.
  */
 @Composable
 internal fun MainScreen(
@@ -84,6 +86,7 @@ internal fun MainScreen(
     onStay: () -> Unit = {},
     chooseFile: (suspend () -> Path?)? = null,
     hotkey: HotkeyStatus? = null,
+    startAtLogin: StartAtLogin? = null,
     onQuit: () -> Unit,
 ) {
     val browser = model.browser
@@ -265,7 +268,8 @@ internal fun MainScreen(
                         val edited = draft
                         when {
                             panel == Panel.SETTINGS -> SettingsPanel(
-                                model, guard, hotkey, onHealth = { goTo { panel = Panel.HEALTH } }, onQuit = onQuit,
+                                model, guard, hotkey, startAtLogin,
+                                onHealth = { goTo { panel = Panel.HEALTH } }, onQuit = onQuit,
                             )
                             panel == Panel.HEALTH -> HealthScreen(model, guard)
                             panel == Panel.CONFLICTS -> ConflictScreen(conflicts, guard)

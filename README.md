@@ -55,6 +55,8 @@ In Sway's config, this opens the popup with a key, and has the app ready from lo
     bindsym $mod+p exec passkmp --quick
     exec passkmp --background
 
+On desktops other than Sway, the settings have a switch for starting at login instead.
+
 If `~/.local/bin` isn't in the `PATH` that Sway has, write the whole path, as in `~/.local/bin/passkmp`.
 
 `passkmp` without arguments opens the main window. When the app isn't running, the command starts it, and stays for as
@@ -79,6 +81,8 @@ None of this has ever run there.
 - When the computer sleeps, the app forgets the PIN and hides what is unlocked. On Windows, it also does when the session
   is locked. **On macOS, locking the screen does that only when the display sleeps**, or the computer does, or you switch to
   another user. Otherwise, use Forget PIN.
+- The settings have a switch for starting at login. It doesn't know about it when you turn that off in the settings of the
+  system.
 
 ## Development
 

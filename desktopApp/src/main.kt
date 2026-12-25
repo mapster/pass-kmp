@@ -41,7 +41,10 @@ fun main(args: Array<String>) {
     } catch (e: IOException) {
         fail(1, "The app can't use its directory ${paths.root}: $e")
     }
-    if (instance != null) run(instance, paths, socket, command)
+    // Only what jpackage made has it.
+    val launcher = System.getProperty("jpackage.app-path")?.let(Path::of)
+    val autostart = Autostart.create(Os.current, System::getenv, home, launcher, ::runWindowsProgram)
+    if (instance != null) run(instance, paths, socket, command, autostart)
     exitProcess(0)
 }
 
@@ -66,7 +69,13 @@ private fun start(paths: AppPaths, socket: Path, command: Command?): SingleInsta
     fail(1, "The app is running, but doesn't answer on $socket")
 }
 
-private fun run(instance: SingleInstance, paths: AppPaths, socket: Path, command: Command?) {
+private fun run(
+    instance: SingleInstance,
+    paths: AppPaths,
+    socket: Path,
+    command: Command?,
+    autostart: Autostart?,
+) {
     prepareWindows()
     val log = LoggerFactory.getLogger("no.rosbach.pass.Main")
     Thread.setDefaultUncaughtExceptionHandler { thread, e ->
@@ -85,6 +94,8 @@ private fun run(instance: SingleInstance, paths: AppPaths, socket: Path, command
                 if (Os.current == Os.MAC) comeForward()
             }
         },
+        autostart = autostart,
+        isSway = isSway(Os.current, System::getenv),
     )
     if (Os.current == Os.LINUX) {
         // Until the process ends.
