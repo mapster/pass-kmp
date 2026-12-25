@@ -6,6 +6,10 @@
 # Builds an installer (.msi) of the desktop app for Windows. It installs for one user, without administrator rights, and
 # makes an entry in the Start menu.
 #
+# It should install to %LOCALAPPDATA%\Programs\passkmp, which hasn't been tried either. Never to %LOCALAPPDATA%\passkmp,
+# where jpackage would put it without --install-dir: the app keeps the store's clone and the settings there, and removing
+# or replacing the program must not touch those.
+#
 # Usage: powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 <output directory>
 #
 # The directory gets passkmp-<version>.msi, with the version in packaging\version. The app has the icon that jpackage
@@ -76,7 +80,12 @@ try {
         '--main-jar', 'desktopApp-jvm.jar', '--main-class', 'no.rosbach.pass.MainKt',
         '--dest', "$work\msi", '--temp', "$work\temp",
         '--add-modules', $modules, '--java-options', '--enable-native-access=ALL-UNNAMED',
-        '--win-per-user-install', '--win-menu',
+        # On Windows, --install-dir is relative, by "The jpackage Command" for JDK 25. For one user, that is to
+        # %LOCALAPPDATA%: "Basic Packaging" in the Packaging Tool User's Guide for JDK 25 has the default there, and says
+        # that this option names the directory. WixAppImageFragmentBuilder.java in JDK 25 puts the two together.
+        # https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html
+        # https://docs.oracle.com/en/java/javase/25/jpackage/basic-packaging.html
+        '--win-per-user-install', '--install-dir', 'Programs\passkmp', '--win-menu',
         # Never change it: Windows knows by this that a newer package replaces an older one.
         '--win-upgrade-uuid', '2fdbecc4-a0e3-4be3-a789-3da3c51232ee'
     )
