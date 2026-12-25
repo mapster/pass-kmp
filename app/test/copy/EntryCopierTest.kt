@@ -248,6 +248,26 @@ class EntryCopierTest {
     }
 
     @Test
+    fun `after changing cards, a copy asks for the PIN and goes on`() = runBlocking {
+        unlock()
+        val other = SoftwareOpenPgpCard(testKey, pin = "654321", serial = "0000BEEF")
+        sim.card = other
+
+        val copy = copy()
+        waitUntil { card.prompt.value != null || copy.isCompleted }
+        assertNotNull(card.prompt.value, "it must ask")
+        assertFalse(card.pinCached.value)
+        assertNull(card.busySince.value)
+        assertTrue(other.transmitted.none { it[1] == VERIFY })
+        enterPin("654321")
+
+        assertEquals(Unit.ok(), copy.result())
+        assertEquals("secret", system.text)
+        assertTrue(card.pinCached.value)
+        assertEquals(3, other.userPinRetriesLeft)
+    }
+
+    @Test
     fun `a PIN that has just expired doesn't count as cached`() = runBlocking {
         unlock()
         missing = NO_CARD
@@ -415,6 +435,7 @@ class EntryCopierTest {
         const val FULL = "personal/example.com"
         const val BARE = "personal/example.org"
         const val DECIPHER: Byte = 0x2A
+        const val VERIFY: Byte = 0x20
         val testKey = TestKeys.rsa(bits = 1024)
     }
 }

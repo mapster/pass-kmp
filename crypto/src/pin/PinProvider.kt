@@ -23,8 +23,16 @@ interface PinProvider {
      */
     suspend fun requestPin(request: PinRequest): Pin?
 
-    /** Called only after the card accepted [pin] (status word 9000). The caller still owns [pin]. */
-    fun pinAccepted(pin: Pin) {}
+    /**
+     * Called when the card is known, before the PIN from the latest [requestPin] is sent to it. False when that was
+     * remembered from another card. It isn't sent then, is forgotten, and must be asked for again.
+     *
+     * [serial] is the one that the card reports. A PIN that the user has just given may be used for any card.
+     */
+    fun mayUseFor(serial: String): Boolean = true
+
+    /** Called only after the card with [serial] accepted [pin] (status word 9000). The caller still owns [pin]. */
+    fun pinAccepted(pin: Pin, serial: String) {}
 
     /**
      * Called when the PIN must not be used again: the card rejected it, answered it with another error, or reports

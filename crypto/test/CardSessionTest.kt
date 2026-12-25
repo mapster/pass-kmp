@@ -63,7 +63,7 @@ class CardSessionTest {
         }
     }
 
-    private inner class RecordingPinProvider(private val pin: String?) : PinProvider {
+    private inner class RecordingPinProvider(var pin: String?) : PinProvider {
         val requests = mutableListOf<PinRequest>()
         val handedOut = mutableListOf<Pin>()
         var rejections = 0
@@ -493,6 +493,128 @@ class CardSessionTest {
         cache.clear()
         assertEquals(PinEntryCancelled.err(), runCachedOnly())
         assertEquals(1, pins.requests.size)
+    }
+
+    private val otherCard = SoftwareOpenPgpCard(testKey, pin = "654321", serial = "0000BEEF")
+
+    private fun SoftwareOpenPgpCard.gotPin() = transmitted.any { it[1] == 0x20.toByte() }
+
+    @Test
+    fun `a remembered PIN isn't sent to another card`() = runBlocking {
+        val pins = RecordingPinProvider("123456")
+        val session = session(CachingPinProvider(pins, PinCachePolicy.UntilCleared))
+        assertEquals("0000ABCD".ok(), session.run())
+        events.clear()
+        connector.card = otherCard
+        // The user won't give another one.
+        pins.pin = null
+
+        assertEquals(PinEntryCancelled.err(), session.run())
+
+        assertFalse(otherCard.gotPin())
+        assertEquals(3, otherCard.userPinRetriesLeft)
+        assertEquals(listOf("open", "close", "pin"), events, "the prompt must not hold the card")
+        assertEquals(2, pins.requests.size)
+        assertEquals(3, pins.requests.last().lastKnownRetriesLeft, "the retries are those of the new card")
+        assertEquals(0, pins.rejections)
+    }
+
+    @Test
+    fun `a remembered PIN isn't sent to another card, and in the background it ends without asking`() = runBlocking {
+        val pins = RecordingPinProvider("123456")
+        val cache = CachingPinProvider(pins, PinCachePolicy.UntilCleared)
+        val session = session(cache)
+        assertEquals("0000ABCD".ok(), session.run())
+        connector.card = otherCard
+
+        val result = session.withUnlockedCard(accepted, PinPurpose.DECRYPT, cachedOnly = true) { _, _ ->
+            fail("The block must not run")
+        }
+
+        assertEquals(PinEntryCancelled.err(), result)
+        assertFalse(otherCard.gotPin())
+        assertTrue(otherCard.closed)
+        assertFalse(cache.isCached)
+        assertEquals(1, pins.requests.size)
+    }
+
+    @Test
+    fun `the PIN that the user then gives is remembered for the new card`() = runBlocking {
+        val pins = RecordingPinProvider("123456")
+        val session = session(CachingPinProvider(pins, PinCachePolicy.UntilCleared))
+        assertEquals("0000ABCD".ok(), session.run())
+        events.clear()
+        connector.card = otherCard
+        pins.pin = "654321"
+
+        assertEquals("0000BEEF".ok(), session.run())
+        assertEquals(listOf("open", "close", "pin", "open", "block", "close"), events)
+        assertEquals("0000BEEF".ok(), session.run())
+
+        assertEquals(2, pins.requests.size)
+        assertEquals(3, otherCard.userPinRetriesLeft)
+        pins.assertZeroed()
+    }
+
+    @Test
+    fun `back at the first card, it is asked for again`() = runBlocking {
+        val pins = RecordingPinProvider("123456")
+        val session = session(CachingPinProvider(pins, PinCachePolicy.UntilCleared))
+        assertEquals("0000ABCD".ok(), session.run())
+        connector.card = otherCard
+        pins.pin = "654321"
+        assertEquals("0000BEEF".ok(), session.run())
+        val sent = verifyCommands()
+        connector.card = card
+        pins.pin = "123456"
+
+        assertEquals("0000ABCD".ok(), session.run())
+
+        assertEquals(3, pins.requests.size)
+        assertEquals(sent + 1, verifyCommands())
+        assertEquals(3, card.userPinRetriesLeft)
+    }
+
+    @Test
+    fun `a PIN that was just typed goes to the card that is there`() = runBlocking {
+        val pins = RecordingPinProvider("123456")
+        val cache = CachingPinProvider(pins, PinCachePolicy.UntilCleared)
+        val session = session(cache)
+        assertEquals("0000ABCD".ok(), session.run())
+        cache.clear()
+        connector.card = otherCard
+        pins.pin = "654321"
+
+        assertEquals("0000BEEF".ok(), session.run())
+
+        assertEquals(2, pins.requests.size, "asked once for each card")
+    }
+
+    @Test
+    fun `a card that has none of the keys leaves the remembered PIN alone`() = runBlocking {
+        val cache = CachingPinProvider(RecordingPinProvider("123456"), PinCachePolicy.UntilCleared)
+        val session = session(cache)
+        assertEquals("0000ABCD".ok(), session.run())
+        connector.card = otherCard
+
+        assertIs<NoMatchingKey>(assertIs<Outcome.Err<*>>(session.run(accept = setOf(0xABL))).error)
+
+        assertFalse(otherCard.gotPin())
+        assertTrue(cache.isCached)
+    }
+
+    @Test
+    fun `the PIN is asked for at most once more`() = runBlocking {
+        val asked = RecordingPinProvider("123456")
+        val refusing = object : PinProvider by asked {
+            override fun mayUseFor(serial: String) = false
+        }
+
+        assertEquals(PinEntryCancelled.err(), session(refusing).run())
+
+        assertEquals(listOf("pin", "open", "close", "pin", "open", "close"), events)
+        assertFalse(card.gotPin())
+        asked.assertZeroed()
     }
 
     @Test

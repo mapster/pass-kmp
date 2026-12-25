@@ -29,7 +29,7 @@ class CachingPinProviderTest {
             return Pin(pin.toCharArray())
         }
 
-        override fun pinAccepted(pin: Pin) {
+        override fun pinAccepted(pin: Pin, serial: String) {
             accepted++
         }
 
@@ -55,7 +55,7 @@ class CachingPinProviderTest {
     private fun CachingPinProvider.unlock() {
         val pin = assertNotNull(request(this))
         assertContentEquals("123456".toCharArray(), pin.chars)
-        pinAccepted(pin)
+        pinAccepted(pin, SERIAL)
     }
 
     private fun request(provider: PinProvider): Pin? = runSync { provider.requestPin(request) }
@@ -131,7 +131,7 @@ class CachingPinProviderTest {
     fun `returned arrays are distinct from the cache`() {
         val p = provider(PinCachePolicy.UntilCleared)
         val original = assertNotNull(request(p))
-        p.pinAccepted(original)
+        p.pinAccepted(original, SERIAL)
         original.close()
 
         val first = assertNotNull(request(p))
@@ -183,7 +183,7 @@ class CachingPinProviderTest {
         val p = provider(PinCachePolicy.UntilCleared)
         val pin = assertNotNull(request(p))
         p.clear() // e.g. screen lock while the card is verifying
-        p.pinAccepted(pin)
+        p.pinAccepted(pin, SERIAL)
 
         assertFalse(p.isCached)
         assertNotNull(request(p))
@@ -241,7 +241,7 @@ class CachingPinProviderTest {
         repeat(2) {
             time += 7.minutes
             val pin = assertNotNull(runSync { p.requestPin(request.copy(cachedOnly = true)) })
-            p.pinAccepted(pin)
+            p.pinAccepted(pin, SERIAL)
         }
         assertTrue(p.isCached)
 
@@ -255,7 +255,7 @@ class CachingPinProviderTest {
         val p = provider(PinCachePolicy.IdleTimeout(15.minutes))
         p.unlock()
         time += 14.minutes
-        p.pinAccepted(assertNotNull(runSync { p.requestPin(request.copy(cachedOnly = true)) }))
+        p.pinAccepted(assertNotNull(runSync { p.requestPin(request.copy(cachedOnly = true)) }), SERIAL)
 
         p.unlock()
 
@@ -275,7 +275,7 @@ class CachingPinProviderTest {
 
                 clock.now += 1.hours // the computer was suspended
                 if (noticed) assertFalse(p.isCached)
-                p.pinAccepted(pin)
+                p.pinAccepted(pin, SERIAL)
 
                 assertFalse(p.isCached, "cachedOnly=$cachedOnly, noticed=$noticed")
                 assertEquals(1, expired - before)
@@ -329,9 +329,81 @@ class CachingPinProviderTest {
         assertEquals(0, expired)
     }
 
+    @Test
+    fun `a cached PIN may be used for the card that accepted it, and is kept`() {
+        val p = provider(PinCachePolicy.UntilCleared)
+        p.unlock()
+
+        assertNotNull(request(p))
+
+        assertTrue(p.mayUseFor(SERIAL))
+        assertTrue(p.isCached)
+    }
+
+    @Test
+    fun `a cached PIN may not be used for another card, and is wiped`() {
+        // An empty serial says nothing about which card it is.
+        for (serial in listOf("0000BEEF", "", " ")) {
+            for (cachedOnly in listOf(false, true)) {
+                val p = provider(PinCachePolicy.UntilCleared)
+                p.unlock()
+                val internal = assertNotNull(p.cachedPinForTest)
+                assertNotNull(runSync { p.requestPin(request.copy(cachedOnly = cachedOnly)) })
+
+                assertFalse(p.mayUseFor(serial))
+
+                assertFalse(p.isCached)
+                assertTrue(internal.chars.all { it == '\u0000' })
+            }
+        }
+        assertEquals(0, expired)
+        assertEquals(0, delegate.rejected)
+    }
+
+    @Test
+    fun `a PIN that was cleared or expired while in use still may not be used for another card`() {
+        for (drop in listOf<(CachingPinProvider) -> Unit>({ it.clear() }, { time += 15.minutes })) {
+            val p = provider(PinCachePolicy.IdleTimeout(15.minutes))
+            p.unlock()
+            assertNotNull(request(p))
+            drop(p)
+
+            assertFalse(p.mayUseFor("0000BEEF"))
+            assertFalse(p.isCached)
+        }
+    }
+
+    @Test
+    fun `a PIN from the delegate may be used for any card, also right after a cached one`() {
+        val p = provider(PinCachePolicy.UntilCleared)
+        assertNotNull(request(p))
+        assertTrue(p.mayUseFor("0000BEEF"))
+        p.unlock()
+        assertNotNull(request(p))
+        assertFalse(p.mayUseFor("0000BEEF"))
+
+        assertNotNull(request(p))
+
+        assertTrue(p.mayUseFor("0000BEEF"))
+    }
+
+    @Test
+    fun `a PIN that a card without a serial accepted isn't cached`() {
+        val p = provider(PinCachePolicy.UntilCleared)
+
+        p.pinAccepted(assertNotNull(request(p)), "")
+
+        assertFalse(p.isCached)
+        assertEquals(1, delegate.accepted)
+    }
+
     private fun <T> runSync(block: suspend () -> T): T {
         var result: Result<T>? = null
         block.startCoroutine(Continuation(EmptyCoroutineContext) { result = it })
         return checkNotNull(result) { "block suspended; the fake delegate never suspends" }.getOrThrow()
+    }
+
+    private companion object {
+        const val SERIAL = "0000ABCD"
     }
 }

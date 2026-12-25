@@ -11,6 +11,7 @@ import no.rosbach.pass.core.errors.CardUnavailableReason
 import no.rosbach.pass.core.errors.MalformedCardData
 import no.rosbach.pass.core.errors.NoAuthenticationKey
 import no.rosbach.pass.core.errors.NoMatchingKey
+import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.errors.UnsupportedCardKey
 import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.map
@@ -21,7 +22,9 @@ import no.rosbach.pass.crypto.card.CardInfo
 import no.rosbach.pass.crypto.card.CardTransport
 import no.rosbach.pass.crypto.card.ResponseApdu
 import no.rosbach.pass.crypto.card.RsaPublicKey
+import no.rosbach.pass.crypto.pin.CachingPinProvider
 import no.rosbach.pass.crypto.pin.Pin
+import no.rosbach.pass.crypto.pin.PinCachePolicy
 import no.rosbach.pass.crypto.pin.PinProvider
 import no.rosbach.pass.crypto.pin.PinPurpose
 import no.rosbach.pass.crypto.pin.PinRequest
@@ -156,6 +159,23 @@ class CardSshSignerTest {
         )
         assertEquals(expected.err(), result)
         assertTrue(otherCard.transmitted.none { it[1] == 0x20.toByte() }, "no PIN may be sent")
+    }
+
+    @Test
+    fun `a remembered PIN isn't sent to another card with the same key`() = runBlocking {
+        val cached = CardSession(connector, CachingPinProvider(pins, PinCachePolicy.UntilCleared))
+        var mayPrompt = true
+        val signer = CardSshSigner(cached, identity()) { mayPrompt }
+        val _ = signer.sign(data, SshSignatureAlgorithm.RSA_SHA2_512).throwIfError()
+        val otherCard = SoftwareOpenPgpCard(testKey, pin = "654321", serial = "0000BEEF")
+        connector.card = otherCard
+        mayPrompt = false
+
+        assertEquals(PinEntryCancelled.err(), signer.sign(data, SshSignatureAlgorithm.RSA_SHA2_512))
+
+        assertEquals(1, pins.requests.size)
+        assertTrue(otherCard.transmitted.none { it[1] == 0x20.toByte() }, "no PIN may be sent")
+        assertEquals(3, otherCard.userPinRetriesLeft)
     }
 
     @Test

@@ -27,6 +27,9 @@ import kotlin.time.TimeSource
  * it was in use. Because [pinAccepted] carries no request identity, overlapping card sessions must be serialized by
  * the caller. [clear], [isCached] and [policy] may be used from any thread at any time.
  *
+ * A cached PIN is only for the card that accepted it, which is known by its serial: [mayUseFor] wipes it when another
+ * card is there. A card without a serial can't be told from others, so its PIN isn't cached.
+ *
  * There is one slot, shared by both [PinPurpose]s, since on the OpenPGP card both verify PW1 in mode 0x82.
  */
 class CachingPinProvider(
@@ -36,7 +39,7 @@ class CachingPinProvider(
     private val clock: Clock = Clock.System,
     private val onExpired: () -> Unit = {},
 ) : PinProvider {
-    private class Slot(val pin: Pin, var mark: TimeMark, var at: Instant)
+    private class Slot(val pin: Pin, val serial: String, var mark: TimeMark, var at: Instant)
 
     private val lock = Any()
 
@@ -46,6 +49,9 @@ class CachingPinProvider(
 
     /** The [generation] of the latest request, or null when that was `cachedOnly`, and so never fills the cache. */
     private var requestedGeneration: Long? = null
+
+    /** The card that accepted the PIN which answered the latest request, or null when that wasn't a cached one. */
+    private var requestedSerial: String? = null
     private var expiryToReport = false
 
     var policy: PinCachePolicy = policy
@@ -70,6 +76,7 @@ class CachingPinProvider(
             val hit = liveSlotLocked()
             // After the lookup, since finding an expired PIN starts a new generation.
             requestedGeneration = generation.takeUnless { request.cachedOnly }
+            requestedSerial = hit?.serial
             if (hit != null && !request.cachedOnly) {
                 hit.mark = timeSource.markNow()
                 hit.at = clock.now()
@@ -80,16 +87,28 @@ class CachingPinProvider(
         return delegate.requestPin(request)
     }
 
-    override fun pinAccepted(pin: Pin) {
+    override fun mayUseFor(serial: String): Boolean {
+        synchronized(lock) {
+            val acceptedBy = requestedSerial
+            if (acceptedBy != null) {
+                if (acceptedBy == serial) return true
+                clearLocked()
+                return false
+            }
+        }
+        return delegate.mayUseFor(serial)
+    }
+
+    override fun pinAccepted(pin: Pin, serial: String) {
         lockedReportingExpiry {
             // Drops a PIN that expired while it was in use, which keeps it from being cached again.
             val previous = liveSlotLocked()
-            if (policy != PinCachePolicy.Never && requestedGeneration == generation) {
-                slot = Slot(pin.copy(), timeSource.markNow(), clock.now())
+            if (policy != PinCachePolicy.Never && requestedGeneration == generation && serial.isNotBlank()) {
+                slot = Slot(pin.copy(), serial, timeSource.markNow(), clock.now())
                 previous?.pin?.close()
             }
         }
-        delegate.pinAccepted(pin)
+        delegate.pinAccepted(pin, serial)
     }
 
     override fun pinRejected() {

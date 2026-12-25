@@ -56,6 +56,10 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
      * blocked, so a stale cached PIN costs at most one attempt. A PIN that can't be right, because it is too long or
      * the card wants it hashed, is never sent.
      *
+     * A PIN that was remembered from another card isn't sent either, see [PinProvider.mayUseFor]. The card is then
+     * closed and the user asked once more, while other sessions still wait. With [cachedOnly] the result is
+     * [PinEntryCancelled] instead.
+     *
      * The errors here are about reaching and unlocking the card. A [block] that can fail returns its own [Outcome],
      * which is passed on as the value.
      *
@@ -68,13 +72,17 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
         cachedOnly: Boolean = false,
         block: (OpenPgpCard, CardInfo) -> R,
     ): Outcome<R, CardFailure> = mutex.withLock {
-        val pin = pinProvider.requestPin(PinRequest(purpose, lastKnownRetriesLeft, cachedOnly))
-            ?: return PinEntryCancelled.err()
-        pin.use {
-            if (pin.chars.isEmpty()) return PinEntryCancelled.err()
-            if (pin.chars.utf8Size() > OpenPgpCard.MAX_PIN_BYTES) return PinTooLong.err()
-            withContext(Dispatchers.IO) { unlockAndRun(pin, acceptKeyIds, purpose, block) }
+        repeat(if (cachedOnly) 1 else 2) {
+            val pin = pinProvider.requestPin(PinRequest(purpose, lastKnownRetriesLeft, cachedOnly))
+                ?: return PinEntryCancelled.err()
+            val outcome = pin.use {
+                if (pin.chars.isEmpty()) return PinEntryCancelled.err()
+                if (pin.chars.utf8Size() > OpenPgpCard.MAX_PIN_BYTES) return PinTooLong.err()
+                withContext(Dispatchers.IO) { unlockAndRun(pin, acceptKeyIds, purpose, block) }
+            }
+            if (outcome != null) return outcome
         }
+        PinEntryCancelled.err()
     }
 
     /**
@@ -97,12 +105,13 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
             block(card, info).ok()
         }
 
+    /** Null when [pin] was remembered from another card than the one that is there, which hasn't got it then. */
     private fun <R> unlockAndRun(
         pin: Pin,
         acceptKeyIds: Set<Long>,
         purpose: PinPurpose,
         block: (OpenPgpCard, CardInfo) -> R,
-    ): Outcome<R, CardFailure> = connector.open().ifError { return it.err() }.use { transport ->
+    ): Outcome<R, CardFailure>? = connector.open().ifError { return it.err() }.use { transport ->
         val card = OpenPgpCard(transport)
         card.select().ifError { return it.err() }
         val info = card.info().ifError { return it.err() }
@@ -121,6 +130,7 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
             return PinBlocked.err()
         }
         if (card.usesPinKdf().ifError { return it.err() }) return PinKdfUnsupported.err()
+        if (!pinProvider.mayUseFor(info.serial)) return null
 
         card.verifyPin(pin, PinReference.USER).ifError { error ->
             when (error) {
@@ -135,7 +145,7 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
             return error.err()
         }
         lastKnownRetriesLeft = null
-        pinProvider.pinAccepted(pin)
+        pinProvider.pinAccepted(pin, info.serial)
 
         block(card, info).ok()
     }

@@ -43,7 +43,7 @@ class CardAccess(
     @Volatile
     private var isUnlocked = false
     private val pins = object : PinProvider by prompts {
-        override fun pinAccepted(pin: Pin) {
+        override fun pinAccepted(pin: Pin, serial: String) {
             isUnlocked = true
         }
     }
