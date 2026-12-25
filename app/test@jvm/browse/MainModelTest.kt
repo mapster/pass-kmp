@@ -33,6 +33,7 @@ import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
 import no.rosbach.pass.core.errors.ClipboardBusy
+import no.rosbach.pass.core.errors.FilesChangedOutside
 import no.rosbach.pass.core.errors.NoMatchingKey
 import no.rosbach.pass.core.errors.NotAClone
 import no.rosbach.pass.core.errors.UnknownHostKey
@@ -57,10 +58,13 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.path.deleteExisting
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -119,7 +123,7 @@ class MainModelTest {
         val copier = EntryCopier(store, card, clipboard, UsageFile(paths), scope)
         val sync = StoreSync(store, card, settings, knownHosts)
         val browser = Browser(store, sync, copier, card, scope)
-        model = MainModel(store, sync, browser, settings, card, clipboard, scope)
+        model = MainModel(store, sync, browser, copier, settings, card, clipboard, scope)
     }
 
     private fun commit(vararg entries: String) {
@@ -238,6 +242,42 @@ class MainModelTest {
         assertTrue(model.browser.back())
         awaitDone()
         assertNull(model.syncError.value)
+    }
+
+    @Test
+    fun `putting the files back moves what was changed, syncs, and says so until it is read`() = runBlocking {
+        start()
+        answering {
+            val entry = directory.resolve("store/personal/example.com.gpg")
+            entry.writeText("changed")
+            model.syncNow()
+            awaitDone()
+            assertIs<FilesChangedOutside>(lastError)
+
+            model.putFilesBack()
+            awaitDone()
+            assertNull(lastError)
+            assertNull(model.syncError.value)
+            val setAside = assertNotNull(model.setAside.value).throwIfError()
+            assertEquals(model.setAsideFolder, setAside.directory.parent)
+            assertEquals("changed", setAside.directory.resolve("personal/example.com.gpg").readText())
+            assertEquals("personal/example.com", entry.readText())
+            model.dismissSetAside()
+            assertNull(model.setAside.value)
+        }
+    }
+
+    @Test
+    fun `when the files can't be put back, that is said until it is read, and nothing is synced`() = runBlocking {
+        start()
+        directory.resolve("store/personal/example.com.gpg").writeText("changed")
+        directory.resolve("set-aside").writeText("in the way")
+        model.putFilesBack()
+        awaitDone()
+        assertIs<Outcome.Err<*>>(model.setAside.value)
+        assertNull(model.syncError.value, "it isn't told twice")
+        assertNull(lastError)
+        assertEquals("changed", directory.resolve("store/personal/example.com.gpg").readText())
     }
 
     @Test

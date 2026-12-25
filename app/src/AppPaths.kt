@@ -16,6 +16,9 @@ class AppPaths(val root: Path) {
     /** The directory with the clone of the store. */
     val store: Path = root.resolve("store")
 
+    /** Has a directory for each time that files which something else had changed were taken out of [store]. */
+    val setAside: Path = root.resolve("set-aside")
+
     /** Locked by the running app, so that only one runs at a time. */
     val lock: Path = root.resolve("lock")
 }

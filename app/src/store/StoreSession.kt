@@ -13,19 +13,25 @@ import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.ExpiredRecipient
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.PassService
 import no.rosbach.pass.core.PasswordStore
 import no.rosbach.pass.core.StoreListing
+import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.EntryNotFound
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.OpenError
+import no.rosbach.pass.core.errors.ReadEntryError
 import no.rosbach.pass.core.errors.StoreIoFailure
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.map
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.sync.ConflictSide
+import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.core.sync.NoChanges
 import no.rosbach.pass.core.sync.SyncService
 import no.rosbach.pass.crypto.CardSession
@@ -43,12 +49,19 @@ import no.rosbach.pass.git.ssh.KnownHosts
 import no.rosbach.pass.git.ssh.SshSignatureAlgorithm
 import no.rosbach.pass.git.ssh.SshSigner
 import no.rosbach.pass.git.transport.GitAccess
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
+import kotlin.time.toJavaInstant
 
 /**
  * The user's store while the app runs: its entries, its keys, and the sync of it. Can be used from several threads.
@@ -67,6 +80,8 @@ class StoreSession private constructor(
     private val session: CardSession,
     private val credentials: CardCredentials,
     opened: Outcome<GitStoreRepository, OpenError>,
+    /** See [AppPaths.setAside]. */
+    val setAside: Path,
     private val clock: Clock,
 ) : AutoCloseable {
     /** The clone, or null as [sync] is. */
@@ -106,6 +121,29 @@ class StoreSession private constructor(
 
     /** What the PIN is asked for in the context of: [CardAccess.begin], from when the sync began that runs now. */
     internal var syncBegun: CoroutineContext by credentials::begun
+
+    /** One in [setAside] that isn't there yet, named by the time. Only while no other call is about to make one. */
+    internal fun newSetAside(): Path {
+        val now = clock.now().toJavaInstant().atZone(ZoneId.systemDefault())
+        // Without a colon, which Windows doesn't allow.
+        val name = DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss", Locale.ROOT).format(now)
+        return generateSequence(1) { it + 1 }.map { setAside.resolve(if (it == 1) name else "$name ($it)") }
+            .first { Files.notExists(it, LinkOption.NOFOLLOW_LINKS) }
+    }
+
+    /**
+     * Decrypts what [side] has in [file], as [PassService.read] does for an entry. The caller clears it. When that side
+     * deleted it, that is [EntryNotFound].
+     */
+    internal suspend fun readConflict(file: ConflictedFile, side: ConflictSide): Outcome<Entry, ReadEntryError> {
+        val ciphertext = conflictVersion(file, side).ifError { return it.err() } ?: return EntryNotFound(file.path).err()
+        return crypto.decrypt(ciphertext).ifError { return it.err() }.use { Entry.parse(it).ok() }
+    }
+
+    /** What [side] has in [file], or null when it deleted that. This reads files. */
+    internal fun conflictVersion(file: ConflictedFile, side: ConflictSide): Outcome<Ciphertext?, StoreIoFailure> =
+        checkNotNull(repository).conflictVersion(file, side)
+            .ifError { return StoreIoFailure(it.operation, it.detail).err() }.ok()
 
     /** The IDs of the expired keys that the user said yes to. */
     private val confirmed = ConcurrentHashMap.newKeySet<String>()
@@ -209,7 +247,7 @@ class StoreSession private constructor(
                     val opened = GitStoreRepository.open(
                         paths.store, committer(store, settings.current.value), access,
                     )
-                    val session = StoreSession(store, settings, card.session, credentials, opened, clock)
+                    val session = StoreSession(store, settings, card.session, credentials, opened, paths.setAside, clock)
                     session.list().ifError {
                         session.close()
                         return@withContext it.err()

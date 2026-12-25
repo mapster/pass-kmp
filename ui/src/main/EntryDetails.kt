@@ -142,8 +142,8 @@ private fun LockedEntry(onUnlock: () -> Unit, onCopy: (EntryField) -> Unit) = Bu
 }
 
 /**
- * The content of [entry]. The password is only in what Compose knows while it is shown, and so are the lines that
- * aren't the login or the URL, as they may be secrets too.
+ * The content of [entry]. Without [onCopy], it can only be looked at. The password is only in what Compose knows while
+ * it is shown, and so are the lines that aren't the login or the URL, as they may be secrets too.
  *
  * ## String exposure
  *
@@ -157,18 +157,19 @@ private fun LockedEntry(onUnlock: () -> Unit, onCopy: (EntryField) -> Unit) = Bu
  * shown.
  */
 @Composable
-internal fun UnlockedEntry(entry: Entry, onCopy: (EntryField) -> Unit) {
+internal fun UnlockedEntry(entry: Entry, onCopy: ((EntryField) -> Unit)? = null) {
+    fun copying(field: EntryField): (() -> Unit)? = onCopy?.let { { it(field) } }
     var isPasswordShown by remember(entry) { mutableStateOf(false) }
     val password = remember(entry, isPasswordShown) {
         if (isPasswordShown) entry.password.concatToString().forExactDisplay() else null
     }
-    EntryLine("Password", password, onCopy = { onCopy(EntryField.PASSWORD) }) {
+    EntryLine("Password", password, onCopy = copying(EntryField.PASSWORD)) {
         TextButton(onClick = { isPasswordShown = !isPasswordShown }) { Text(if (isPasswordShown) "Hide" else "Show") }
     }
     val login = remember(entry) { entry.login }
     val url = remember(entry) { entry.url }
-    if (!login.isNullOrEmpty()) EntryLine("Login", login.forExactDisplay(), { onCopy(EntryField.LOGIN) })
-    if (!url.isNullOrEmpty()) EntryLine("URL", url.forExactDisplay(), { onCopy(EntryField.URL) })
+    if (!login.isNullOrEmpty()) EntryLine("Login", login.forExactDisplay(), copying(EntryField.LOGIN))
+    if (!url.isNullOrEmpty()) EntryLine("URL", url.forExactDisplay(), copying(EntryField.URL))
 
     // The login and the URL are each on a line of their own.
     if (entry.lines.size > listOfNotNull(login, url).size) AllLines(entry)
@@ -179,7 +180,7 @@ internal fun UnlockedEntry(entry: Entry, onCopy: (EntryField) -> Unit) {
 private fun EntryLine(
     label: String,
     text: ExactText?,
-    onCopy: () -> Unit,
+    onCopy: (() -> Unit)?,
     toggle: @Composable () -> Unit = {},
 ) = Column(Modifier.fillMaxWidth()) {
     NoteText(label)
@@ -188,11 +189,12 @@ private fun EntryLine(
         if (text == null) ExactlyText(DOTS, Modifier.weight(1f).semantics { contentDescription = "Hidden" })
         else ExactlyText(text.text, Modifier.weight(1f))
         toggle()
-        TextButton(onCopy) { Text("Copy") }
+        if (onCopy != null) TextButton(onCopy) { Text("Copy") }
     }
     if (text?.hasHidden == true) {
         val what = if (label == "URL") label else label.lowercase()
-        NoteText("The $what has characters that can't be seen, shown as \uFFFD here. Copy gives the real ones.")
+        val copying = if (onCopy != null) " Copy gives the real ones." else ""
+        NoteText("The $what has characters that can't be seen, shown as \uFFFD here.$copying")
     }
 }
 

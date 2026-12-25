@@ -18,7 +18,9 @@ import kotlinx.coroutines.withContext
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.conflict.ConflictResolver
 import no.rosbach.pass.app.copy.Copied
+import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.EntryField
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.edit.EntryEditor
@@ -40,6 +42,8 @@ import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.core.sync.SyncState
+import no.rosbach.pass.git.SetAside
+import java.nio.file.Path
 import kotlin.time.Instant
 
 /**
@@ -51,6 +55,7 @@ class MainModel(
     private val store: StoreSession,
     private val sync: StoreSync,
     val browser: Browser,
+    copier: EntryCopier,
     private val settingsFile: SettingsFile,
     private val card: CardAccess,
     val clipboard: SecretClipboard,
@@ -85,6 +90,17 @@ class MainModel(
 
     /** A new entry, or a change to one. The draft in it outlives the window too. */
     val editor: EntryEditor = EntryEditor(store, sync, settingsFile, scope, PasswordGenerator())
+
+    /** The entries that were changed on two devices, until the user has chosen. */
+    val conflicts: ConflictResolver = ConflictResolver(store, sync, copier, card, scope)
+
+    /** Where [putFilesBack] makes a directory for what it moves. */
+    val setAsideFolder: Path get() = store.setAside
+
+    private val mutableSetAside = MutableStateFlow<Outcome<SetAside, GitIoFailure>?>(null)
+
+    /** What came of [putFilesBack], until the user has read it, as it says where their files are. */
+    val setAside: StateFlow<Outcome<SetAside, GitIoFailure>?> = mutableSetAside.asStateFlow()
 
     // Never full, as in the browser.
     private val mutableDraftCopied = MutableSharedFlow<Copied>(extraBufferCapacity = Int.MAX_VALUE)
@@ -143,7 +159,7 @@ class MainModel(
     }
 
     /**
-     * These three do as in [StoreSync], and nothing while another of them goes on. They return at once, with how the
+     * These do as in [StoreSync], and nothing while another of them goes on. They return at once, with how the
      * one that goes on will go. That is cancelled when [scope] is.
      */
     @IgnorableReturnValue
@@ -154,6 +170,20 @@ class MainModel(
 
     @IgnorableReturnValue
     fun useConnectedCard() = start { sync.useConnectedCard() }
+
+    /** Does [StoreSync.undoOutsideChanges], and then syncs. [setAside] says what was done, whatever the sync does. */
+    @IgnorableReturnValue
+    fun putFilesBack() = start {
+        val outcome = sync.undoOutsideChanges()
+        mutableSetAside.value = outcome
+        val _ = outcome.ifError { return@start it.err() }
+        sync.now()
+    }
+
+    /** The user has read [setAside]. */
+    fun dismissSetAside() {
+        mutableSetAside.value = null
+    }
 
     @IgnorableReturnValue
     private fun start(
@@ -169,9 +199,11 @@ class MainModel(
         // Not `async`, which would keep an unexpected exception to itself.
         val job = scope.launch(card.begin()) {
             val outcome = action()
-            // What the sync itself failed with is in its state.
+            // What the sync itself failed with is in its state, and what putting the files back did in [setAside].
+            val notPutBack = (setAside.value as? Outcome.Err)?.error
+            val toldElsewhere = listOf<UseCardError?>(syncState?.value?.lastError, notPutBack)
             mutableSyncError.value = (outcome as? Outcome.Err)?.error
-                ?.takeUnless { it == PinEntryCancelled || it == syncState?.value?.lastError }
+                ?.takeUnless { it == PinEntryCancelled || it in toldElsewhere }
             end()
             val _ = result.complete(outcome)
         }

@@ -284,10 +284,14 @@ class DesktopApp(
         step("Clearing the clipboard") { secrets?.clearNow() }
     }
 
-    /** Locks the entry in the main window, and hides the password and the other lines of the draft, which stays. */
+    /**
+     * Locks the entry in the main window, and a version of one in conflict. Hides the password and the other lines of
+     * the draft, which stays.
+     */
     internal fun hideSecrets() {
         val main = main ?: return
         main.browser.hide()
+        main.conflicts.hide()
         main.editor.hide()
     }
 
@@ -328,7 +332,7 @@ class DesktopApp(
         val usage = withContext(Dispatchers.IO) { UsageFile(app.paths) }
         val copier = EntryCopier(ready.store, app.card, secrets, usage, scope).also { copier = it }
         val browser = Browser(ready.store, ready.sync, copier, app.card, scope)
-        val main = MainModel(ready.store, ready.sync, browser, app.settings, app.card, secrets, scope)
+        val main = MainModel(ready.store, ready.sync, browser, copier, app.settings, app.card, secrets, scope)
             .also { this.main = it }
         val search = QuickSearch(ready.store, ready.sync, copier, app.card, usage, app.settings, scope)
         val handOver = if (copiesNeedFocus) HandOver(secrets, clipboard, ui) else null

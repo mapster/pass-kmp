@@ -24,6 +24,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -33,7 +34,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import no.rosbach.pass.app.browse.Browser
 import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.copy.Copied
@@ -45,11 +46,13 @@ import no.rosbach.pass.app.text.failure
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
 import no.rosbach.pass.app.text.recordedMessage
+import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.search.profile
 import no.rosbach.pass.ui.components.ErrorText
 import no.rosbach.pass.ui.components.NoteText
 import no.rosbach.pass.ui.components.PinOverlay
+import no.rosbach.pass.ui.components.PlainText
 import no.rosbach.pass.ui.components.ScrollArea
 import no.rosbach.pass.ui.components.isShortcut
 import no.rosbach.pass.ui.components.now
@@ -59,8 +62,8 @@ import no.rosbach.pass.ui.edit.EditScreen
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The entries on the left, and on the right the selected one, the form for the draft, or the settings, with the sync
- * below it. Esc goes back from what is going on, then from a question, the form and the settings.
+ * The entries on the left, and on the right the selected one, the form for the draft, the settings, or the entries in
+ * conflict, with the sync below it. Esc goes back from what is going on, then from a question, the form and the others.
  *
  * For [waitingCopy], see `AppScreen`. [onQuit] ends the app. While [isQuitWanted], it is called if there is no changed
  * draft, or when the user has discarded that. Otherwise [onStay] is.
@@ -75,7 +78,9 @@ internal fun MainScreen(
 ) {
     val browser = model.browser
     val editor = model.editor
-    var isSettingsShown by remember { mutableStateOf(false) }
+    val conflicts = model.conflicts
+    var panel by remember { mutableStateOf(Panel.ENTRY) }
+    var isPuttingBack by remember { mutableStateOf(false) }
     val draft by editor.state.collectAsState()
     val fields = draft?.let { begun -> remember(begun.draftNumber) { DraftFields(editor, begun) } }
     if (fields != null) DisposableEffect(fields) { onDispose { fields.leave() } }
@@ -106,7 +111,7 @@ internal fun MainScreen(
     }
 
     fun create() = goTo {
-        isSettingsShown = false
+        panel = Panel.ENTRY
         // An entry that isn't shown shouldn't stay open.
         browser.hide()
         val _ = editor.create(browser.state.value.profile)
@@ -144,24 +149,30 @@ internal fun MainScreen(
         }
     }
 
+    /** What goes on for the entry, or for the versions of one, whichever is shown. */
+    fun phase(): QuickPhase =
+        if (panel == Panel.CONFLICTS) conflicts.state.value.phase else browser.state.value.phase
+
     fun back(): Boolean {
-        val phase = draft?.phase
+        val editing = draft?.phase
         when {
+            isPuttingBack && phase().isResting -> isPuttingBack = false
+            panel == Panel.CONFLICTS && conflicts.back() -> {}
             browser.back() -> {}
             // It can't be stopped.
-            phase == EditorPhase.Saving -> {}
+            editing == EditorPhase.Saving -> {}
             draft != null && leaving != null -> actions.keepEditing()
-            phase != null && phase != EditorPhase.Editing -> editor.dismiss()
+            editing != null && editing != EditorPhase.Editing -> editor.dismiss()
             draft != null -> actions.cancel()
             browser.changing.value != null -> browser.cancelChange()
-            else -> return isSettingsShown.also { isSettingsShown = false }
+            else -> return (panel != Panel.ENTRY).also { panel = Panel.ENTRY }
         }
         return true
     }
 
     fun onKey(event: KeyEvent): Boolean {
         // Not while a PIN is typed, or may be asked for.
-        if (browser.state.value.phase.let { it != QuickPhase.Searching && it !is QuickPhase.Failed }) return false
+        if (!phase().isResting) return false
         when {
             event.isShortcut(Key.N) -> if (model.canChange) create()
             event.isShortcut(Key.S) -> actions.save()
@@ -182,9 +193,18 @@ internal fun MainScreen(
         }
     }
 
-    val phases = remember(browser) { browser.state.map { it.phase } }
+    // Once they are settled, or the other device agrees by now, there is nothing to choose.
+    val hasConflicts = conflicts.state.collectAsState().value.conflicts.isNotEmpty()
+    LaunchedEffect(hasConflicts) { if (!hasConflicts && panel == Panel.CONFLICTS) panel = Panel.ENTRY }
+    val onPutBack = remember { { isAsking: Boolean -> isPuttingBack = isAsking } }
+
+    val phases = remember(browser, conflicts) {
+        combine(snapshotFlow { panel }, browser.state, conflicts.state) { shown, entry, versions ->
+            if (shown == Panel.CONFLICTS) versions.phase else entry.phase
+        }
+    }
     Box(Modifier.onPreviewKeyEvent(::onKey)) {
-        PinOverlay(phases, { browser.state.value.phase }, ::back) { guard ->
+        PinOverlay(phases, ::phase, ::back) { guard ->
             val state by browser.state.collectAsState()
             Row(Modifier.fillMaxSize()) {
                 EntryPane(
@@ -194,18 +214,18 @@ internal fun MainScreen(
                     onProfile = browser::showProfile,
                     onSelect = { name ->
                         if (draft == null || draft?.editing != name) goTo {
-                            isSettingsShown = false
+                            panel = Panel.ENTRY
                             browser.select(name)
                         }
                     },
                     guard = guard,
                     modifier = Modifier.width(270.dp).fillMaxHeight(),
-                    isSettingsShown = isSettingsShown,
+                    isSettingsShown = panel == Panel.SETTINGS,
                     onSettings = {
                         goTo {
                             // An entry that isn't shown shouldn't stay open.
                             browser.hide()
-                            isSettingsShown = !isSettingsShown
+                            panel = if (panel == Panel.SETTINGS) Panel.ENTRY else Panel.SETTINGS
                         }
                     },
                     onCreate = ::create.takeIf { model.canChange },
@@ -216,7 +236,8 @@ internal fun MainScreen(
                     Column(Modifier.weight(1f).fillMaxWidth()) {
                         val edited = draft
                         when {
-                            isSettingsShown -> SettingsPanel(model, guard, onQuit)
+                            panel == Panel.SETTINGS -> SettingsPanel(model, guard, onQuit)
+                            panel == Panel.CONFLICTS -> ConflictScreen(conflicts, guard)
                             edited != null && fields != null -> key(edited.draftNumber) {
                                 EditScreen(model, edited, fields, leaving != null, actions, guard)
                             }
@@ -224,15 +245,34 @@ internal fun MainScreen(
                         }
                     }
                     FailedChange(browser)
+                    FilesPutBack(model)
                     ChangeNote(model.changeNote.collectAsState().value)
                     ClipboardNote(model.clipboard, waitingCopy)
                     HorizontalDivider()
-                    SyncPanel(model, guard)
+                    SyncPanel(
+                        model = model,
+                        guard = guard,
+                        isPuttingBack = isPuttingBack,
+                        onPutBack = onPutBack,
+                        onChoose = {
+                            goTo {
+                                // An entry that isn't shown shouldn't stay open.
+                                browser.hide()
+                                panel = Panel.CONFLICTS
+                            }
+                        }.takeIf { panel != Panel.CONFLICTS },
+                    )
                 }
             }
         }
     }
 }
+
+/** What is on the right, when there is no form. */
+private enum class Panel { ENTRY, SETTINGS, CONFLICTS }
+
+/** Whether nothing goes on, although the last thing may have failed. */
+private val QuickPhase.isResting: Boolean get() = this == QuickPhase.Searching || this is QuickPhase.Failed
 
 /** Edits the entry that is unlocked, if one is. */
 private fun MainModel.edit() {
@@ -248,6 +288,22 @@ private fun FailedChange(browser: Browser) {
     Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         ScrollArea(Modifier.weight(1f).heightIn(max = 96.dp), PaddingValues(vertical = 8.dp)) { ErrorText(failure) }
         TextButton(browser::dismissFailure) { Text("Dismiss") }
+    }
+}
+
+/** Tells where the files are that were taken out of the store, or why some couldn't be, until the user has read it. */
+@Composable
+private fun FilesPutBack(model: MainModel) {
+    val outcome = model.setAside.collectAsState().value ?: return
+    HorizontalDivider()
+    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        ScrollArea(Modifier.weight(1f).heightIn(max = 96.dp), PaddingValues(vertical = 8.dp)) {
+            when (outcome) {
+                is Outcome.Ok -> PlainText(outcome.value.message())
+                is Outcome.Err -> ErrorText(outcome.error.message())
+            }
+        }
+        TextButton(model::dismissSetAside) { Text("Dismiss") }
     }
 }
 

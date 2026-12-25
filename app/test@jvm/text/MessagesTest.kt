@@ -4,6 +4,7 @@ import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.browse.ChangeState
+import no.rosbach.pass.app.conflict.Conflict
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.ExpiredRecipient
@@ -16,6 +17,7 @@ import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.keys.SubkeyUsage.AUTHENTICATION
 import no.rosbach.pass.crypto.keys.SubkeyUsage.ENCRYPTION
+import no.rosbach.pass.git.SetAside
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.ZoneId
@@ -88,14 +90,11 @@ class MessagesTest {
     private fun allMessages(text: String) = errors(text).flatMap(::messages) + warnings(text).map { it.message() }
 
     @Test
-    fun `a conflict names the entries, through forDisplay`() {
+    fun `a conflict has the name of the entry or the file, through forDisplay`() {
         val version = ConflictVersion("1", expiry)
-        val files = listOf("work/a\u202Eb.gpg", ".gpg-id").map { ConflictedFile(it, version, version) }
-        assertEquals(
-            "The same entries were changed on two devices: work/a\uFFFDb, .gpg-id. Sync has stopped, and nothing is " +
-                "lost. Resolve it with git for now; a later version of the app will help.",
-            conflictMessage(files),
-        )
+        val titles = listOf("work/a\u202Eb.gpg", ".gpg-id")
+            .map { Conflict(listOf(ConflictedFile(it, version, version))).title() }
+        assertEquals(listOf("work/a\uFFFDb", ".gpg-id"), titles)
     }
 
     /** The classes in a sealed set. `KClass.sealedSubclasses` would need kotlin-reflect. */
@@ -216,10 +215,26 @@ class MessagesTest {
     fun `files that were changed outside the app are named, but only the first three`() {
         assertEquals(
             "Files in the app's copy of the store were changed outside the app, so nothing was synced: a, b. " +
-                "Undo the changes in /example/store and sync again.",
+                "Put the files back, or undo the changes in /example/store, and sync again.",
             FilesChangedOutside("/example/store", listOf("a", "b")).message(),
         )
-        assertContains(FilesChangedOutside("/", List(5) { "f$it" }).message(), "synced: f0, f1, f2 and 2 more. Undo")
+        assertContains(FilesChangedOutside("/", List(5) { "f$it" }).message(), "synced: f0, f1, f2 and 2 more. Put")
+    }
+
+    @Test
+    fun `putting files back names them, and says where they go`() {
+        val question = FilesChangedOutside("/example/store", listOf("a", "b\u202E")).question(Path.of("/example/aside"))
+        assertEquals(
+            "Put these files back as the app left them? a, b\uFFFD. Those that were changed or added are moved to a new " +
+                "folder in /example/aside first, and those that were deleted come back.",
+            question,
+        )
+        assertContains(FilesChangedOutside("/", List(102) { "f$it" }).question(Path.of("/a")), "f99 and 2 more. Those")
+
+        val directory = Path.of("/example/aside/1")
+        val both = SetAside(directory, listOf("a"), listOf("a", "b"))
+        assertEquals("1 file moved to /example/aside/1. 2 files put back.", both.message())
+        assertEquals("1 file put back.", SetAside(directory, emptyList(), listOf("a")).message())
     }
 
     @Test

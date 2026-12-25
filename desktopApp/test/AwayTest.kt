@@ -8,6 +8,7 @@ import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.generator.GeneratorOptions
+import no.rosbach.pass.core.sync.ConflictSide
 import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.ipc.Command
 import org.junit.jupiter.api.AfterEach
@@ -115,6 +116,43 @@ class AwayTest {
         assertFalse(checkNotNull(editor.state.value).areOtherLinesShown)
         assertEquals(password, editor.password().concatToString())
         assertNothingLeft()
+    }
+
+    @Test
+    fun `a version of an entry in conflict is hidden, and one that is being opened isn't shown`() {
+        start { app.setUpClone(isHostKnown = true) }
+        val main = checkNotNull(desktop.main)
+        val conflicts = main.conflicts
+        browser.askDelete()
+        until("it asks") { browser.changing.value?.isBusy == false }
+        browser.confirmDelete()
+        until("it is deleted") { main.listing.value.names.isEmpty() }
+        val _ = app.push(mapOf(ENTRY to "theirs\n"))
+        main.syncNow()
+        until("the PIN is asked for") { card.prompt.value != null }
+        checkNotNull(card.prompt.value).submit(Pin("123456".toCharArray()))
+        until("the conflict is found") { conflicts.state.value.conflicts.isNotEmpty() && !main.isSyncing.value }
+        conflicts.show(conflicts.state.value.conflicts.single(), ConflictSide.REMOTE)
+        until("it is shown") { conflicts.state.value.shown != null }
+        val entry = checkNotNull(conflicts.state.value.shown).opened.single().entry
+        assertEquals("theirs", entry.password.concatToString())
+
+        desktop.onAway()
+
+        assertNull(conflicts.state.value.shown)
+        assertTrue(entry.password.all { it == '\u0000' })
+        assertNothingLeft()
+
+        val slow = app.slowCard()
+        conflicts.show(conflicts.state.value.conflicts.single(), ConflictSide.REMOTE)
+        enterPin { conflicts.state.value.phase }
+
+        desktop.onAway()
+        slow.countDown()
+
+        assertNothingLeft()
+        assertNull(conflicts.state.value.shown)
+        assertEquals(QuickPhase.Searching, conflicts.state.value.phase)
     }
 
     @Test

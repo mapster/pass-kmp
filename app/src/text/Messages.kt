@@ -1,6 +1,7 @@
 package no.rosbach.pass.app.text
 
 import no.rosbach.pass.app.browse.ChangeState
+import no.rosbach.pass.app.conflict.Conflict
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.ExpiredRecipient
@@ -68,8 +69,9 @@ import no.rosbach.pass.core.errors.UseCardError
 import no.rosbach.pass.core.errors.WriteEntryError
 import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.portabilityProblem
-import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.crypto.keys.SubkeyUsage
+import no.rosbach.pass.git.SetAside
+import java.nio.file.Path
 import java.time.ZoneId
 import kotlin.time.Instant
 import kotlin.time.toJavaInstant
@@ -233,7 +235,8 @@ fun SyncError.message(): String = when (this) {
     is UnrepresentableNames -> message()
     is FilesChangedOutside ->
         "Files in the app's copy of the store were changed outside the app, so nothing was synced: " +
-            "${paths.shortList(", ")}. Undo the changes in ${directory.forDisplay()} and sync again."
+            "${paths.shortList(", ")}. Put the files back, or undo the changes in ${directory.forDisplay()}, and sync " +
+            "again."
     RemoteHistoryRewritten ->
         "The server's history was replaced, so nothing was synced. Put the old history back, or make a new clone."
 }
@@ -312,12 +315,20 @@ fun UnrepresentableNames.message(): String =
     "This computer can't have files with these names, or not side by side: ${paths.shortList(", ")}. Rename them on " +
         "another computer and try again."
 
-/** For a sync that stopped since these files were changed on both sides. */
-fun conflictMessage(conflicts: List<ConflictedFile>): String {
-    val names = conflicts.joinToString(", ") { (it.entry?.path ?: it.path).forDisplay() }
-    return "The same entries were changed on two devices: $names. Sync has stopped, and nothing is lost. Resolve it " +
-        "with git for now; a later version of the app will help."
+/** Asks whether to put back the files that were changed. [setAside] is where those that are there are moved to. */
+fun FilesChangedOutside.question(setAside: Path): String =
+    "Put these files back as the app left them? ${paths.shortList(", ", MAX_ASKED)}. Those that were changed or added " +
+        "are moved to a new folder in ${"$setAside".forDisplay()} first, and those that were deleted come back."
+
+/** For files that were put back. */
+fun SetAside.message(): String {
+    fun files(count: Int) = if (count == 1) "1 file" else "$count files"
+    val back = "${files(restored.size)} put back."
+    return if (moved.isEmpty()) back else "${files(moved.size)} moved to ${"$directory".forDisplay()}. $back"
 }
+
+/** The name of the entry, or of the file when it is another one. */
+fun Conflict.title(): String = files.first().let { it.entry?.path ?: it.path }.forDisplay()
 
 /** For a new name that has a [portabilityProblem], or null. It can be used all the same. */
 fun EntryName.portabilityWarning(): String? = portabilityProblem()?.let { problem ->
@@ -375,10 +386,13 @@ private fun String.sentence(): String = forDisplay().replaceFirstChar { it.upper
 private fun String.withFullStop(): String = if (endsWith('.')) this else "$this."
 
 /** A server can name as many as it likes. */
-private fun List<String>.shortList(separator: String): String {
-    val more = size - MAX_LISTED
-    return take(MAX_LISTED).joinToString(separator) { it.forDisplay() } + if (more > 0) " and $more more" else ""
+private fun List<String>.shortList(separator: String, most: Int = MAX_LISTED): String {
+    val more = size - most
+    return take(most).joinToString(separator) { it.forDisplay() } + if (more > 0) " and $more more" else ""
 }
 
 private const val MAX_LISTED = 3
+
+/** Where the user decides about them. */
+private const val MAX_ASKED = 100
 private const val SSH_PORT = 22

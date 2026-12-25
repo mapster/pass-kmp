@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.BegunAt
@@ -26,9 +27,12 @@ import no.rosbach.pass.core.errors.UnsupportedRemote
 import no.rosbach.pass.core.errors.UseCardError
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.sync.ConflictSide
+import no.rosbach.pass.core.sync.ConflictedFile
 import no.rosbach.pass.core.sync.SyncResult
 import no.rosbach.pass.core.sync.SyncService
 import no.rosbach.pass.core.sync.SyncState
+import no.rosbach.pass.git.SetAside
 import no.rosbach.pass.git.ssh.CardSshIdentity
 import no.rosbach.pass.git.ssh.KnownHosts
 import kotlin.coroutines.CoroutineContext
@@ -161,7 +165,38 @@ class StoreSync(
     suspend fun now(): Outcome<SyncResult, SyncError> {
         val sync = syncable().ifError { return it.err() }
         val begun = begun()
-        return syncing.withLock { sync(sync, begun) }
+        return syncing.withLock { sync(begun) { sync.sync() } }
+    }
+
+    /**
+     * Syncs as [now] does, and settles the conflicts with [choices], see `StoreRemote.resolve`. When something else is
+     * in conflict by now, that is the result, and none of the choices has been used.
+     */
+    suspend fun resolve(choices: Map<ConflictedFile, ConflictSide>): Outcome<SyncResult, SyncError> {
+        val sync = syncable().ifError { return it.err() }
+        val begun = begun()
+        return syncing.withLock { sync(begun) { sync.resolve(choices) } }
+    }
+
+    /**
+     * Puts the files back as in the last commit, after something else than the app has changed them. What was changed or
+     * added is moved to a new directory in [AppPaths.setAside]. This doesn't sync, but waits for a sync that runs. After
+     * an error, some may have been moved: it says where. [StoreSession.listing] is up to date in any case.
+     */
+    suspend fun undoOutsideChanges(): Outcome<SetAside, GitIoFailure> {
+        val _ = syncable().ifError { return it.err() }
+        val repository = checkNotNull(store.repository)
+        return syncing.withLock {
+            val before = changes.value
+            try {
+                repository.setAsideOutsideChanges(withContext(Dispatchers.IO) { store.newSetAside() }).also {
+                    // It has finished that change first.
+                    if (it is Outcome.Ok) forgetNote(before)
+                }
+            } finally {
+                withContext(NonCancellable) { val _ = store.refresh() }
+            }
+        }
     }
 
     /**
@@ -173,7 +208,7 @@ class StoreSync(
         val begun = begun()
         return syncing.withLock {
             withContext(Dispatchers.IO) { knownHosts.trust(key) }.ifError { return it.err() }
-            sync(sync, begun)
+            sync(begun) { sync.sync() }
         }
     }
 
@@ -191,7 +226,7 @@ class StoreSync(
         return syncing.withLock {
             val identity = CardSshIdentity.read(card.session).ifError { return it.err() }
             withContext(Dispatchers.IO) { chooseCard(identity, settings, card) }.ifError { return it.err() }
-            sync(sync, begun)
+            sync(begun) { sync.sync() }
         }
     }
 
@@ -201,9 +236,12 @@ class StoreSync(
         store.sync?.let { Outcome.Ok(it) } ?: checkNotNull(store.syncProblem).asGitIoFailure().err()
 
     /** Only while holding [syncing]. */
-    private suspend fun sync(sync: SyncService, begun: CoroutineContext): Outcome<SyncResult, SyncError> {
+    private suspend fun sync(
+        begun: CoroutineContext,
+        run: suspend () -> Outcome<SyncResult, SyncError>,
+    ): Outcome<SyncResult, SyncError> {
         store.syncBegun = begun
-        return refreshingAfter { sync.sync() }
+        return refreshingAfter(run)
     }
 
     /** From the caller, if that has begun something already. */
@@ -220,10 +258,7 @@ class StoreSync(
         try {
             return block().also {
                 mayHavePulled = hadNote || it.mayHavePulled()
-                // Not one about a change that was made since.
-                if (it is Outcome.Ok<*>) synchronized(noting) {
-                    if (changes.value == before) mutableChangeNote.value = null
-                }
+                if (it is Outcome.Ok<*>) forgetNote(before)
             }
         } finally {
             if (mayHavePulled) {
@@ -231,6 +266,11 @@ class StoreSync(
                 withContext(NonCancellable) { val _ = store.refresh() }
             }
         }
+    }
+
+    /** The files have what the first [before] changes made. A [changeNote] about one that was made since stays. */
+    private fun forgetNote(before: Int) = synchronized(noting) {
+        if (changes.value == before) mutableChangeNote.value = null
     }
 
     /** Null is for a sync that wasn't due. */

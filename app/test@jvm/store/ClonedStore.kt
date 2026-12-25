@@ -69,6 +69,10 @@ class ClonedStore(private val directory: Path) : AutoCloseable {
     val card = CardAccess(reader, settings.current, scope, clock)
     val prompts = AtomicInteger()
 
+    /** Whether the PIN is entered whenever it is asked for. */
+    @Volatile
+    var answersPrompts = true
+
     lateinit var server: GitTestServer
         private set
     lateinit var store: StoreSession
@@ -82,7 +86,7 @@ class ClonedStore(private val directory: Path) : AutoCloseable {
     init {
         val _ = scope.launch {
             card.prompt.collect { prompt ->
-                if (prompt == null) return@collect
+                if (prompt == null || !answersPrompts) return@collect
                 prompts.incrementAndGet()
                 prompt.submit(Pin("123456".toCharArray()))
             }
@@ -117,7 +121,18 @@ class ClonedStore(private val directory: Path) : AutoCloseable {
         for ([name, content] in entries) {
             if (content == null) files -= "$name.gpg" else files["$name.gpg"] = encrypt(content)
         }
-        server.repository.commitFiles("main", *files.map { [path, bytes] -> RemoteFile(path, bytes) }.toTypedArray())
+        commitFiles()
+    }
+
+    /** Commits a file as it is on the server, as another device does. Null deletes it. */
+    fun commitFile(path: String, content: ByteArray?) {
+        if (content == null) files -= path else files[path] = content
+        commitFiles()
+    }
+
+    private fun commitFiles() {
+        val all = files.map { [path, bytes] -> RemoteFile(path, bytes) }
+        val _ = server.repository.commitFiles("main", *all.toTypedArray())
     }
 
     /** Syncs, as the user does. */

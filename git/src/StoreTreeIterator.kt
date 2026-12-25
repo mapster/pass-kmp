@@ -115,7 +115,7 @@ internal class StoreTreeIterator : FileTreeIterator {
 }
 
 /** The paths that the index has as submodules. */
-private fun submodules(repository: Repository): List<String> {
+internal fun submodules(repository: Repository): List<String> {
     val index = repository.readDirCache()
     return (0 until index.entryCount).map(index::getEntry).filter { it.fileMode == FileMode.GITLINK }
         .map { it.pathString }

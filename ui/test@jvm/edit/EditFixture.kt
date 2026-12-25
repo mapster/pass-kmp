@@ -30,9 +30,12 @@ import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKey
 import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.sync.FileChange
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.PassCrypto
 import no.rosbach.pass.crypto.keys.PublicKeyring
@@ -112,7 +115,7 @@ internal class EditFixture(private val directory: Path, private val recipients: 
         }
         val secrets = SecretClipboard(system, settings.current, scope)
         val copier = EntryCopier(store, card, secrets, UsageFile(paths), scope)
-        main = MainModel(store, sync, Browser(store, sync, copier, card, scope), settings, card, secrets, scope)
+        main = MainModel(store, sync, Browser(store, sync, copier, card, scope), copier, settings, card, secrets, scope)
     }
 
     /** Commits [entries] on the server, as another device does. A null content deletes one. */
@@ -134,6 +137,33 @@ internal class EditFixture(private val directory: Path, private val recipients: 
         commit(*entries)
         val _ = sync.now().throwIfError()
     }
+
+    /** Changes [entries] here, and to something else on another device, and has a sync find that. Null deletes. */
+    fun changeOnBoth(vararg entries: Triple<String, String?, String?>) = runBlocking {
+        for ([path, mine, _] in entries) {
+            val name = EntryName.parse(path).throwIfError()
+            val opened = store.passwords.open(name).throwIfError()
+            if (mine == null) store.passwords.delete(name, opened.version).throwIfError()
+            else store.passwords.edit(name, Entry.parse(Plaintext(mine.encodeToByteArray())), opened.version)
+                .throwIfError()
+        }
+        commit(*entries.map { it.first to it.third }.toTypedArray())
+        val _ = sync.now().throwIfError()
+    }
+
+    /** Changes `.gpg-id` here and on another device, which each add a line, and has a sync find that. */
+    fun changeRecipientsOnBoth(mine: String, theirs: String) = runBlocking {
+        val old = files.getValue(".gpg-id")
+        val changed = FileChange(".gpg-id", Ciphertext(old + "$mine\n".encodeToByteArray()))
+        repository.exclusive { change("Change it", listOf(changed)) }.throwIfError()
+        files[".gpg-id"] = old + "$theirs\n".encodeToByteArray()
+        commit()
+        val _ = sync.now().throwIfError()
+    }
+
+    /** It is internal in `app`. */
+    private val repository: GitStoreRepository
+        get() = StoreSession::class.java.getMethod("getRepository\$app").invoke(store) as GitStoreRepository
 
     /** What the entry has now. */
     fun content(path: String): String = runBlocking {
@@ -160,8 +190,6 @@ internal class EditFixture(private val directory: Path, private val recipients: 
         val held = CountDownLatch(1)
         val reached = CompletableDeferred<Unit>()
         scope.launch(Dispatchers.IO) {
-            // It is internal in `app`.
-            val repository = StoreSession::class.java.getMethod("getRepository\$app").invoke(store) as GitStoreRepository
             repository.exclusive {
                 reached.complete(Unit)
                 held.await()
@@ -186,6 +214,8 @@ internal class EditFixture(private val directory: Path, private val recipients: 
         busy.await()
         return held
     }
+
+    fun forgetPin() = runBlocking { card.clearPin().join() }
 
     /** Has the PIN asked for, as a sync does. */
     fun askForPin(): Job {

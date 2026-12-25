@@ -202,7 +202,7 @@ internal class InterruptedIntegration(
      * Deletes the directories above [path] that are empty now. One that can't be deleted stays. That is harmless, as
      * git knows no directories, while an error would keep all that comes after this from being done.
      */
-    private fun deleteEmptyParents(path: String) {
+    fun deleteEmptyParents(path: String) {
         for (directory in path.parents().reversed()) {
             try {
                 Files.delete(root.resolve(directory))

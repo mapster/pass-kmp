@@ -130,6 +130,17 @@ class GitStoreRepository private constructor(
     }
 
     /**
+     * Moves every changed or added file to [directory], which is made if it is missing, and puts the files back as in
+     * the last commit. After that, a sync finds nothing that was changed outside the app. This never commits anything.
+     *
+     * An integration or a change of the app that was interrupted is finished first. When that fails, nothing is moved.
+     * No file is lost, and none is replaced, neither in [directory] nor here. One that can't be moved stays, which is an
+     * error, but the others have been moved and put back then. What is moved is only accessible to its owner.
+     */
+    suspend fun setAsideOutsideChanges(directory: Path): Outcome<SetAside, GitIoFailure> =
+        exclusive { OutsideChanges(repository, interrupted).setAside(directory) }
+
+    /**
      * Whether the directory has any file that isn't exactly as in the last commit, ignored files and links included. A
      * file that was deleted isn't one, nor is a [system file][isSystemFile]. Reads every file. When a `.gitattributes`
      * made the checkout change a file, that counts too.

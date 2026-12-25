@@ -15,6 +15,7 @@ import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
+import no.rosbach.pass.core.errors.FilesChangedOutside
 import no.rosbach.pass.core.errors.HostKeyChanged
 import no.rosbach.pass.core.errors.NoMatchingKey
 import no.rosbach.pass.core.errors.NotAClone
@@ -42,6 +43,8 @@ class SyncPanelTest {
         override fun syncNow() { calls += "syncNow" }
         override fun trustHost(key: UnknownHostKey) { calls += "trustHost ${key.host}" }
         override fun useConnectedCard() { calls += "useConnectedCard" }
+        override fun choose() { calls += "choose" }
+        override fun askToPutBack() { calls += "askToPutBack" }
     }
     private val now = Clock.System.now()
     private val synced = SyncState(running = false, unpushed = 0, now - 3.minutes, lastError = null, emptyList())
@@ -121,14 +124,24 @@ class SyncPanelTest {
     }
 
     @Test
-    fun `conflicts name the entries and say what to do`() {
+    fun `with conflicts, the user can choose which to keep`() {
         runComposeUiTest {
             val version = ConflictVersion("1", now)
             show(synced.copy(conflicts = listOf("a/b.gpg", "c.gpg").map { ConflictedFile(it, version, version) }))
-            onNodeWithText(
-                "The same entries were changed on two devices: a/b, c. Sync has stopped, and nothing is lost. " +
-                    "Resolve it with git for now; a later version of the app will help.",
-            ).assertIsDisplayed()
+            onNodeWithText("Sync stopped: 2 conflicts").assertIsDisplayed()
+            onNodeWithText("The same entries were changed on two devices.").assertIsDisplayed()
+            onNodeWithText("Choose which to keep").performClick()
+            assertEquals(listOf("choose"), calls)
+        }
+    }
+
+    @Test
+    fun `files that were changed outside the app can be put back`() {
+        runComposeUiTest {
+            showFailed(FilesChangedOutside("/example/store", listOf("personal/example.com.gpg")))
+            onNodeWithText("so nothing was synced: personal/example.com.gpg.", substring = true).assertIsDisplayed()
+            onNodeWithText("Put the files back").performClick()
+            assertEquals(listOf("askToPutBack"), calls)
         }
     }
 

@@ -30,6 +30,8 @@ import no.rosbach.pass.core.errors.MalformedCardData
 import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.sync.ConflictSide
+import no.rosbach.pass.core.sync.ConflictedFile
 import kotlin.time.Duration.Companion.milliseconds
 
 enum class EntryField { PASSWORD, LOGIN, URL }
@@ -110,6 +112,15 @@ class EntryCopier(
     internal suspend fun open(name: EntryName, onOpened: (OpenedEntry) -> Unit): Outcome<Unit, CopyError> =
         whenCardIsThere { read(name) { onOpened(it).ok() } }
 
+    /** As [open], for what [side] has in [file], which is an entry in conflict, and which that side hasn't deleted. */
+    internal suspend fun openConflict(
+        file: ConflictedFile,
+        side: ConflictSide,
+        onOpened: (Entry) -> Unit,
+    ): Outcome<Unit, CopyError> = whenCardIsThere {
+        decrypt({ store.readConflict(file, side) }, { it.clear() }) { onOpened(it).ok() }
+    }
+
     /** Copies [field] of [entry], which was opened as [name], so this needs no card. The caller still owns [entry]. */
     fun copyFrom(entry: Entry, name: EntryName, field: EntryField): Outcome<Copied, CopyError> {
         val text = when (field) {
@@ -159,18 +170,25 @@ class EntryCopier(
     private suspend fun <T> read(
         name: EntryName,
         use: (OpenedEntry) -> Outcome<T, CopyError>,
+    ): Outcome<T, CopyError> = decrypt({ store.passwords.open(name) }, { it.entry.clear() }, use)
+
+    /** Gives what [open] decrypts to [use], who clears it. If it doesn't get there, [clear] does. */
+    private suspend fun <E : Any, T> decrypt(
+        open: suspend () -> Outcome<E, CopyError>,
+        clear: (E) -> Unit,
+        use: (E) -> Outcome<T, CopyError>,
     ): Outcome<T, CopyError> {
         // Outside, as a cancelled withContext drops what its block returned.
-        var opened: OpenedEntry? = null
+        var opened: E? = null
         try {
             val current = withContext(Dispatchers.IO) {
-                store.passwords.open(name).also { opened = (it as? Outcome.Ok)?.value }
+                open().also { opened = (it as? Outcome.Ok)?.value }
             }.ifError { return it.err() }
             currentCoroutineContext().ensureActive()
             opened = null
             return use(current)
         } finally {
-            opened?.entry?.clear()
+            opened?.let(clear)
         }
     }
 

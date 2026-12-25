@@ -119,7 +119,7 @@ class AppScreenTest {
                     checkNotNull(clipboard)
                     val copier = EntryCopier(ready.store, app.card, clipboard, UsageFile(paths), scope)
                     val browser = Browser(ready.store, ready.sync, copier, app.card, scope)
-                    MainModel(ready.store, ready.sync, browser, app.settings, app.card, clipboard, scope)
+                    MainModel(ready.store, ready.sync, browser, copier, app.settings, app.card, clipboard, scope)
                 }
             }
             AppTheme {
