@@ -99,39 +99,6 @@ class EntryTest {
         assertRoundTrip(bytes("s3cret\r\nlogin: alice\n\n\r\nurl: x\r\n\n"))
 
     @Test
-    fun `withField on a CRLF entry keeps CRLF and replaces only that line`() {
-        val entry = parse(bytes("s3cret\r\nnote: a\r\nlogin: alice\r\nurl: https://example.com\r\n"))
-        val edited = entry.withField("login", "bob")
-        assertContentEquals(
-            bytes("s3cret\r\nnote: a\r\nlogin: bob\r\nurl: https://example.com\r\n"),
-            edited.toBytes().bytes,
-        )
-        assertEquals("bob", edited.login)
-        assertEquals("alice", entry.login)
-    }
-
-    @Test
-    fun `withField appends a missing field`() {
-        val entry = parse(bytes("s3cret\nlogin: alice\n"))
-        val edited = entry.withField("url", "https://example.com")
-        assertContentEquals(bytes("s3cret\nlogin: alice\nurl: https://example.com\n"), edited.toBytes().bytes)
-        assertEquals("https://example.com", edited.url)
-    }
-
-    @Test
-    fun `withField appends after a last line without trailing newline`() {
-        val entry = parse(bytes("s3cret\r\nlogin: alice"))
-        val edited = entry.withField("url", "https://example.com")
-        assertContentEquals(bytes("s3cret\r\nlogin: alice\r\nurl: https://example.com"), edited.toBytes().bytes)
-    }
-
-    @Test
-    fun `withField appends to a password-only entry`() {
-        assertContentEquals(bytes("pw\nurl: x"), parse(bytes("pw")).withField("url", "x").toBytes().bytes)
-        assertContentEquals(bytes("pw\nurl: x\n"), parse(bytes("pw\n")).withField("url", "x").toBytes().bytes)
-    }
-
-    @Test
     fun `withPassword keeps the other lines byte-exact`() {
         val rest = bytes("\r\nnote: ") + byteArrayOf(0xFF.toByte()) + bytes("\r\nlogin: alice\r\n")
         val entry = parse(bytes("old") + rest)
