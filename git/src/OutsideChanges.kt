@@ -57,6 +57,7 @@ internal class OutsideChanges(
         val moved = mutableListOf<String>()
         val restored = mutableListOf<String>()
         val problems = mutableListOf<String>()
+        var hasCopies = false
         git(OPERATION) {
             val head = headOf(repository).tree
             // What was staged says how some of the files are looked at.
@@ -70,10 +71,12 @@ internal class OutsideChanges(
                 if (problems.isNotEmpty()) break
 
                 val moving = changed.flatMap { inTheWay(it, it in committed) }.distinct()
-                for (path in moving) attempt(path, "can't be moved", problems) {
+                // What needs no moving is put back also without it.
+                val canMove = moving.isEmpty() || make(directory, problems)
+                if (canMove) for (path in moving) attempt(path, "can't be moved", problems) {
                     // Someone may have deleted it since, or it has two names where case doesn't matter.
                     if (attributesOf(root.resolve(path)) == null) return@attempt
-                    moveAside(root.resolve(path), directory.resolve(path))
+                    moveAside(root.resolve(path), directory.resolve(path), onCopied = { hasCopies = true })
                     moved += path
                 }
                 forceMoves(moving, directory)
@@ -90,7 +93,12 @@ internal class OutsideChanges(
 
         if (problems.isEmpty()) return SetAside(directory, moved.sorted(), restored.sorted()).ok()
         val more = if (problems.size > 1) ", and ${problems.size - 1} more" else ""
-        val where = if (moved.isEmpty()) "No file was moved" else "What was moved is in ${printable("$directory")}"
+        val where = when {
+            // Also when the file itself is still there, as it may be another by now.
+            hasCopies -> "What was moved or copied is in ${printable("$directory")}"
+            moved.isEmpty() -> "No file was moved"
+            else -> "What was moved is in ${printable("$directory")}"
+        }
         return GitIoFailure(OPERATION, "${problems.first()}$more. $where.").err()
     }
 
@@ -128,6 +136,15 @@ internal class OutsideChanges(
         })
     }
 
+    /** Makes [directory], and returns whether it is there. When it can't be made, that is added to [problems]. */
+    private fun make(directory: Path, problems: MutableList<String>): Boolean {
+        git(OPERATION) { createPrivate(directory) }.ifError {
+            problems += "The folder ${printable("$directory")} can't be made (${it.detail})"
+            return false
+        }
+        return true
+    }
+
     /** Does [step], for one file. When that fails, it is added to [problems], and the other files go on. */
     private inline fun attempt(path: String, failure: String, problems: MutableList<String>, step: () -> Unit) {
         git(OPERATION, step).ifError { problems += "The file ${printable(path)} $failure (${it.detail})" }
@@ -135,16 +152,17 @@ internal class OutsideChanges(
 
     /**
      * Moves [file] to [target], in the directory that only the owner can access. Neither a crash nor an error loses the
-     * content: it is in one of the places at any moment. Nothing at [target] is replaced.
+     * content: it is in one of the places at any moment. Nothing at [target] is replaced. [onCopied] is called once
+     * there is a copy at [target] that stays, whatever happens to [file] after that.
      */
-    private fun moveAside(file: Path, target: Path) {
+    private fun moveAside(file: Path, target: Path, onCopied: () -> Unit) {
         createPrivate(target.parent)
         // Only this app uses the directory, so nothing gets there after this.
         if (attributesOf(target) != null) throw FileAlreadyExistsException("$target")
         try {
             rename(file, target)
         } catch (_: AtomicMoveNotSupportedException) {
-            return copyAside(file, target)
+            return copyAside(file, target, onCopied)
         }
         try {
             if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) makePrivate(target)
@@ -163,11 +181,12 @@ internal class OutsideChanges(
     }
 
     /** To another file system: [file] is deleted when the copy is on the disk, unless it was changed meanwhile. */
-    private fun copyAside(file: Path, target: Path) {
+    private fun copyAside(file: Path, target: Path, onCopied: () -> Unit) {
         val attributes = attributesOf(file) ?: throw IOException("It is gone")
         if (attributes.isSymbolicLink) {
             val leadsTo = Files.readSymbolicLink(file)
             val _ = Files.createSymbolicLink(target, leadsTo)
+            onCopied()
             forceDirectory(target.parent)
             if (Files.readSymbolicLink(file) != leadsTo) throw IOException("It was changed meanwhile")
             return Files.delete(file)
@@ -176,6 +195,7 @@ internal class OutsideChanges(
         Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS).use { content ->
             writeNew(target) { content.transferTo(it) }
         }
+        onCopied()
         val _ = Files.setLastModifiedTime(target, attributes.lastModifiedTime())
         forceDirectory(target.parent)
         // The copy stays in any case: when the file is gone by now, there is nothing else.

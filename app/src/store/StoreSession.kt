@@ -124,13 +124,19 @@ class StoreSession private constructor(
     /** What the PIN is asked for in the context of: [CardAccess.begin], from when the sync began that runs now. */
     internal var syncBegun: CoroutineContext by credentials::begun
 
-    /** One in [setAside] that isn't there yet, named by the time. Only while no other call is about to make one. */
-    internal fun newSetAside(): Path {
+    /**
+     * One in [setAside] that isn't there yet, as far as can be told, named by the time. Only while no other call is
+     * about to make one. When [setAside] can't be used, making this one says why.
+     */
+    internal fun newSetAside(): Outcome<Path, GitIoFailure> {
         val now = clock.now().toJavaInstant().atZone(ZoneId.systemDefault())
         // Without a colon, which Windows doesn't allow.
         val name = DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss", Locale.ROOT).format(now)
-        return generateSequence(1) { it + 1 }.map { setAside.resolve(if (it == 1) name else "$name ($it)") }
-            .first { Files.notExists(it, LinkOption.NOFOLLOW_LINKS) }
+        // Not `notExists`, which is also false when it can't be told, and then it is for every name.
+        val free = (1..MAX_SAME_NAMES).map { setAside.resolve(if (it == 1) name else "$name ($it)") }
+            .firstOrNull { !Files.exists(it, LinkOption.NOFOLLOW_LINKS) }
+        return free?.ok()
+            ?: GitIoFailure("put the files back", "The folder $setAside has too many folders named $name").err()
     }
 
     /**
@@ -233,6 +239,9 @@ class StoreSession private constructor(
 
     companion object {
         private val NO_USER_ID = CommitIdentity("passkmp", "passkmp@localhost")
+
+        /** How many folders in [AppPaths.setAside] may have the same time. */
+        private const val MAX_SAME_NAMES = 1000
 
         /**
          * Opens the clone in [AppPaths.store]. Reading works even when it can't be opened as a repository, or its key

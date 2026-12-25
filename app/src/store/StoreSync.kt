@@ -189,7 +189,8 @@ class StoreSync(
         return syncing.withLock {
             val before = changes.value
             try {
-                repository.setAsideOutsideChanges(withContext(Dispatchers.IO) { store.newSetAside() }).also {
+                val directory = withContext(Dispatchers.IO) { store.newSetAside() }.ifError { return it.err() }
+                repository.setAsideOutsideChanges(directory).also {
                     // It has finished that change first.
                     if (it is Outcome.Ok) forgetNote(before)
                 }

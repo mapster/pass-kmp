@@ -5,6 +5,7 @@ import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.browse.ChangeState
 import no.rosbach.pass.app.conflict.Conflict
+import no.rosbach.pass.app.conflict.ConflictText
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.ExpiredRecipient
@@ -243,6 +244,14 @@ class MessagesTest {
         val both = SetAside(directory, listOf("a"), listOf("a", "b"))
         assertEquals("1 file moved to /example/aside/1. 2 files put back.", both.message())
         assertEquals("1 file put back.", SetAside(directory, emptyList(), listOf("a")).message())
+    }
+
+    @Test
+    fun `a file that is cut says how much isn't shown`() {
+        assertNull(ConflictText("a", notShown = 0).notShownMessage())
+        fun message(notShown: Int) = ConflictText("a", notShown).notShownMessage().orEmpty()
+        assertContains(message(1), "1 byte at the end of this file isn't shown")
+        assertContains(message(9), "9 bytes at the end of this file aren't shown")
     }
 
     @Test

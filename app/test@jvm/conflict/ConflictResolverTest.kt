@@ -416,10 +416,58 @@ class ConflictResolverTest {
         val file = state.conflicts.single().files.single()
         assertTrue(file.isGpgId)
         clone.until { file in state.texts }
-        assertEquals(ConflictTexts("${id}mine\n".ok(), "${id}theirs\n".ok()), state.texts[file])
+        val [mine, theirs] = listOf("mine", "theirs").map { ConflictText("$id$it\n", notShown = 0).ok() }
+        assertEquals(ConflictTexts(mine, theirs), state.texts[file])
         assertFalse(state.canResolve, "nothing is chosen for the user")
         resolver.show(state.conflicts.single(), LOCAL)
         assertEquals(QuickPhase.Searching, state.phase)
+    }
+
+    @Test
+    fun `a long gpg-id is there as a whole, and of one that is too long it is known how much isn't`() = runBlocking {
+        start()
+        val long = testKey.recipient + "\n" + "# a comment\n".repeat(3000) + "last\n"
+        val tooLong = long + "#".repeat(64 * 1024 - long.length) + "hidden"
+        saveFile(".gpg-id", long.encodeToByteArray())
+        clone.commitFile(".gpg-id", tooLong.encodeToByteArray())
+        find(1)
+        val file = state.conflicts.single().files.single()
+        clone.until { file in state.texts }
+        val texts = state.texts.getValue(file)
+        assertTrue(ConflictText(long, notShown = 0).ok() == texts.local, "all of it")
+        assertTrue(ConflictText(tooLong.removeSuffix("hidden"), "hidden".length).ok() == texts.remote)
+    }
+
+    @Test
+    fun `one entry of a folder that can't be decrypted is named, and the others are shown`() = runBlocking {
+        start()
+        saveFile("new.gpg", clone.paths.store.resolve("$MAIL.gpg").readBytes())
+        clone.commitFile("new.gpg/bad.gpg", listOf(testKey).encryptUnprotected("bad\n".encodeToByteArray()))
+        clone.commit("new.gpg/one" to "first\n", "new.gpg/two" to "second\n")
+        find(1)
+        show("new.gpg", REMOTE)
+        assertEquals("first, second", shown())
+        val failed = assertNotNull(state.shown).failed.single()
+        assertEquals("new.gpg/bad.gpg", failed.file.path)
+        assertEquals(NotIntegrityProtected, failed.error)
+        assertEquals(QuickPhase.Searching, state.phase)
+    }
+
+    @Test
+    fun `a wrong PIN for a folder is no failure of an entry, and another PIN shows them all`() = runBlocking {
+        start()
+        saveFile("new.gpg", clone.paths.store.resolve("$MAIL.gpg").readBytes())
+        clone.commit("new.gpg/one" to "first\n", "new.gpg/two" to "second\n")
+        find(1)
+        clone.forgetPin()
+        clone.answersPrompts = false
+        resolver.show(conflict("new.gpg"), REMOTE)
+        assertIs<QuickPhase.Pin>(state.phase).prompt.submit(Pin("654321".toCharArray()))
+        clone.until { (state.phase as? QuickPhase.Pin)?.error != null }
+        assertNull(state.shown)
+        assertIs<QuickPhase.Pin>(state.phase).prompt.submit(Pin("123456".toCharArray()))
+        clone.until { shown() == "first, second" }
+        assertEquals(emptyList(), state.shown?.failed)
     }
 
     @Test

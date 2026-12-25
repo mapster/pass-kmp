@@ -9,6 +9,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
@@ -52,18 +53,27 @@ import org.eclipse.jgit.transport.PreReceiveHook
 import org.eclipse.jgit.transport.ReceiveCommand
 import org.eclipse.jgit.treewalk.TreeWalk
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assumptions.assumeFalse
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.nio.file.attribute.PosixFilePermissions
+import java.nio.file.attribute.PosixFilePermissions.asFileAttribute
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.appendText
+import kotlin.io.path.createDirectories
+import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
+import kotlin.io.path.readText
+import kotlin.io.path.setPosixFilePermissions
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -74,6 +84,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /** Against a real SSH server. The entries aren't encrypted, as nothing here reads one. */
@@ -691,6 +702,65 @@ class StoreSyncTest {
         quietly { assertEquals(NoAuthenticationKey.err(), sync.useConnectedCard()) }
 
         assertEquals(before, settings.current.value)
+    }
+
+    // Putting files back.
+
+    /** What [block] gives, in at most 10 seconds, also when it never lets go of its thread. */
+    private suspend fun <T> inTime(block: suspend () -> T): T {
+        val result = scope.async { block() }
+        return withTimeout(10.seconds) { result.await() }
+    }
+
+    /** Something changed outside the app, and [paths]' set-aside can't be used. Nothing is lost, and nothing waits. */
+    private suspend fun assertUnusableSetAside() {
+        commit("personal/example.com", "personal/second")
+        val _ = sync.now().throwIfError()
+        val changed = paths.store.resolve("personal/example.com.gpg").apply { writeText("changed") }
+        val deleted = paths.store.resolve("personal/second.gpg").apply { deleteExisting() }
+
+        val error = assertIs<Outcome.Err<GitIoFailure>>(inTime { sync.undoOutsideChanges() }).error
+
+        assertContains(error.detail, "The folder ${paths.setAside}")
+        assertContains(error.detail, "No file was moved")
+        assertEquals("changed", changed.readText())
+        assertEquals("personal/second", deleted.readText(), "this needs no folder")
+        assertIs<FilesChangedOutside>(assertIs<Outcome.Err<*>>(inTime { sync.now() }).error)
+        changed.writeText("personal/example.com")
+        assertEquals(Synced(pulled = 0, pushed = 0).ok(), inTime { sync.now() })
+    }
+
+    @Test
+    fun `a set-aside folder that can't be entered is an error, and syncing goes on`() = runBlocking {
+        assumeTrue("posix" in directory.fileSystem.supportedFileAttributeViews())
+        start()
+        val folder = paths.setAside.createDirectory(asFileAttribute(emptySet()))
+        try {
+            assumeFalse(Files.isExecutable(folder), "root can enter it")
+            assertUnusableSetAside()
+        } finally {
+            folder.setPosixFilePermissions(PosixFilePermissions.fromString("rwx------"))
+        }
+    }
+
+    @Test
+    fun `a file in the place of the set-aside folder is an error, and syncing goes on`() = runBlocking {
+        start()
+        paths.setAside.writeText("in the way")
+        assertUnusableSetAside()
+        assertEquals("in the way", paths.setAside.readText())
+    }
+
+    @Test
+    fun `the search for a name in the set-aside folder ends`() = runBlocking {
+        start()
+        val first = store.newSetAside().throwIfError()
+        for (i in 1..1000) {
+            val _ = first.resolveSibling(if (i == 1) first.name else "${first.name} ($i)").createDirectories()
+        }
+        val error = assertIs<Outcome.Err<GitIoFailure>>(inTime { sync.undoOutsideChanges() }).error
+        assertContains(error.detail, "The folder ${paths.setAside}")
+        assertEquals(Synced(pulled = 0, pushed = 0).ok(), inTime { sync.now() })
     }
 
     // Without a repository.

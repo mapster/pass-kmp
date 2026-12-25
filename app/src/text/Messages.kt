@@ -2,6 +2,8 @@ package no.rosbach.pass.app.text
 
 import no.rosbach.pass.app.browse.ChangeState
 import no.rosbach.pass.app.conflict.Conflict
+import no.rosbach.pass.app.conflict.ConflictText
+import no.rosbach.pass.app.conflict.FailedVersion
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.ExpiredRecipient
@@ -331,6 +333,16 @@ fun SetAside.message(): String {
     val back = "${files(restored.size)} put back."
     return if (moved.isEmpty()) back else "${files(moved.size)} moved to ${"$directory".forDisplay()}. $back"
 }
+
+/** Says how much of a file isn't shown, or null when all of it is. */
+fun ConflictText.notShownMessage(): String? = when (notShown) {
+    0 -> null
+    1 -> "1 byte at the end of this file isn't shown. Look at the file elsewhere before you choose."
+    else -> "$notShown bytes at the end of this file aren't shown. Look at the file elsewhere before you choose."
+}
+
+/** Names the entry, as there are others. */
+fun FailedVersion.message(): String = "${file.path.forDisplay()} can't be shown. ${error.message()}"
 
 /** The name of the entry, or of the file when it is another one. */
 fun Conflict.title(): String = files.first().let { it.entry?.path ?: it.path }.forDisplay()

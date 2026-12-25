@@ -16,6 +16,7 @@ import no.rosbach.pass.gitsim.commitFiles
 import no.rosbach.pass.gitsim.file
 import org.eclipse.jgit.lib.FileMode
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir
@@ -266,6 +267,25 @@ class SetAsideTest {
             assertEquals("rw-------", PosixFilePermissions.toString(aside.resolve("a.gpg").getPosixFilePermissions()))
         }
         assertPutBack()
+    }
+
+    @Test
+    fun `when only the copy could be made, it says where that is`() = runBlocking {
+        assumeTrue("posix" in directory.fileSystem.supportedFileAttributeViews())
+        path("personal/b.gpg").writeText("changed")
+        val folder = path("personal")
+        folder.setPosixFilePermissions(PosixFilePermissions.fromString("r-x------"))
+        try {
+            assumeFalse(Files.isWritable(folder), "root can delete from it")
+            val detail = failure(setAsideWith(otherSystem))
+            assertContains(detail, "The file personal/b.gpg can't be moved")
+            assertContains(detail, "$aside")
+            assertFalse("No file was moved" in detail, detail)
+        } finally {
+            folder.setPosixFilePermissions(PosixFilePermissions.fromString("rwx------"))
+        }
+        assertEquals(mapOf("personal/b.gpg" to "changed"), movedFiles)
+        assertEquals("changed", path("personal/b.gpg").readText())
     }
 
     @Test

@@ -85,9 +85,9 @@ internal fun SyncPanel(
     val sync = model.syncState?.collectAsState()?.value
     // What also keeps the files from getting the last change is told there: that the change is saved.
     val shown = if (sync?.lastError != null && sync.lastError == changeNote) sync.copy(lastError = null) else sync
-    // Gone when a sync finds something else, or that the files are as they should be.
-    val changed = (sync?.lastError as? FilesChangedOutside)?.takeUnless { isSyncing || sync.running }
-    LaunchedEffect(changed) { if (changed == null) onPutBack(false) }
+    // It stays the same while a sync runs. Another when that finds other files, or that they are as they should be.
+    val changed = sync?.lastError as? FilesChangedOutside
+    LaunchedEffect(changed) { onPutBack(false) }
     val isAsking = isPuttingBack && changed != null
     if (isAsking) {
         Question(changed.question(model.setAsideFolder), guard) {
@@ -98,6 +98,8 @@ internal fun SyncPanel(
                     // It syncs afterwards.
                     model.putFilesBack()
                 },
+                // It would do nothing while the user's own sync goes on. One in the background is waited for.
+                enabled = !isSyncing,
             ) { Text("Put the files back") }
             TextButton(onClick = { onPutBack(false) }) { Text("Cancel") }
         }

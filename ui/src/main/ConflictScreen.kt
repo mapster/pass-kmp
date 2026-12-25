@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import no.rosbach.pass.app.conflict.Conflict
 import no.rosbach.pass.app.conflict.ConflictResolver
 import no.rosbach.pass.app.conflict.ConflictState
+import no.rosbach.pass.app.conflict.ConflictText
 import no.rosbach.pass.app.conflict.ConflictTexts
 import no.rosbach.pass.app.conflict.ShownVersion
 import no.rosbach.pass.app.conflict.isGpgId
@@ -42,6 +43,7 @@ import no.rosbach.pass.app.conflict.version
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
+import no.rosbach.pass.app.text.notShownMessage
 import no.rosbach.pass.app.text.title
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.StoreIoFailure
@@ -176,14 +178,20 @@ private fun Side(
 /** What a file that isn't encrypted has. Nothing when it was deleted, as that is told already. */
 @Composable
 private fun FileText(texts: ConflictTexts, side: ConflictSide) {
-    val text: Outcome<String?, StoreIoFailure> = when (side) {
+    val text: Outcome<ConflictText?, StoreIoFailure> = when (side) {
         ConflictSide.LOCAL -> texts.local
         ConflictSide.REMOTE -> texts.remote
     }
     when (text) {
         is Outcome.Err -> ErrorText(text.error.message())
         is Outcome.Ok -> text.value?.let { content ->
-            val lines = content.removeSuffix("\n").lines().joinToString("\n") { it.forDisplay() }
+            val [lines, hasHidden] = remember(content) {
+                val shown = content.text.removeSuffix("\n").lines().joinToString("\n") { it.forDisplay() }
+                // Also for what isn't text at all.
+                shown to ('\uFFFD' in shown)
+            }
+            content.notShownMessage()?.let { ErrorText(it) }
+            if (hasHidden) NoteText("\uFFFD stands for a character that can't be seen.")
             ScrollArea(Modifier.heightIn(max = 160.dp), PADDING) { ExactlyText(lines) }
         }
     }
@@ -199,6 +207,7 @@ private fun Version(shown: ShownVersion, resolver: ConflictResolver) = Column(
         NoteText("From ${if (shown.side == ConflictSide.LOCAL) "this device" else "the other device"}:")
         OutlinedButton(resolver::hide) { Text("Hide this version") }
     }
+    for (version in shown.failed) ErrorText(version.message())
     for (version in shown.opened) key(version.entry) {
         if (shown.conflict.files.size > 1) NoteText(version.file.path.forDisplay())
         UnlockedEntry(version.entry)

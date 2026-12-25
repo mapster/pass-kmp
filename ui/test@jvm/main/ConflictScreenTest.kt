@@ -30,6 +30,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import no.rosbach.pass.cardsim.encryptUnprotected
 import no.rosbach.pass.core.errors.FilesChangedOutside
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.ui.AppTheme
@@ -41,6 +42,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
+import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.AfterTest
@@ -187,8 +189,43 @@ class ConflictScreenTest {
             val both = EditFixture.testKey.recipient
             onNodeWithText("$both\nmine@example.invalid").assertExists()
             onNodeWithText("$both\ntheirs\uFFFD@example.invalid").assertExists()
+            onNodeWithText("\uFFFD stands for a character that can't be seen.").assertExists()
             onNodeWithText("Show").assertDoesNotExist()
             repeat(2) { choice(it).assertIsNotSelected() }
+        }
+    }
+
+    @Test
+    fun `a gpg-id that is too long says how much isn't shown, and hidden characters are explained`() {
+        runComposeUiTest {
+            val padding = "# a comment\n".repeat(5200)
+            show { fixture.changeRecipientsOnBoth("${padding}last@example.invalid", "$padding$padding\u0007") }
+            click("Choose which to keep")
+            await { state.texts.isNotEmpty() }
+            // Not the warning, which names it too.
+            onNodeWithText("# a comment\nlast@example.invalid", substring = true).assertExists()
+            val size = EditFixture.testKey.recipient.length + 1 + 2 * padding.length + 2
+            onNodeWithText("${size - 64 * 1024} bytes at the end of this file aren't shown", substring = true)
+                .assertExists()
+            onNodeWithText("\uFFFD stands for a character that can't be seen.").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `an entry of a folder that can't be decrypted is named above the others`() {
+        runComposeUiTest {
+            show {
+                val good = fixture.paths.store.resolve("$MAIL.gpg").readBytes()
+                val bad = listOf(EditFixture.testKey).encryptUnprotected("bad\n".encodeToByteArray())
+                fixture.addEntryAndFolder("new", "bad.gpg" to bad, "good.gpg" to good)
+            }
+            click("Choose which to keep")
+            showVersion("Other device", "new")
+            typeText("123456\n")
+            await { state.shown != null }
+            onNodeWithText("new.gpg/bad.gpg can't be shown.", substring = true).assertExists()
+            onAllNodesWithText("new.gpg/good.gpg").assertCountEquals(2)
+            onNodeWithText("Password").assertExists()
         }
     }
 
@@ -236,8 +273,8 @@ class ConflictScreenTest {
 
             onNodeWithText("Put the files back").performScrollTo().performClick()
             click("Put the files back")
-            await { !fixture.main.isSyncing.value && fixture.main.setAside.value != null }
-            val moved = assertNotNull(fixture.main.setAside.value).throwIfError()
+            await { !fixture.main.isSyncing.value && fixture.main.setAside.value.isNotEmpty() }
+            val moved = fixture.main.setAside.value.single().throwIfError()
             assertEquals("mine", moved.directory.resolve("notes.txt").readText())
             assertEquals("base\n", fixture.content(MAIL))
             onNodeWithText("1 file moved to ${moved.directory}. 1 file put back.").assertIsDisplayed()
@@ -254,13 +291,54 @@ class ConflictScreenTest {
             fixture.paths.setAside.writeText("in the way")
             click("Put the files back")
             onNodeWithText("Put the files back").performScrollTo().performClick()
-            await { !fixture.main.isSyncing.value && fixture.main.setAside.value != null }
-            onNodeWithText("The file notes.txt can't be moved", substring = true).assertExists()
+            await { !fixture.main.isSyncing.value && fixture.main.setAside.value.isNotEmpty() }
+            onNodeWithText("The folder ${fixture.paths.setAside}", substring = true).assertExists()
             onNodeWithText("Put the files back").performScrollTo().performClick()
             onNodeWithText("Put these files back as the app left them?", substring = true).assertIsDisplayed()
-            onNodeWithText("The file notes.txt can't be moved", substring = true).assertIsDisplayed()
+            onNodeWithText("The folder ${fixture.paths.setAside}", substring = true).assertIsDisplayed()
             assertIs<FilesChangedOutside>(fixture.main.syncState?.value?.lastError)
             assertEquals("mine", stray.readText())
+        }
+    }
+
+    @Test
+    fun `the question stays while a sync runs behind it, and goes when other files are changed`() {
+        runComposeUiTest {
+            showChangedOutside()
+            click("Put the files back")
+            val question = onNodeWithText("Put these files back as the app left them?", substring = true)
+            question.assertIsDisplayed()
+
+            val held = fixture.holdChanges()
+            val syncing = fixture.syncBehind()
+            await { fixture.main.syncState?.value?.running == true }
+            question.assertIsDisplayed()
+            held.countDown()
+            await { syncing.isCompleted }
+            question.assertIsDisplayed()
+
+            fixture.paths.store.resolve("more.txt").writeText("mine too")
+            val _ = fixture.syncBehind()
+            await { onAllNodesWithText("Put these files back", substring = true).fetchSemanticsNodes().isEmpty() }
+            assertEquals(3, assertIs<FilesChangedOutside>(fixture.main.syncState?.value?.lastError).paths.size)
+            onNodeWithText("so nothing was synced", substring = true).assertExists()
+        }
+    }
+
+    @Test
+    fun `what was put back twice is told for both, until it is read`() {
+        runComposeUiTest {
+            showChangedOutside()
+            repeat(2) { i ->
+                stray.writeText("mine $i")
+                fixture.main.putFilesBack()
+                await { !fixture.main.isSyncing.value && fixture.main.setAside.value.size == i + 1 }
+            }
+            for (each in fixture.main.setAside.value) {
+                onNodeWithText("1 file moved to ${each.throwIfError().directory}.", substring = true).assertExists()
+            }
+            click("Dismiss")
+            onNodeWithText("1 file moved to", substring = true).assertDoesNotExist()
         }
     }
 

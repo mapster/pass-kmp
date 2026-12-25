@@ -23,8 +23,22 @@ import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.CardIoError
+import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.core.errors.CopyError
+import no.rosbach.pass.core.errors.FieldMissing
+import no.rosbach.pass.core.errors.IntegrityCheckFailed
+import no.rosbach.pass.core.errors.MalformedMessage
+import no.rosbach.pass.core.errors.NoMatchingKey
+import no.rosbach.pass.core.errors.NotIntegrityProtected
+import no.rosbach.pass.core.errors.PinBlocked
+import no.rosbach.pass.core.errors.PinEntryCancelled
+import no.rosbach.pass.core.errors.PinKdfUnsupported
+import no.rosbach.pass.core.errors.PinTooLong
+import no.rosbach.pass.core.errors.StoreAccessError
 import no.rosbach.pass.core.errors.StoreIoFailure
+import no.rosbach.pass.core.errors.UnsupportedMessage
+import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.map
 import no.rosbach.pass.core.ok
@@ -133,11 +147,11 @@ class ConflictResolver(
         }
     }
 
-    private fun textOf(file: ConflictedFile, side: ConflictSide): Outcome<String?, StoreIoFailure> =
+    private fun textOf(file: ConflictedFile, side: ConflictSide): Outcome<ConflictText?, StoreIoFailure> =
         store.conflictVersion(file, side).map { content ->
             content?.bytes?.let { bytes ->
-                val text = bytes.decodeToString(endIndex = minOf(bytes.size, MAX_TEXT))
-                if (bytes.size > MAX_TEXT) "$text\n…" else text
+                val shown = minOf(bytes.size, if (file.isGpgId) MAX_GPG_ID else MAX_TEXT)
+                ConflictText(bytes.decodeToString(endIndex = shown), notShown = bytes.size - shown)
             }
         }
 
@@ -171,15 +185,20 @@ class ConflictResolver(
 
         override suspend fun run(): Outcome<Unit, CopyError> {
             val opened = mutableListOf<OpenedVersion>()
+            val failed = mutableListOf<FailedVersion>()
             var isShown = false
             try {
                 for (file in files) {
-                    copier.openConflict(file, side) { opened += OpenedVersion(file, it) }.ifError { return it.err() }
+                    copier.openConflict(file, side) { opened += OpenedVersion(file, it) }.ifError { error ->
+                        // With one file, it is clear which one that is about.
+                        if (conflict.files.size == 1 || !error.isAboutEntry()) return error.err()
+                        failed += FailedVersion(file, error)
+                    }
                 }
                 synchronized(lock) {
                     // It may have been stopped after the last look at that.
                     if (tasks.isRunning(this)) {
-                        display(ShownVersion(conflict, side, opened))
+                        display(ShownVersion(conflict, side, opened, failed))
                         isShown = true
                     }
                 }
@@ -259,8 +278,11 @@ class ConflictResolver(
     private companion object {
         val SHOWN_FOR = 60.seconds
 
-        /** Enough for a `.gpg-id` file. More is no use for comparing two of them by eye. */
+        /** More is no use for comparing two of them by eye. */
         const val MAX_TEXT = 8 * 1024
+
+        /** Over a thousand keys. Everyone in it can read the passwords, so it is only cut to keep the app usable. */
+        const val MAX_GPG_ID = 64 * 1024
     }
 }
 
@@ -307,16 +329,49 @@ val ConflictedFile.isEncrypted: Boolean get() = path.endsWith(".gpg")
 /** Whether it says who can read the entries in its folder. */
 val ConflictedFile.isGpgId: Boolean get() = path == ".gpg-id" || path.endsWith("/.gpg-id")
 
+/** Whether other entries may be decrypted all the same. If not, it is about the card or the PIN. */
+private fun CopyError.isAboutEntry(): Boolean = when (this) {
+    is StoreAccessError,
+    IntegrityCheckFailed,
+    NotIntegrityProtected,
+    is UnsupportedMessage,
+    is MalformedMessage,
+    is NoMatchingKey,
+    -> true
+    is CardIoError,
+    is WrongPin,
+    PinBlocked,
+    PinTooLong,
+    PinKdfUnsupported,
+    PinEntryCancelled,
+    is FieldMissing,
+    ClipboardBusy,
+    -> false
+}
+
 /** What each side has in a file that isn't encrypted, or null when it was deleted there. */
 data class ConflictTexts(
-    val local: Outcome<String?, StoreIoFailure>,
-    val remote: Outcome<String?, StoreIoFailure>,
+    val local: Outcome<ConflictText?, StoreIoFailure>,
+    val remote: Outcome<ConflictText?, StoreIoFailure>,
 )
 
-/** What [side] has in [conflict], decrypted: usually one entry. */
-data class ShownVersion(val conflict: Conflict, val side: ConflictSide, val opened: List<OpenedVersion>)
+/** The start of a file: all of it, unless there are bytes that are [notShown]. */
+data class ConflictText(val text: String, val notShown: Int)
+
+/**
+ * What [side] has in [conflict], decrypted: usually one entry. Of several, those that couldn't be are in [failed], and
+ * the others are shown all the same.
+ */
+data class ShownVersion(
+    val conflict: Conflict,
+    val side: ConflictSide,
+    val opened: List<OpenedVersion>,
+    val failed: List<FailedVersion>,
+)
 
 data class OpenedVersion(val file: ConflictedFile, val entry: Entry)
+
+data class FailedVersion(val file: ConflictedFile, val error: CopyError)
 
 /**
  * [conflicts] are as of the last sync. [choices] has those that the user has chosen for. [changed] are those that became

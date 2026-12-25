@@ -168,6 +168,18 @@ internal class EditFixture(private val directory: Path, private val recipients: 
         val _ = sync.now().throwIfError()
     }
 
+    /** Adds the entry [name] here, and a folder with its file's name on another device, and has a sync find that. */
+    fun addEntryAndFolder(name: String, vararg inFolder: Pair<String, ByteArray>) = runBlocking {
+        val entry = FileChange("$name.gpg", Ciphertext(files.values.last()))
+        repository.exclusive { change("Add it", listOf(entry)) }.throwIfError()
+        files += inFolder.map { [path, content] -> "$name.gpg/$path" to content }
+        commit()
+        val _ = sync.now().throwIfError()
+    }
+
+    /** Syncs, but not from the main window, which is what it sees of a sync in the background. */
+    fun syncBehind(): Job = scope.launch { val _ = sync.now() }
+
     /** It is internal in `app`. */
     private val repository: GitStoreRepository
         get() = StoreSession::class.java.getMethod("getRepository\$app").invoke(store) as GitStoreRepository

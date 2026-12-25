@@ -324,16 +324,17 @@ private fun FailedRepairs(health: StoreHealth) {
 /** Tells where the files are that were taken out of the store, or why some couldn't be, until the user has read it. */
 @Composable
 private fun FilesPutBack(model: MainModel) {
-    val outcome = model.setAside.collectAsState().value ?: return
+    val outcomes = model.setAside.collectAsState().value
+    if (outcomes.isEmpty()) return
     HorizontalDivider()
     Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         ScrollArea(Modifier.weight(1f).heightIn(max = 96.dp), PaddingValues(vertical = 8.dp)) {
-            when (outcome) {
+            for (outcome in outcomes) when (outcome) {
                 is Outcome.Ok -> PlainText(outcome.value.message())
                 is Outcome.Err -> ErrorText(outcome.error.message())
             }
         }
-        TextButton(model::dismissSetAside) { Text("Dismiss") }
+        TextButton(onClick = { model.dismissSetAside(outcomes) }) { Text("Dismiss") }
     }
 }
 

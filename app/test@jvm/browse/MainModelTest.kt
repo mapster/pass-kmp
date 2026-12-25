@@ -258,13 +258,45 @@ class MainModelTest {
             awaitDone()
             assertNull(lastError)
             assertNull(model.syncError.value)
-            val setAside = assertNotNull(model.setAside.value).throwIfError()
+            val setAside = model.setAside.value.single().throwIfError()
             assertEquals(model.setAsideFolder, setAside.directory.parent)
             assertEquals("changed", setAside.directory.resolve("personal/example.com.gpg").readText())
             assertEquals("personal/example.com", entry.readText())
-            model.dismissSetAside()
-            assertNull(model.setAside.value)
+            model.dismissSetAside(model.setAside.value)
+            assertEquals(emptyList(), model.setAside.value)
         }
+    }
+
+    @Test
+    fun `what was put back earlier is told until it is read, also after another time`() = runBlocking {
+        start()
+        answering {
+            suspend fun putBack() {
+                directory.resolve("store/personal/example.com.gpg").writeText("changed")
+                model.putFilesBack()
+                awaitDone()
+            }
+            putBack()
+            val first = model.setAside.value
+            putBack()
+            val both = model.setAside.value
+            assertEquals(2, both.map { it.throwIfError().directory }.distinct().size)
+            assertEquals(first, both.drop(1), "the newest is first")
+
+            model.dismissSetAside(first)
+            assertEquals(both.take(1), model.setAside.value)
+        }
+    }
+
+    @Test
+    fun `the same failure is told once`() = runBlocking<Unit> {
+        start()
+        directory.resolve("store/.git/HEAD").writeText("ref: refs/heads/none\n")
+        repeat(2) {
+            model.putFilesBack()
+            awaitDone()
+        }
+        assertIs<Outcome.Err<*>>(model.setAside.value.single())
     }
 
     @Test
@@ -274,7 +306,7 @@ class MainModelTest {
         directory.resolve("set-aside").writeText("in the way")
         model.putFilesBack()
         awaitDone()
-        assertIs<Outcome.Err<*>>(model.setAside.value)
+        assertIs<Outcome.Err<*>>(model.setAside.value.single())
         assertNull(model.syncError.value, "it isn't told twice")
         assertNull(lastError)
         assertEquals("changed", directory.resolve("store/personal/example.com.gpg").readText())

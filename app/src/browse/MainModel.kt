@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import no.rosbach.pass.app.Settings
@@ -101,10 +102,10 @@ class MainModel(
     /** Where [putFilesBack] makes a directory for what it moves. */
     val setAsideFolder: Path get() = store.setAside
 
-    private val mutableSetAside = MutableStateFlow<Outcome<SetAside, GitIoFailure>?>(null)
+    private val mutableSetAside = MutableStateFlow<List<Outcome<SetAside, GitIoFailure>>>(emptyList())
 
-    /** What came of [putFilesBack], until the user has read it, as it says where their files are. */
-    val setAside: StateFlow<Outcome<SetAside, GitIoFailure>?> = mutableSetAside.asStateFlow()
+    /** What came of each [putFilesBack], newest first, until the user has read it, as it says where their files are. */
+    val setAside: StateFlow<List<Outcome<SetAside, GitIoFailure>>> = mutableSetAside.asStateFlow()
 
     // Never full, as in the browser.
     private val mutableDraftCopied = MutableSharedFlow<Copied>(extraBufferCapacity = Int.MAX_VALUE)
@@ -179,15 +180,14 @@ class MainModel(
     @IgnorableReturnValue
     fun putFilesBack() = start {
         val outcome = sync.undoOutsideChanges()
-        mutableSetAside.value = outcome
+        // An earlier one may be all that says where some files are. The same failure isn't told twice.
+        mutableSetAside.update { listOf(outcome) + (it - outcome) }
         val _ = outcome.ifError { return@start it.err() }
         sync.now()
     }
 
-    /** The user has read [setAside]. */
-    fun dismissSetAside() {
-        mutableSetAside.value = null
-    }
+    /** The user has read these of [setAside]. One that came since stays. */
+    fun dismissSetAside(read: List<Outcome<SetAside, GitIoFailure>>) = mutableSetAside.update { it - read.toSet() }
 
     @IgnorableReturnValue
     private fun start(
@@ -204,8 +204,8 @@ class MainModel(
         val job = scope.launch(card.begin()) {
             val outcome = action()
             // What the sync itself failed with is in its state, and what putting the files back did in [setAside].
-            val notPutBack = (setAside.value as? Outcome.Err)?.error
-            val toldElsewhere = listOf<UseCardError?>(syncState?.value?.lastError, notPutBack)
+            val toldElsewhere: List<UseCardError?> =
+                setAside.value.map { (it as? Outcome.Err)?.error } + syncState?.value?.lastError
             mutableSyncError.value = (outcome as? Outcome.Err)?.error
                 ?.takeUnless { it == PinEntryCancelled || it in toldElsewhere }
             end()
