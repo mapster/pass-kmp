@@ -823,15 +823,15 @@ the last three boxes.
 
 ### D10. Your real store: a backup, and one entry
 
-- [ ] Unplug the test YubiKey, and plug in your real one. Open a **new** terminal. `echo "$PASSKMP_HOME$GNUPGHOME"`
+- [x] Unplug the test YubiKey, and plug in your real one. Open a **new** terminal. `echo "$PASSKMP_HOME$GNUPGHOME"`
   prints an empty line.
-- [ ] Have `pass` push and fetch what there is, so that everything is at the git host. The last command prints nothing:
+- [x] Have `pass` push and fetch what there is, so that everything is at the git host. The last command prints nothing:
 
   ```sh
   pass git pull && pass git push && pass git status --short
   ```
 
-- [ ] **Make a backup of the whole store, with its history.** Nothing in this test changes it, nor does the app.
+- [x] **Make a backup of the whole store, with its history.** Nothing in this test changes it, nor does the app.
 
   ```sh
   git clone --mirror "$(pass git remote get-url origin)" ~/pass-backup.git &&
@@ -839,20 +839,20 @@ the last three boxes.
   ```
 
   The last two lines are the same. If they aren't, or if there is an error, stop: you don't have a backup.
-- [ ] See that you can get a password out of it. Use the name of any entry:
+- [x] See that you can get a password out of it. Use the name of any entry:
 
   ```sh
   git -C ~/pass-backup.git show HEAD:NAME.gpg | gpg -d
   ```
 
-- [ ] Quit the app if it runs, and install this version. With the package from D9 you can skip this, but then follow the
+- [x] Quit the app if it runs, and install this version. With the package from D9 you can skip this, but then follow the
   README for removing the one in `~/.local`. If you haven't set up the app for your real store yet, do B1 and B2 first.
 
   ```sh
   scripts/install-local.sh
   ```
 
-- [ ] Start it, and choose **Sync now**. **Before you change anything, see that you can find old versions.** Take an
+- [x] Start it, and choose **Sync now**. **Before you change anything, see that you can find old versions.** Take an
   entry whose password you have changed at some time. This prints its versions, and says which one is in the store now.
   That one is what `pass show` prints:
 
@@ -861,7 +861,7 @@ the last three boxes.
   ```
 
   It reads the app's own clone. The backup can be searched too: `bash ~/passkmp-versions.sh NAME ~/pass-backup.git`.
-- [ ] Make **one entry for this test**, `passkmp-test/one.example`, with a generated password. Copy it to a text editor
+- [x] Make **one entry for this test**, `passkmp-test/one.example`, with a generated password. Copy it to a text editor
   before you save. After the sync, `pass` has exactly the same:
 
   ```sh
@@ -869,9 +869,9 @@ the last three boxes.
   ```
 
   - *If it differs, or `pass` can't read it:* stop using the app for changes, and report it. Nothing else was changed.
-- [ ] Edit it, and look again with the same command. Then rename it to `passkmp-test/two.example`, and look at that.
+- [x] Edit it, and look again with the same command. Then rename it to `passkmp-test/two.example`, and look at that.
   Then change it with `pass edit passkmp-test/two.example`, run `pass git push`, and sync the app: it has the change.
-- [ ] Delete it in the app. **Now the store is what it was before.** The first line lists the changes since the backup:
+- [x] Delete it in the app. **Now the store is what it was before.** The first line lists the changes since the backup:
   those of this test, and any that you have made yourself meanwhile. The second lists the files that differ from the
   backup. That is nothing, or only those that you have changed yourself:
 
@@ -882,7 +882,7 @@ the last three boxes.
 
   - *If it has an entry that you didn't touch:* quit the app, and don't delete anything. Report the names of the files.
     Your backup and the history have the entry as it was.
-- [ ] `bash ~/passkmp-versions.sh passkmp-test/two.example` prints each password that the entry has had, also those from
+- [x] `bash ~/passkmp-versions.sh passkmp-test/two.example` prints each password that the entry has had, also those from
   before the rename, and says that it isn't in the store now.
 
 ### D11. Your real store: day to day
