@@ -2,6 +2,7 @@ package no.rosbach.pass
 
 import androidx.compose.ui.window.application
 import no.rosbach.pass.app.AppPaths
+import no.rosbach.pass.app.withoutMessage
 import no.rosbach.pass.card.PcscCardConnector
 import no.rosbach.pass.hotkey.createGlobalHotkey
 import no.rosbach.pass.hotkey.defaultHotkey

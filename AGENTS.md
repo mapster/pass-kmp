@@ -48,11 +48,19 @@ installed by it takes the option above from the environment, as
 - `card`: OpenPGP smartcard (YubiKey) access over `javax.smartcardio` on JVM.
 - `git`: git history and sync of a store with JGit and MINA SSHD, isolated from the user's git config. No Compose.
   JGit stays on 7.x, because JGit 8 needs Java 25 bytecode, which Android can't use.
-- `cardsim`: a software OpenPGP card simulator. Only ever used as a `test-dependencies` entry.
-- `gitsim`: a git server over SSH, in the test's process. JVM only, and only ever used as a `test-dependencies@jvm` entry.
+- `cardsim`: a software OpenPGP card simulator. Only ever used as a `test-dependencies` entry, and by `androidTestApp`
+  and `phoneServer`.
+- `gitsim`: a git server over SSH, in the test's process. JVM only, and only ever used as a `test-dependencies@jvm`
+  entry, and by `phoneServer`.
 - `app`: what the apps do, without how it looks. No Compose, AWT or `java.smartcardio`.
 - `ui`: Compose UI shared by the apps. No `card` or AWT.
-- `androidApp`, `desktopApp`: the application entry points.
+- `phone`: what the Android app does, for both Android apps. Kotlin only: the toolchain doesn't merge the manifest or
+  resources of a library, so both apps declare what is here by its full name.
+- `androidApp`, `desktopApp`: the application entry points. `androidApp` must never depend on `cardsim` or `gitsim`, not
+  through another module either.
+- `androidTestApp`: `phone` with a simulated card, and the self-tests. Its manifest, `res` and `proguard-rules.pro` are
+  those of `androidApp`: change them together. `scripts/check-manifests.py` fails otherwise, and says what may differ.
+- `phoneServer`: starts the git server of `gitsim` for the self-tests, with a store and a test key.
 - `quick`: the `passkmp` command, in Kotlin/Native for Linux. No dependencies. It finds the socket by the same rules as
   `DesktopPaths` and sends what `ipc/Commands.kt` reads, both in `desktopApp`: change them together.
 
@@ -71,6 +79,26 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
 - What needs a real YubiKey, or a person, is in `docs/manual-test-desktop.md`. The owner does it, never an agent.
 - Never use a real key or store in tests, fixtures or docs. Use test keys with
   `uid "pass-kmp test <test@example.invalid>"` and example entry names (`personal/example.com`).
+
+## The Android app
+
+- `scripts/android-selftest.sh [name…]` builds `androidTestApp`, and runs its self-tests on a virtual phone that it
+  starts and ends: all of them, or those with a name that has one of the given texts. `--list` gives the names. Set
+  `ANDROID_SDK_ROOT` to an SDK with `emulator`, `platform-tools` and a system image for x86_64.
+  `SELFTEST_VARIANT=release` tests the release build and looks into that of `androidApp`.
+  `SELFTEST_SCREENSHOTS=<directory>` gets the pictures that the tests take with `Screen.screenshot`; look at them after
+  changing a screen.
+- `scripts/android-session.sh <command…>` runs anything else with such a phone. In it, `android-selftest.sh` uses that
+  phone, which saves starting it anew. **Agents use only this phone, and only `androidTestApp` on it.** Never a real
+  phone, the owner's virtual one, or `adb kill-server`. Always `adb -s "$ANDROID_SERIAL"`. Never open Chrome or another
+  app that asks to accept terms.
+- To add a self-test, write a function of `TestPhone`, and name it in the list in `SelfTests.kt`. Each starts as after
+  the app was installed, in a process of its own. It finds things by the texts that the user sees.
+- Every activity of ours is a `ProtectedActivity`: no screenshots, and no autofill in our own fields. For Compose,
+  `importantForAutofill` alone does nothing. Nothing in the manifests is exported but the launcher activity and the
+  autofill service.
+- What nobody catches is logged by `withoutMessage()`, also on Android. Start work only in coroutines, not in threads of
+  your own, as Android logs those with the message.
 
 ## Changing a store
 

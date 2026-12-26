@@ -1,6 +1,6 @@
 package no.rosbach.pass.ipc
 
-import no.rosbach.pass.withoutMessage
+import no.rosbach.pass.app.withoutMessage
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.net.StandardProtocolFamily

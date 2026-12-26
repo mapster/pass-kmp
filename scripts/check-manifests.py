@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Checks that androidApp is what androidTestApp tests, and that it lets nobody else in.
+
+The toolchain doesn't merge the manifest or resources of a library, so both apps have their own copies. They may only
+differ in what is listed below. Nothing may be exported but the launcher activity and, once there is one, the autofill
+service. And androidApp must never get `cardsim` or `gitsim`, the simulated card and git server.
+
+With --apk, it also looks into a release build of androidApp, where the libraries have added theirs. That needs --aapt2.
+"""
+import argparse
+import re
+import subprocess
+import sys
+import xml.etree.ElementTree as ElementTree
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ANDROID = "{http://schemas.android.com/apk/res/android}"
+TOOLS = "{http://schemas.android.com/tools}"
+APPS = ("androidApp", "androidTestApp")
+
+LAUNCHER = "no.rosbach.pass.phone.MainActivity"
+AUTOFILL_PERMISSION = "android.permission.BIND_AUTOFILL_SERVICE"
+
+# The only component of ours that others may use beside the launcher activity. Not there yet.
+AUTOFILL_SERVICE = "no.rosbach.pass.phone.fill.PassAutofillService"
+
+# What only the test app has, by its name, and whether it is exported.
+ONLY_IN_TESTS = {
+    "no.rosbach.pass.test.FormActivity": False,
+    "no.rosbach.pass.test.FailingActivity": False,
+    # Task 8 of plan 5 removes this one, when both apps get the real one.
+    "no.rosbach.pass.test.CountingAutofillService": True,
+}
+
+# Attributes of <application> that may differ, and those that only the test app may have.
+MAY_DIFFER = {ANDROID + "name", ANDROID + "label"}
+MAY_BE_ADDED = {ANDROID + "usesCleartextTraffic", ANDROID + "networkSecurityConfig"}
+
+COMPONENTS = ("activity", "activity-alias", "service", "receiver", "provider")
+TEST_ONLY_MODULES = ("cardsim", "gitsim")
+
+problems = []
+
+
+def name_of(element):
+    return element.get(ANDROID + "name", "")
+
+
+def described(element):
+    """An element with all that is in it, in an order that doesn't matter."""
+    return element.tag, tuple(sorted(element.attrib.items())), tuple(sorted(map(described, element)))
+
+
+def check_component(app, element):
+    name = name_of(element)
+    if element.get(TOOLS + "node") == "remove":
+        return
+    if name.startswith(".") or "." not in name:
+        problems.append(f"{app}: {name} must have its full name")
+    exported = element.get(ANDROID + "exported")
+    if exported not in ("true", "false"):
+        problems.append(f"{app}: {name} must say whether it is exported")
+    if exported != "true" or name == LAUNCHER:
+        return
+    is_test_service = app == "androidTestApp" and ONLY_IN_TESTS.get(name)
+    if name != AUTOFILL_SERVICE and not is_test_service:
+        problems.append(f"{app}: {name} must not be exported")
+    elif element.tag != "service" or element.get(ANDROID + "permission") != AUTOFILL_PERMISSION:
+        problems.append(f"{app}: {name} must need {AUTOFILL_PERMISSION}")
+
+
+def check_manifests():
+    roots = {}
+    for app in APPS:
+        root = roots[app] = ElementTree.parse(ROOT / app / "src/AndroidManifest.xml").getroot()
+        application = root.find("application")
+        for element in application:
+            if element.tag in COMPONENTS:
+                check_component(app, element)
+        if application.get(ANDROID + "allowBackup") != "false" or not application.get(ANDROID + "dataExtractionRules"):
+            problems.append(f"{app}: it must not be in backups")
+
+    real, test = (roots[app] for app in APPS)
+    if real.findall("instrumentation"):
+        problems.append("androidApp: it must have no instrumentation")
+    for element in test.findall("instrumentation"):
+        test.remove(element)
+    if set(real.find("application").keys()) & MAY_BE_ADDED:
+        problems.append("androidApp: only the test app may have cleartext")
+    for root in (real, test):
+        for attribute in MAY_DIFFER | MAY_BE_ADDED:
+            root.find("application").attrib.pop(attribute, None)
+    application = test.find("application")
+    for element in list(application):
+        exported = element.get(ANDROID + "exported") == "true"
+        if element.tag in COMPONENTS and ONLY_IN_TESTS.get(name_of(element)) == exported:
+            application.remove(element)
+
+    def parts(root):
+        yield root.tag, tuple(sorted(root.attrib.items()))
+        yield "application", tuple(sorted(root.find("application").attrib.items()))
+        yield from (described(element) for element in root if element.tag != "application")
+        yield from (described(element) for element in root.find("application"))
+
+    in_real, in_test = set(parts(real)), set(parts(test))
+    problems.extend(f"Only in the manifest of androidApp: {part}" for part in sorted(in_real - in_test, key=str))
+    problems.extend(f"Only in the manifest of androidTestApp: {part}" for part in sorted(in_test - in_real, key=str))
+
+
+def check_files():
+    """The resources and the rules for R8 must be the same, but for the name of the app."""
+    def files(app):
+        directory = ROOT / app
+        paths = [*directory.glob("res/**/*"), *directory.glob("assets/**/*"), directory / "proguard-rules.pro"]
+        return {path.relative_to(directory): path.read_bytes() for path in paths if path.is_file()}
+
+    def without_name(content):
+        return re.sub(rb'(<string name="app_name">)[^<]*', rb"\1", content)
+
+    real, test = map(files, APPS)
+    for path in sorted(real.keys() | test.keys()):
+        if path not in real or path not in test:
+            problems.append(f"Only in {'androidTestApp' if path in test else 'androidApp'}: {path}")
+        elif without_name(real[path]) != without_name(test[path]):
+            problems.append(f"Not the same in both apps: {path}")
+
+
+def check_dependencies():
+    """That no module which androidApp is made of names one that is only for tests, but for its own tests."""
+    seen, left = set(), ["androidApp"]
+    while left:
+        module = left.pop()
+        if module in seen:
+            continue
+        seen.add(module)
+        section = ""
+        for line in (ROOT / module / "module.yaml").read_text().splitlines():
+            if match := re.match(r"([\w@-]+):", line):
+                section = match[1]
+            elif match := re.match(r"\s+- //([\w/]+)", line):
+                if section.split("@")[0] != "dependencies":
+                    continue
+                left.append(match[1])
+                if match[1] in TEST_ONLY_MODULES:
+                    problems.append(f"androidApp must not depend on {match[1]}, which {module} does")
+
+
+def check_apk(apk, aapt2):
+    tree = subprocess.run(
+        [aapt2, "dump", "xmltree", "--file", "AndroidManifest.xml", apk], check=True, capture_output=True, text=True,
+    ).stdout
+    component = None
+    exported = []
+    attributes = {}
+
+    def finish():
+        if component is None:
+            return
+        name = attributes.get("name")
+        if attributes.get("exported") == "true":
+            exported.append(name)
+            is_service = name == AUTOFILL_SERVICE and attributes.get("permission") == AUTOFILL_PERMISSION
+            if name != LAUNCHER and not is_service:
+                problems.append(f"{apk.name}: {name} must not be exported")
+
+    depth = 0
+    for line in tree.splitlines():
+        indent = len(line) - len(line.lstrip())
+        if match := re.match(r"\s*E: ([\w-]+)", line):
+            if component is None or indent <= depth:
+                finish()
+                component, attributes, depth = (match[1], {}, indent) if match[1] in COMPONENTS else (None, {}, 0)
+            # What is in a component is none itself, and its attributes aren't those of the component.
+            inside = component is not None and indent > depth
+        elif component is not None and not inside:
+            if match := re.match(r'\s*A: http://schemas.android.com/apk/res/android:(\w+)\(\w+\)="?([^"\s]*)', line):
+                attributes[match[1]] = match[2]
+    finish()
+    if LAUNCHER not in exported:
+        problems.append(f"{apk.name}: it has no launcher activity, so this can't read it: {exported}")
+
+    # R8 is told to keep the names.
+    with zipfile.ZipFile(apk) as archive:
+        code = [archive.read(name) for name in archive.namelist() if name.endswith(".dex")]
+    if not any(b"Lno/rosbach/pass/phone/PhoneApp;" in dex for dex in code):
+        problems.append(f"{apk.name}: it doesn't have the names of the classes, so this can't read it")
+    for module in TEST_ONLY_MODULES:
+        if any(f"Lno/rosbach/pass/{module}/".encode() in dex for dex in code):
+            problems.append(f"{apk.name}: it has classes of {module}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--apk", type=Path, help="a release build of androidApp")
+    parser.add_argument("--aapt2", type=Path, help="from the build-tools of the Android SDK")
+    options = parser.parse_args()
+    if options.apk and not options.aapt2:
+        parser.error("--apk needs --aapt2")
+    check_manifests()
+    check_files()
+    check_dependencies()
+    if options.apk:
+        check_apk(options.apk, options.aapt2)
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    sys.exit(1 if problems else 0)
+
+
+if __name__ == "__main__":
+    main()

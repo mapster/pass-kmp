@@ -1,19 +1,14 @@
 product: android/app
 
+# Never `cardsim` or `gitsim`, see scripts/check-manifests.py.
 dependencies:
-  - //git
-  - //ui
-  - $libs.androidx.activity.compose
-  - $compose.material3
-  - $compose.preview
-  - $compose.uiTooling
+  - //phone
 
 settings:
-  compose: enabled
   android:
     applicationId: no.rosbach.pass
     namespace: no.rosbach.pass
-    minSdk: 26 # core needs java.nio.file
+    minSdk: 33 # JGit calls InputStream.transferTo and readAllBytes
     resourcePackaging:
       # The Bouncy Castle and MINA jars repeat these, which packaging rejects as duplicates.
       excludes:

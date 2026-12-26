@@ -1,0 +1,138 @@
+package no.rosbach.pass.test
+
+import android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+import android.app.UiAutomation
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE
+import java.io.File
+
+/**
+ * What is on the screen of the phone, in all windows, and what a user can do there. Things are found by their text,
+ * which can also be their description or the hint of a field. It must be the whole text, but for upper and lower case.
+ *
+ * What is waited for must come within 15 seconds. If not, the exception says which texts were on the screen.
+ */
+class Screen(private val automation: UiAutomation, private val screenshots: File?) {
+    init {
+        automation.serviceInfo = automation.serviceInfo.apply { flags = flags or FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
+    }
+
+    /** Waits until [text] is on the screen. */
+    fun waitFor(text: String) {
+        val _ = find(text)
+    }
+
+    /** Waits for [text], and taps in its middle, once it can be used and stays where it is. */
+    fun tap(text: String) {
+        val place = waitFor("'$text' to tap") {
+            val first = placeOf(text) ?: return@waitFor null
+            Thread.sleep(PAUSE_MILLIS)
+            first.takeIf { it == placeOf(text) }
+        }
+        val start = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val now = SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(start, now, action, place.exactCenterX(), place.exactCenterY(), 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            check(automation.injectInputEvent(event, true)) { "The tap on '$text' was refused" }
+            event.recycle()
+        }
+    }
+
+    /** Types [text] with a keyboard, into the field that has the focus. Waits until one has it. */
+    fun type(text: String) {
+        val _ = waitFor("a field with the focus") { nodes().firstOrNull { it.isEditable && it.isFocused } }
+        val events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray())
+        for (event in checkNotNull(events) { "A keyboard can't type that" }) press(event)
+    }
+
+    /** Puts [text] in the field with [label] at once, as an accessibility service does. */
+    fun fill(label: String, text: String) {
+        // The label is in the field, not on it.
+        fun find() = nodes().firstOrNull { field -> field.isEditable && field.withChildren().any { it.says(label) } }
+        val done = waitFor("the field '$label'", ::find)
+            .performAction(
+                AccessibilityNodeInfo.ACTION_SET_TEXT,
+                Bundle().apply { putCharSequence(ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) },
+            )
+        check(done) { "The field '$label' takes no text" }
+    }
+
+    fun enter() = press(KeyEvent.KEYCODE_ENTER)
+
+    fun back() = press(KeyEvent.KEYCODE_BACK)
+
+    /** Waits until [text] isn't on the screen. */
+    fun isGone(text: String) = waitFor("'$text' to go away") { if (nodes().none { it.says(text) }) Unit else null }
+
+    /** The texts on the screen now, from the top window down. */
+    fun texts(): List<String> = nodes().flatMap { it.texts() }.distinct().toList()
+
+    /** For whoever develops the screens: takes one when this run is for that, see scripts/android-selftest.sh. */
+    fun screenshot(name: String) {
+        val directory = screenshots ?: return
+        Thread.sleep(SETTLING_MILLIS)
+        val picture = checkNotNull(automation.takeScreenshot()) { "There is no screenshot" }
+        directory.mkdirs()
+        File(directory, "$name.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun press(key: Int) {
+        press(KeyEvent(KeyEvent.ACTION_DOWN, key))
+        press(KeyEvent(KeyEvent.ACTION_UP, key))
+    }
+
+    private fun press(event: KeyEvent) {
+        val now = KeyEvent.changeTimeRepeat(event, SystemClock.uptimeMillis(), 0)
+        check(automation.injectInputEvent(now, true)) { "A key was refused" }
+    }
+
+    private fun find(text: String): AccessibilityNodeInfo =
+        waitFor("'$text'") { nodes().firstOrNull { it.says(text) } }
+
+    /** Where [text] can be tapped now, or null. A disabled button isn't, nor what is out of sight. */
+    private fun placeOf(text: String): Rect? {
+        val node = nodes().firstOrNull { it.says(text) && it.isVisibleToUser && it.isEnabled } ?: return null
+        return Rect().also(node::getBoundsInScreen).takeUnless { it.isEmpty }
+    }
+
+    private fun <T : Any> waitFor(what: String, look: () -> T?): T {
+        val end = SystemClock.uptimeMillis() + WAITING_MILLIS
+        while (true) {
+            look()?.let { return it }
+            if (SystemClock.uptimeMillis() > end) error("Waited in vain for $what. On the screen: ${texts()}")
+            Thread.sleep(PAUSE_MILLIS)
+        }
+    }
+
+    /** Anew each time: what Android remembers of them may be older than the screen. */
+    private fun nodes(): Sequence<AccessibilityNodeInfo> {
+        val _ = automation.clearCache()
+        return automation.windows.asSequence().mapNotNull { it.root }.flatMap { it.withChildren() }
+    }
+
+    /** Those that change or go while this looks are left out. */
+    private fun AccessibilityNodeInfo.withChildren(): Sequence<AccessibilityNodeInfo> = sequence {
+        yield(this@withChildren)
+        for (i in 0..<childCount) getChild(i)?.let { yieldAll(it.withChildren()) }
+    }
+
+    private fun AccessibilityNodeInfo.texts(): List<String> =
+        listOfNotNull(text, contentDescription, hintText).map { it.toString() }.filter { it.isNotBlank() }
+
+    private fun AccessibilityNodeInfo.says(wanted: String): Boolean =
+        texts().any { it.equals(wanted, ignoreCase = true) }
+
+    private companion object {
+        /** For what moves or fades in. */
+        const val SETTLING_MILLIS = 700L
+    }
+}

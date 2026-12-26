@@ -1,0 +1,21 @@
+# What the Android app does, for `androidApp` and `androidTestApp`. The toolchain doesn't merge the manifest or the
+# resources of a library, so this has only Kotlin, and both apps declare what is here by its full name.
+product:
+  type: kmp/lib
+  platforms: [android]
+
+dependencies:
+  - //app: exported
+  - //ui
+  - $libs.androidx.activity.compose
+  - $libs.bouncycastle.prov
+  - $libs.sshd.core
+  - $compose.foundation
+
+settings:
+  compose: enabled
+  android:
+    namespace: no.rosbach.pass.phone
+    minSdk: 33
+  kotlin:
+    freeCompilerArgs: [-Xreturn-value-checker=full]

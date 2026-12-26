@@ -4,7 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import no.rosbach.pass.Os
 import no.rosbach.pass.app.Hotkey
-import no.rosbach.pass.withoutMessage
+import no.rosbach.pass.app.withoutMessage
 import org.slf4j.LoggerFactory
 
 /** A key that the app is told about whatever program has the focus. It can be called from any thread. */

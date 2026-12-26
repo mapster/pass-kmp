@@ -1,0 +1,13 @@
+# The git server for the self-tests on a virtual phone, which scripts/android-selftest.sh starts. It is an app, since
+# the toolchain runs nothing else.
+product: jvm/app
+
+dependencies:
+  - //crypto
+  - //gitsim
+  - //cardsim
+  - $libs.bouncycastle.pgp # what a test key is
+
+settings:
+  jvm:
+    mainClass: no.rosbach.pass.phoneserver.PhoneServerKt

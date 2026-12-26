@@ -1,0 +1,19 @@
+# The app with a simulated card, and the self-tests that scripts/android-selftest.sh runs on a virtual phone.
+product: android/app
+
+dependencies:
+  - //phone
+  - //cardsim
+
+settings:
+  android:
+    applicationId: no.rosbach.pass.test
+    namespace: no.rosbach.pass.test
+    minSdk: 33 # as androidApp
+    resourcePackaging:
+      # As androidApp.
+      excludes:
+        - META-INF/DEPENDENCIES
+        - META-INF/LICENSE.md
+        - META-INF/NOTICE.md
+        - META-INF/versions/9/OSGI-INF/MANIFEST.MF

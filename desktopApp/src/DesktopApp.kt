@@ -52,8 +52,7 @@ import no.rosbach.pass.app.Hotkey
 import no.rosbach.pass.app.HotkeyAnswer
 import no.rosbach.pass.app.HotkeyStatus
 import no.rosbach.pass.app.PassApp
-import no.rosbach.pass.app.UsageFile
-import no.rosbach.pass.app.browse.Browser
+import no.rosbach.pass.app.StoreModels
 import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.copy.EntryCopier
@@ -62,6 +61,7 @@ import no.rosbach.pass.app.hotkey
 import no.rosbach.pass.app.quick.QuickCopy
 import no.rosbach.pass.app.quick.QuickSearch
 import no.rosbach.pass.app.text.message
+import no.rosbach.pass.app.withoutMessage
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.hotkey.GlobalHotkey
 import no.rosbach.pass.ipc.Command
@@ -389,17 +389,15 @@ class DesktopApp(
     }
 
     private suspend fun makeModels(ready: AppState.Ready, secrets: SecretClipboard) {
-        val usage = withContext(Dispatchers.IO) { UsageFile(app.paths) }
-        val copier = EntryCopier(ready.store, app.card, secrets, usage, scope).also { copier = it }
-        val browser = Browser(ready.store, ready.sync, copier, app.card, scope)
-        val main = MainModel(ready.store, ready.sync, browser, copier, app.settings, app.card, secrets, scope)
-            .also { this.main = it }
-        val search = QuickSearch(ready.store, ready.sync, copier, app.card, usage, app.settings, scope)
+        val models = StoreModels.create(ready, app, secrets, scope)
+        val copier = models.copier.also { copier = it }
+        val main = models.main.also { this.main = it }
+        val search = QuickSearch(ready.store, ready.sync, copier, app.card, models.usage, app.settings, scope)
         val handOver = if (copiesNeedFocus) HandOver(secrets, clipboard, ui) else null
         popup = Popup(search, handOver, ui) { tellCopied(it.copied, it.mayBeOld) }
         val copies = MainCopies(main, handOver) { tellCopied(it) }.also { mainCopies = it }
         // At once, or a copy could be missed.
-        ui.launch(start = CoroutineStart.UNDISPATCHED) { browser.copied.collect(copies::onCopied) }
+        ui.launch(start = CoroutineStart.UNDISPATCHED) { main.browser.copied.collect(copies::onCopied) }
         ui.launch(start = CoroutineStart.UNDISPATCHED) { main.draftCopied.collect(copies::onCopied) }
     }
 

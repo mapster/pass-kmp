@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<!-- The manifest of androidTestApp must say the same, see scripts/check-manifests.py. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET"/>
 
     <application
-            android:allowBackup="true"
+            android:name="no.rosbach.pass.RealApplication"
+            android:allowBackup="false"
+            android:dataExtractionRules="@xml/data_extraction_rules"
             android:icon="@mipmap/ic_launcher"
             android:label="@string/app_name"
             android:roundIcon="@mipmap/ic_launcher_round"
@@ -10,13 +15,18 @@
             android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
                 android:exported="true"
-                android:name=".MainActivity">
+                android:name="no.rosbach.pass.phone.MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
 
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+
+        <!-- Libraries bring these, exported. -->
+        <activity android:name="androidx.compose.ui.tooling.PreviewActivity" tools:node="remove"/>
+        <activity android:name="org.jetbrains.androidx.compose.ui.tooling.PreviewActivity" tools:node="remove"/>
+        <receiver android:name="androidx.profileinstaller.ProfileInstallReceiver" tools:node="remove"/>
     </application>
 
 </manifest>
