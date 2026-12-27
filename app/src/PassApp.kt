@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.setup.Setup
+import no.rosbach.pass.app.store.LocalNetwork
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
 import no.rosbach.pass.core.errors.StartError
@@ -28,7 +29,7 @@ import kotlin.time.TimeSource
 /**
  * The running app. Only one may exist for the same [paths]. It starts in the background, in a child of [scope], and
  * [state] says how that goes. [phone] is null on a computer. The PIN's limit also goes by the
- * [timeSource], see [CardAccess].
+ * [timeSource], see [CardAccess]. [network] is null where nobody keeps the app from the local network.
  */
 class PassApp(
     val paths: AppPaths,
@@ -37,6 +38,7 @@ class PassApp(
     private val clock: Clock = Clock.System,
     phone: PhoneRules? = null,
     timeSource: TimeSource = TimeSource.Monotonic,
+    private val network: LocalNetwork? = null,
 ) : AutoCloseable {
     private val starting = scope.child()
 
@@ -75,13 +77,13 @@ class PassApp(
         cardSettings.value = file.current.value
         cardScope.launch { file.current.collect { cardSettings.value = it } }
 
-        val setup = Setup.resume(paths, file, card, knownHosts, onDone = { openStore(file) })
+        val setup = Setup.resume(paths, file, card, knownHosts, network, onDone = { openStore(file) })
             .ifError { return show(AppState.Broken(it)) }
         if (setup == null) openStore(file) else show(AppState.SettingUp(setup))
     }
 
     private suspend fun openStore(settings: SettingsFile) {
-        val store = StoreSession.open(paths, settings, card, knownHosts, clock)
+        val store = StoreSession.open(paths, settings, card, knownHosts, clock, network)
             .ifError { return show(AppState.Broken(it)) }
         show(AppState.Ready(store, StoreSync(store, card, settings, knownHosts)))
     }

@@ -326,6 +326,7 @@ class StoreSession private constructor(
          *
          * [knownHosts] is the one instance for [AppPaths.knownHosts] in the app. The card's SSH key is taken from
          * [settings] each time a sync connects, so it can be changed, and a sync without a valid one is `GitIoFailure`.
+         * With a [network], a sync that [may ask][syncMayPrompt] asks for that too, if the server is at home.
          */
         suspend fun open(
             paths: AppPaths,
@@ -333,13 +334,16 @@ class StoreSession private constructor(
             card: CardAccess,
             knownHosts: KnownHosts,
             clock: Clock = Clock.System,
+            network: LocalNetwork? = null,
         ): Outcome<StoreSession, StoreIoFailure> =
             // Not cancellable, or a repository could be left open without anyone having been given it.
             withContext(NonCancellable) {
                 withContext(Dispatchers.IO) {
                     val store = PasswordStore(paths.store)
                     val credentials = CardCredentials(settings, card.session)
-                    val access = GitAccess(credentials, knownHosts)
+                    val access = GitAccess(credentials, knownHosts) { remote ->
+                        network?.permit(remote, mayAsk = credentials.mayPrompt) ?: Unit.ok()
+                    }
                     val opened = GitStoreRepository.open(
                         paths.store, committer(store, settings.current.value), access,
                     )

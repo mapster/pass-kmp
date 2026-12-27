@@ -82,7 +82,7 @@ sealed interface ChooseCardError : UseCardError, SetupError
 /**
  * Future: typealias RemoteError =
  *     RemoteUnreachable | UnknownHostKey | HostKeyChanged | AuthenticationRejected | AuthenticationTimedOut |
- *     RemoteRejected | GitIoFailure | CardFailure
+ *     RemoteRejected | LocalNetworkBlocked | GitIoFailure | CardFailure
  */
 sealed interface RemoteError : CloneError, SyncError
 
@@ -244,6 +244,9 @@ data class GitIoFailure(val operation: String, val detail: String) :
 
 /** No SSH connection to [host] could be made, or it was lost or went silent. */
 data class RemoteUnreachable(val host: String) : RemoteError
+
+/** The host is on the local network, which the user doesn't let the app reach. Nothing was tried. */
+data object LocalNetworkBlocked : RemoteError
 
 /**
  * [host] presented a key that hasn't been seen before. Nothing was signed. The user compares the [fingerprint], and

@@ -223,7 +223,8 @@ class AppScreenTest {
     @Test
     fun `on a phone, the setup asks for the key, and back stops that`() {
         val server = serve()
-        val key = ManualTap()
+        // As slow as a real one, or it would come and go within one frame.
+        val key = ManualTap().apply { afterCommand = { Thread.sleep(20) } }
         reader = key
         val phone = Phone()
         runPhoneTest(phone) {
@@ -243,6 +244,8 @@ class AppScreenTest {
             await { step is SetupStep.Remote }
             key.remove()
             val url = "ssh://git@127.0.0.1:${server.remote.port}/srv/it's%20a%20store.git"
+            // What is under the request for the key can't be used until that is gone.
+            await { onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
             onNode(hasSetTextAction()).performTextReplacement(url)
             click("Clone")
             await { step is SetupStep.HostKey }
@@ -266,7 +269,7 @@ class AppScreenTest {
             awaitText(HOLD)
             key.hold(simulated)
             await { step is SetupStep.TrustKeys }
-            assertTrue(phone.vibrations.isNotEmpty())
+            await { phone.vibrations.isNotEmpty() }
             click("Trust these keys")
             await { app.state.value is AppState.Ready }
             awaitText("Details")

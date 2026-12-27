@@ -40,6 +40,7 @@ import no.rosbach.pass.core.errors.ImportKeyError
 import no.rosbach.pass.core.errors.IntegrityCheckFailed
 import no.rosbach.pass.core.errors.InvalidEntryName
 import no.rosbach.pass.core.errors.KeyChanged
+import no.rosbach.pass.core.errors.LocalNetworkBlocked
 import no.rosbach.pass.core.errors.MalformedCardData
 import no.rosbach.pass.core.errors.MalformedMessage
 import no.rosbach.pass.core.errors.MoveEntryError
@@ -255,6 +256,8 @@ fun RemoteError.message(): String = when (this) {
     is RemoteRejected ->
         if (detail.isBlank()) "The server refused the request."
         else "The server refused the request: ${detail.forDisplay().withFullStop()}"
+    LocalNetworkBlocked ->
+        "Android doesn't let this app reach your local network. Allow \"Nearby devices\" in the settings."
 }
 
 fun CloneError.message(): String = when (this) {

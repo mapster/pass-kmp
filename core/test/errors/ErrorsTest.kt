@@ -258,6 +258,7 @@ class ErrorsTest {
         is AuthenticationRejected -> "AuthenticationRejected"
         is AuthenticationTimedOut -> "AuthenticationTimedOut"
         is RemoteRejected -> "RemoteRejected"
+        LocalNetworkBlocked -> "LocalNetworkBlocked"
         is GitIoFailure -> "GitIoFailure"
         is CardUnavailable -> "CardUnavailable"
         is CardStatusError -> "CardStatusError"
@@ -279,6 +280,7 @@ class ErrorsTest {
             AuthenticationRejected("example.com"),
             AuthenticationTimedOut("example.com"),
             RemoteRejected("detail"),
+            LocalNetworkBlocked,
             GitIoFailure("read", "detail"),
             CardUnavailable(CardUnavailableReason.NO_CARD),
             CardStatusError(0x6982),
@@ -300,6 +302,7 @@ class ErrorsTest {
         is AuthenticationRejected -> "AuthenticationRejected"
         is AuthenticationTimedOut -> "AuthenticationTimedOut"
         is RemoteRejected -> "RemoteRejected"
+        LocalNetworkBlocked -> "LocalNetworkBlocked"
         is GitIoFailure -> "GitIoFailure"
         is CardUnavailable -> "CardUnavailable"
         is CardStatusError -> "CardStatusError"
@@ -324,6 +327,7 @@ class ErrorsTest {
             AuthenticationRejected("example.com"),
             AuthenticationTimedOut("example.com"),
             RemoteRejected("detail"),
+            LocalNetworkBlocked,
             GitIoFailure("read", "detail"),
             CardUnavailable(CardUnavailableReason.NO_CARD),
             CardStatusError(0x6982),
@@ -380,6 +384,7 @@ class ErrorsTest {
         is AuthenticationRejected -> "AuthenticationRejected"
         is AuthenticationTimedOut -> "AuthenticationTimedOut"
         is RemoteRejected -> "RemoteRejected"
+        LocalNetworkBlocked -> "LocalNetworkBlocked"
         is GitIoFailure -> "GitIoFailure"
         is CardUnavailable -> "CardUnavailable"
         is CardStatusError -> "CardStatusError"
@@ -404,6 +409,7 @@ class ErrorsTest {
             AuthenticationRejected("example.com"),
             AuthenticationTimedOut("example.com"),
             RemoteRejected("detail"),
+            LocalNetworkBlocked,
             GitIoFailure("read", "detail"),
             CardUnavailable(CardUnavailableReason.NO_CARD),
             CardStatusError(0x6982),
@@ -428,6 +434,7 @@ class ErrorsTest {
         is AuthenticationRejected -> "AuthenticationRejected"
         is AuthenticationTimedOut -> "AuthenticationTimedOut"
         is RemoteRejected -> "RemoteRejected"
+        LocalNetworkBlocked -> "LocalNetworkBlocked"
         is GitIoFailure -> "GitIoFailure"
         is CardUnavailable -> "CardUnavailable"
         is CardStatusError -> "CardStatusError"
@@ -455,6 +462,7 @@ class ErrorsTest {
             AuthenticationRejected("example.com"),
             AuthenticationTimedOut("example.com"),
             RemoteRejected("detail"),
+            LocalNetworkBlocked,
             GitIoFailure("read", "detail"),
             CardUnavailable(CardUnavailableReason.NO_CARD),
             CardStatusError(0x6982),
@@ -482,6 +490,7 @@ class ErrorsTest {
         is AuthenticationRejected -> "AuthenticationRejected"
         is AuthenticationTimedOut -> "AuthenticationTimedOut"
         is RemoteRejected -> "RemoteRejected"
+        LocalNetworkBlocked -> "LocalNetworkBlocked"
         is GitIoFailure -> "GitIoFailure"
         is CardUnavailable -> "CardUnavailable"
         is CardStatusError -> "CardStatusError"
@@ -513,6 +522,7 @@ class ErrorsTest {
             AuthenticationRejected("example.com"),
             AuthenticationTimedOut("example.com"),
             RemoteRejected("detail"),
+            LocalNetworkBlocked,
             GitIoFailure("read", "detail"),
             CardUnavailable(CardUnavailableReason.NO_CARD),
             CardStatusError(0x6982),

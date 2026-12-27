@@ -61,7 +61,11 @@ class SettableClock : Clock {
  * remembered from the start, and entered whenever it is asked for, which [prompts] counts. With a [phone], the card is
  * held to that at first, and [reader] isn't used.
  */
-class ClonedStore(private val directory: Path, private val phone: ManualTap? = null) : AutoCloseable {
+class ClonedStore(
+    private val directory: Path,
+    private val phone: ManualTap? = null,
+    private val network: LocalNetwork? = null,
+) : AutoCloseable {
     val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     val clock = SettableClock()
     val paths = AppPaths(directory)
@@ -119,7 +123,7 @@ class ClonedStore(private val directory: Path, private val phone: ManualTap? = n
     }
 
     private suspend fun open() {
-        store = StoreSession.open(paths, settings, card, knownHosts, clock).throwIfError()
+        store = StoreSession.open(paths, settings, card, knownHosts, clock, network).throwIfError()
         sync = StoreSync(store, card, settings, knownHosts)
     }
 

@@ -64,6 +64,7 @@ class KeyQuestionTest {
         vararg files: Pair<String, ByteArray>,
         recipients: List<String> = listOf(SPEC),
         chooseFile: (suspend () -> Path?)? = { chosen },
+        discardFile: (suspend (Path) -> Unit)? = null,
     ) {
         fixture = PopupFixture(directory.resolve("app"))
         fixture.start(listOf("personal/mail"))
@@ -72,7 +73,9 @@ class KeyQuestionTest {
         refresh()
         setContent {
             AppTheme {
-                Box(Modifier.size(720.dp, 480.dp)) { MainScreen(fixture.main, chooseFile = chooseFile) {} }
+                Box(Modifier.size(720.dp, 480.dp)) {
+                    MainScreen(fixture.main, chooseFile = chooseFile, discardFile = discardFile) {}
+                }
             }
         }
         waitForIdle()
@@ -257,6 +260,31 @@ class KeyQuestionTest {
             await { hiding.isCompleted && isShown("The key is trusted now, but") }
             assertFalse(isShown(READABLE))
             assertEquals(setOf(alice.recipient), trusted)
+        }
+    }
+
+    @Test
+    fun `a copy of a file is discarded once it has been read, and only told by its name`() {
+        runComposeUiTest {
+            val discarded = mutableListOf<Path>()
+            show(discardFile = { file -> discarded.add(file) })
+            chosen = file(alice.secretArmored())
+            click("Import key…")
+            await { isShown("chosen.asc can't be used") }
+            assertFalse(isShown("$directory"))
+            assertEquals(listOf(chosen), discarded.toList())
+
+            chosen = file(alice.publicArmored())
+            click("Import key…")
+            await { isShown(READABLE) }
+            assertEquals(2, discarded.size)
+
+            // Choosing none leaves nothing to discard.
+            click("Cancel")
+            chosen = null
+            click("Import another key…")
+            waitForIdle()
+            assertEquals(2, discarded.size)
         }
     }
 

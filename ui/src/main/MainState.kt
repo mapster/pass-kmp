@@ -332,6 +332,7 @@ internal fun rememberMainState(
     isQuitWanted: Boolean,
     onStay: () -> Unit,
     chooseFile: (suspend () -> Path?)?,
+    discardFile: (suspend (Path) -> Unit)?,
     onQuit: () -> Unit,
 ): MainState {
     val scope = rememberCoroutineScope()
@@ -343,7 +344,9 @@ internal fun rememberMainState(
     val changing = model.browser.changing.collectAsState()
     val place = rememberSaveable(model, saver = MainPlace.PlaceSaver(model.browser)) { MainPlace() }
     val state = remember(model, canChoose) {
-        val keys = KeyActions(model, scope, if (canChoose) suspend { currentChooseFile?.invoke() } else null)
+        val keys = KeyActions(
+            model, scope, if (canChoose) suspend { currentChooseFile?.invoke() } else null, discardFile,
+        )
         MainState(model, keys, place, draft, entries, changing, onStay = { currentOnStay() })
     }
     LaunchedEffect(state) {

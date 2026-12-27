@@ -4,6 +4,8 @@
 
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.NFC"/>
+    <!-- For a git server at home. It is only asked for when the user has one. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK"/>
     <!-- To stay alive while the PIN is remembered, and to show that it is. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
@@ -22,9 +24,12 @@
             android:roundIcon="@mipmap/ic_launcher_round"
             android:supportsRtl="true"
             android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <!-- What is typed stays when the phone is turned, or a keyboard is connected. -->
         <activity
+                android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden"
                 android:exported="true"
-                android:name="no.rosbach.pass.phone.MainActivity">
+                android:name="no.rosbach.pass.phone.MainActivity"
+                android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
 

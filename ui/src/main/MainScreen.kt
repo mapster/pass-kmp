@@ -69,7 +69,7 @@ import kotlin.time.Duration.Companion.seconds
  * question, the form and the others.
  *
  * For [waitingCopy], see `AppScreen`. [onQuit] ends the app. While [isQuitWanted], it is called if there is no changed
- * draft, or when the user has discarded that. Otherwise [onStay] is. For [chooseFile], [hotkey] and
+ * draft, or when the user has discarded that. Otherwise [onStay] is. For [chooseFile], [discardFile], [hotkey] and
  * [startAtLogin], see `AppScreen`.
  */
 @Composable
@@ -79,11 +79,12 @@ internal fun MainScreen(
     isQuitWanted: Boolean = false,
     onStay: () -> Unit = {},
     chooseFile: (suspend () -> Path?)? = null,
+    discardFile: (suspend (Path) -> Unit)? = null,
     hotkey: HotkeyStatus? = null,
     startAtLogin: StartAtLogin? = null,
     onQuit: () -> Unit,
 ) {
-    val state = rememberMainState(model, isQuitWanted, onStay, chooseFile, onQuit)
+    val state = rememberMainState(model, isQuitWanted, onStay, chooseFile, discardFile, onQuit)
     val device = LocalDevice.current
     val scope = rememberCoroutineScope()
     val keyboard = PinKeyboard(model.settings.collectAsState().value.pinKeyboard) { isChosen ->

@@ -13,6 +13,7 @@ import no.rosbach.pass.core.errors.AuthenticationRejected
 import no.rosbach.pass.core.errors.AuthenticationTimedOut
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.HostKeyChanged
+import no.rosbach.pass.core.errors.LocalNetworkBlocked
 import no.rosbach.pass.core.errors.RemoteError
 import no.rosbach.pass.core.errors.RemoteRejected
 import no.rosbach.pass.core.errors.RemoteUnreachable
@@ -90,11 +91,15 @@ data class SshTimeouts(
     val idle: Duration = 30.seconds,
 )
 
-/** What is needed to reach a remote. */
+/**
+ * What is needed to reach a remote. [permit] is asked before each connection, and its error ends that before anything is
+ * tried. It may take as long as the user does.
+ */
 class GitAccess(
     val credentials: GitCredentialProvider,
     val knownHosts: KnownHosts,
     val timeouts: SshTimeouts = SshTimeouts(),
+    val permit: suspend (RemoteUrl) -> Outcome<Unit, LocalNetworkBlocked> = { Unit.ok() },
 )
 
 /**
@@ -115,6 +120,7 @@ internal suspend fun <T> withSshConnection(
 ): Outcome<T, RemoteError> {
     GitEnvironment.install()
     val signers = access.credentials.sshSigners(remote).ifError { return it.err() }
+    access.permit(remote).ifError { return it.err() }
     return withContext(Dispatchers.IO) {
         val connection = SshConnection(remote, access, signers, coroutineContext.job)
         // Undispatched, so that it is in place even when the caller is cancelled right now.

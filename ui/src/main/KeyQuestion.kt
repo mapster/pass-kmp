@@ -10,12 +10,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.store.UntrustedKey
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
 import no.rosbach.pass.app.text.note
+import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.core.errors.ImportKeyError
 import no.rosbach.pass.core.errors.KeyChanged
 import no.rosbach.pass.core.errors.TrustKeyError
@@ -27,16 +30,18 @@ import no.rosbach.pass.ui.components.PlainText
 import no.rosbach.pass.ui.components.Question
 import no.rosbach.pass.ui.components.onEnter
 import java.nio.file.Path
+import kotlin.io.path.name
 
 /**
  * What the user does about a key that a warning is about. Importing one leads to the question whether to trust it, and
- * only the answer to that trusts it. [chooseFile] is null where there is no way to choose one. It is all used on the UI
- * thread, as is [scope].
+ * only the answer to that trusts it. [chooseFile] is null where there is no way to choose one. With [discardFile], it
+ * gives a copy, which goes there afterwards. It is all used on the UI thread, as is [scope].
  */
 internal class KeyActions(
     private val model: MainModel,
     private val scope: CoroutineScope,
     private val chooseFile: (suspend () -> Path?)?,
+    private val discardFile: (suspend (Path) -> Unit)? = null,
 ) {
     /** The key as it was when the user was asked, whatever a sync finds since. It is checked at the yes. */
     var asked: UntrustedKey? by mutableStateOf(null)
@@ -69,8 +74,16 @@ internal class KeyActions(
     fun import(recipient: String) = whileBusy {
         dismiss()
         val file = chooseFile?.invoke() ?: return@whileBusy
-        val imported = model.importKey(file, recipient).ifError {
-            importError = it
+        val outcome = try {
+            model.importKey(file, recipient)
+        } finally {
+            // Also when the screen has gone meanwhile.
+            if (discardFile != null) withContext(NonCancellable) { discardFile(file) }
+        }
+        val imported = outcome.ifError {
+            // Where a copy was tells the user nothing.
+            val isCopy = discardFile != null && it is AppFileUnusable && it.file == file.toString()
+            importError = if (isCopy) it.copy(file = file.name) else it
             return@whileBusy
         }
         note = imported.note(recipient)

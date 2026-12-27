@@ -15,11 +15,11 @@ import no.rosbach.pass.app.text.NFC_OFF
 
 /** For a phone that waits for the card, but can't hear of one over NFC. */
 @Composable
-fun NfcOffNotice(onOpenSettings: () -> Unit) = Surface(
+fun NfcOffNotice(modifier: Modifier = Modifier, onOpenSettings: () -> Unit) = Surface(
     modifier = Modifier.fillMaxWidth(),
     color = MaterialTheme.colorScheme.surfaceContainerHigh,
 ) {
-    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         PlainText(NFC_OFF)
         OutlinedButton(onOpenSettings) { Text("NFC settings") }
     }

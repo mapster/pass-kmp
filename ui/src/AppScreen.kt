@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -61,7 +62,8 @@ sealed interface StartAtLogin {
  * draft. The user is asked here, and either [onQuit] or [onStay] is called.
  *
  * [chooseFile] has the user choose a file with a key, and gives null when they don't. Without it, keys can't be
- * imported.
+ * imported. With [discardFile], what it gives is a copy, and goes there once it isn't needed any more. That one is only
+ * looked at when the store is opened.
  *
  * [hotkey] is null on Linux, where the settings show how to bind a key in Sway instead. [startAtLogin] is null when the
  * app can't do that, and then the settings don't mention it.
@@ -77,6 +79,7 @@ fun AppScreen(
     isQuitWanted: Boolean = false,
     onStay: () -> Unit = {},
     chooseFile: (suspend () -> Path?)? = null,
+    discardFile: (suspend (Path) -> Unit)? = null,
     hotkey: HotkeyStatus? = null,
     startAtLogin: StartAtLogin? = null,
     onQuit: () -> Unit,
@@ -86,7 +89,9 @@ fun AppScreen(
         is AppState.SettingUp -> if (clipboard == null) Starting() else SetupScreen(app.setup, card, clipboard, scope)
         is AppState.Ready ->
             if (main == null) Starting()
-            else MainScreen(main, waitingCopy, isQuitWanted, onStay, chooseFile, hotkey, startAtLogin, onQuit)
+            else MainScreen(
+                main, waitingCopy, isQuitWanted, onStay, chooseFile, discardFile, hotkey, startAtLogin, onQuit,
+            )
         is AppState.Broken -> Centered {
             ErrorText(app.error.message())
             OutlinedButton(onQuit) { Text("Quit") }
@@ -98,7 +103,10 @@ fun AppScreen(
 private fun Starting() = Centered { PlainText("Starting…") }
 
 @Composable
-private fun Centered(content: @Composable () -> Unit) = Box(Modifier.fillMaxSize(), Alignment.Center) {
+private fun Centered(content: @Composable () -> Unit) = Box(
+    modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+    contentAlignment = Alignment.Center,
+) {
     Column(
         modifier = Modifier.padding(24.dp).widthIn(max = 560.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

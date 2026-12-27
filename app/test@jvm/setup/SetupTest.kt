@@ -20,6 +20,8 @@ import no.rosbach.pass.app.setup.SetupStep.Card
 import no.rosbach.pass.app.setup.SetupStep.HostKey
 import no.rosbach.pass.app.setup.SetupStep.Remote
 import no.rosbach.pass.app.setup.SetupStep.TrustKeys
+import no.rosbach.pass.app.store.FakePermission
+import no.rosbach.pass.app.store.LocalNetwork
 import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKey
@@ -32,6 +34,7 @@ import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.HostKeyChanged
+import no.rosbach.pass.core.errors.LocalNetworkBlocked
 import no.rosbach.pass.core.errors.NoGpgId
 import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.errors.RecipientNotFound
@@ -65,6 +68,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import java.net.InetAddress
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -113,6 +117,7 @@ class SetupTest {
     @Volatile
     private var onPrompt: (PinPrompt) -> Unit = { it.submit(Pin("123456".toCharArray())) }
 
+    private var network: LocalNetwork? = null
     private lateinit var app: PassApp
     private val open = mutableListOf<AutoCloseable>()
 
@@ -143,7 +148,7 @@ class SetupTest {
             onCardUse()
             reader.open()
         }
-        app = PassApp(paths, connector, scope)
+        app = PassApp(paths, connector, scope, network = network)
         val _ = app.card.let { card ->
             scope.launch {
                 card.prompt.collect { prompt ->
@@ -161,6 +166,26 @@ class SetupTest {
         app.close()
         return start()
     }
+
+    @Test
+    fun `cloning from a server at home asks to use the local network first, and says when that is refused`() =
+        runBlocking<Unit> {
+            serve(*files(testKey))
+            val permission = FakePermission()
+            network = LocalNetwork(permission) { listOf(InetAddress.getByName("192.168.1.2")) }
+            chooseCard()
+            setup.clone(url)
+            assertEquals(LocalNetworkBlocked, step<Remote>().error)
+            assertEquals(1, permission.asked)
+            assertEquals(0, prompts.get())
+
+            permission.answer = true
+            setup.clone(url)
+            step<HostKey>()
+            setup.trustHost()
+            step<TrustKeys>()
+            assertEquals(2, permission.asked)
+        }
 
     private val setup get() = assertIs<AppState.SettingUp>(app.state.value).setup
 

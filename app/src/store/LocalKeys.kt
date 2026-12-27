@@ -141,9 +141,11 @@ class LocalKeys(paths: AppPaths) {
         AppFileUnusable(file.toString(), listOfNotNull(e::class.simpleName, e.message).joinToString(": ")).err()
     }
 
-    private companion object {
-        const val SUFFIX = ".asc"
-        const val NO_FILE = "it isn't a file that is there"
+    internal companion object {
+        private const val SUFFIX = ".asc"
+        private const val NO_FILE = "it isn't a file that is there"
+
+        /** In bytes, of a file that the user chooses. */
         const val MAX_SIZE = 1024 * 1024
     }
 }

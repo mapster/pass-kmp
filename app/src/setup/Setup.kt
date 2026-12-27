@@ -10,6 +10,7 @@ import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.store.CardCredentials
+import no.rosbach.pass.app.store.LocalNetwork
 import no.rosbach.pass.app.store.asGitIoFailure
 import no.rosbach.pass.app.store.chooseCard
 import no.rosbach.pass.core.Outcome
@@ -90,6 +91,7 @@ class Setup private constructor(private val context: Context) {
         val settings: SettingsFile,
         val card: CardAccess,
         val knownHosts: KnownHosts,
+        val network: LocalNetwork?,
         val onDone: suspend () -> Unit,
     )
 
@@ -121,7 +123,9 @@ class Setup private constructor(private val context: Context) {
 
     private val store = PasswordStore(context.paths.store)
     private val credentials = CardCredentials(context.settings, context.card.session)
-    private val access = GitAccess(credentials, context.knownHosts)
+    private val access = GitAccess(credentials, context.knownHosts) { remote ->
+        context.network?.permit(remote, mayAsk = true) ?: Unit.ok()
+    }
 
     /**
      * From [SetupStep.Card], or from [SetupStep.Remote] to use another card than before: chooses the connected card.
@@ -142,7 +146,8 @@ class Setup private constructor(private val context: Context) {
 
     /**
      * From [SetupStep.Remote]: clones the store at [url], which asks for the PIN through [CardAccess.prompt]. When the
-     * host isn't known, nothing is cloned, and the next step is [SetupStep.HostKey].
+     * host isn't known, nothing is cloned, and the next step is [SetupStep.HostKey]. When the host is on the local
+     * network, the user may be asked to let the app reach that first.
      */
     suspend fun clone(url: String) = work<SetupStep.Remote> { from ->
         val remote = RemoteUrl.parse(url).ifError { return@work from.copy(error = it) }
@@ -390,9 +395,10 @@ class Setup private constructor(private val context: Context) {
             settings: SettingsFile,
             card: CardAccess,
             knownHosts: KnownHosts,
+            network: LocalNetwork? = null,
             onDone: suspend () -> Unit,
         ): Outcome<Setup?, StoreIoFailure> {
-            val setup = Setup(Context(paths, settings, card, knownHosts, onDone))
+            val setup = Setup(Context(paths, settings, card, knownHosts, network, onDone))
             val first = withContext(Dispatchers.IO) { setup.nextStep() }.ifError { return it.err() }
                 ?: return null.ok()
             setup.mutableStep.value = first

@@ -12,6 +12,7 @@ import no.rosbach.pass.core.errors.CardIoError
 import no.rosbach.pass.core.errors.FilesChangedOutside
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.HostKeyChanged
+import no.rosbach.pass.core.errors.LocalNetworkBlocked
 import no.rosbach.pass.core.errors.NoMatchingKey
 import no.rosbach.pass.core.errors.PinBlocked
 import no.rosbach.pass.core.errors.PinEntryCancelled
@@ -46,6 +47,7 @@ val SyncError.needsUser: Boolean
         -> true
         // What passes, or what the user was told when it happened.
         is RemoteUnreachable, is AuthenticationTimedOut, is RemoteRejected, is GitIoFailure, is UnrepresentableNames,
+        LocalNetworkBlocked,
         is CardIoError, is WrongPin, PinBlocked, PinTooLong, PinKdfUnsupported, PinEntryCancelled,
         -> false
     }

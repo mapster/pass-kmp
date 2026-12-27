@@ -40,6 +40,8 @@ import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.isPinHidden
 import no.rosbach.pass.app.keepAlive
 import no.rosbach.pass.app.notices.Notices
+import no.rosbach.pass.app.store.CopiedKeys
+import no.rosbach.pass.app.store.LocalNetwork
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.phone.card.KeyListener
@@ -76,11 +78,25 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
         onFailure = { e -> logFailure("The app can't stay in the background", e) },
     )
 
+    internal val localNetwork = LocalNetworkQuestion(context)
+
     val app: PassApp = PassApp(
         AppPaths(context.noBackupFilesDir.toPath().resolve("passkmp")), connector, appScope,
         phone = PhoneRules(keepAlive.canShowPin, keepAlive.hiddenBy, onAllow = notices::openSettings),
         timeSource = TimeWithSleep,
+        network = LocalNetwork(localNetwork),
     )
+
+    private val copiedKeys = CopiedKeys(context.cacheDir.toPath().resolve("chosen-keys"))
+
+    /** The process may have ended before those were deleted. */
+    private val tidying = scope.launch(Dispatchers.IO) { copiedKeys.deleteAll() }
+
+    /** For what the user chooses with [KeyFilePicker]. */
+    internal suspend fun copiedKeys(): CopiedKeys {
+        tidying.join()
+        return copiedKeys
+    }
 
     private val activities = context.getSystemService(ActivityManager::class.java)
 
