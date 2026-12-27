@@ -13,6 +13,7 @@ import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason
+import no.rosbach.pass.core.errors.CardUnavailableReason.NOT_ANSWERING
 import no.rosbach.pass.core.errors.CardUnavailableReason.NOT_OPENPGP
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
 import no.rosbach.pass.core.errors.CardUnavailableReason.REMOVED
@@ -25,6 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -165,11 +167,29 @@ class CardSlotTest {
 
     @Test
     fun `a card that is there but can't be used stays, and says why`() = runTest {
-        for (problem in listOf(SHORT_COMMANDS_ONLY, NOT_OPENPGP)) {
+        for (problem in listOf(SHORT_COMMANDS_ONLY, NOT_OPENPGP, NOT_ANSWERING)) {
             slot.arrived("nfc", Key("nfc", problem))
             assertEquals(problem, opened())
             assertTrue(isReady())
             assertEquals(problem, opened())
+        }
+    }
+
+    @Test
+    fun `a card that doesn't answer isn't tried, and that is told until it goes or comes again`() = runTest {
+        val silent = CardUnavailable(NOT_ANSWERING)
+        assertNull(slot.trouble.value)
+        for (end in listOf<() -> Unit>({ slot.removed("usb") }, { slot.arrived("usb", Key("usb")) })) {
+            slot.arrived("usb", Key("usb"))
+            slot.notAnswering("usb")
+            assertFalse(isReady())
+            assertEquals(silent, slot.trouble.value)
+            slot.arrived("nfc", Key("nfc"))
+            assertEquals("nfc", opened())
+            slot.removed("nfc")
+            assertEquals(silent, slot.trouble.value)
+            end()
+            assertNull(slot.trouble.value)
         }
     }
 

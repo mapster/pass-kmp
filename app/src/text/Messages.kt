@@ -216,6 +216,7 @@ fun CardIoError.message(): String = when (this) {
 fun tapMessage(lastProblem: CardIoError?): String = when ((lastProblem as? CardUnavailable)?.reason) {
     CardUnavailableReason.REMOVED -> "The YubiKey was gone too soon. Hold it a little longer."
     CardUnavailableReason.NOT_OPENPGP -> "That isn't a YubiKey with your keys. Try the right one."
+    CardUnavailableReason.NOT_ANSWERING -> CardUnavailableReason.NOT_ANSWERING.userMessage
     // The others end the request, and are told as its error.
     null, CardUnavailableReason.NO_CARD, CardUnavailableReason.NO_READER, CardUnavailableReason.NO_SERVICE,
     CardUnavailableReason.HELD_BY_OTHER_PROCESS, CardUnavailableReason.SHORT_COMMANDS_ONLY,

@@ -67,7 +67,7 @@ class YubiKeyTransportTest {
     }
 
     @Test
-    fun `it is closed once, and reset after that if wanted`() {
+    fun `it is closed once, and only reset when that is wanted`() {
         transport.close()
         transport.close()
         assertEquals(listOf("close"), log)

@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.AppState
 import no.rosbach.pass.app.KeepAlive
@@ -36,6 +37,7 @@ import no.rosbach.pass.app.keepAlive
 import no.rosbach.pass.app.notices.Notices
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.crypto.card.CardConnector
+import no.rosbach.pass.phone.card.KeyListener
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -253,8 +255,16 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
         logFailure("$name failed", e)
     }
 
-    private fun endProcess() {
+    /**
+     * The process ends before Android pauses the activity. So the listening for keys is ended here, or Android would
+     * open the web page of a key that is still at the phone. That is after [close], which locks a key that is plugged
+     * in, and needs to reach it for that. A main thread that hangs doesn't keep the process from ending.
+     */
+    private suspend fun endProcess() {
         try {
+            val _ = withTimeoutOrNull(LISTENING_END_TIME) {
+                appScope.launch(Dispatchers.Main) { KeyListener.end() }.join()
+            }
             KeepAliveService.stop(context)
             for (task in activities.appTasks) task.finishAndRemoveTask()
         } finally {
@@ -265,5 +275,7 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
     private companion object {
         /** More than all steps take. The desktop waits as long. */
         val CLOSING_TIME = 8.seconds
+
+        val LISTENING_END_TIME = 1.seconds
     }
 }

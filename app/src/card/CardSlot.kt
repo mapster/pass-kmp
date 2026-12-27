@@ -1,6 +1,8 @@
 package no.rosbach.pass.app.card
 
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import no.rosbach.pass.core.Outcome
@@ -21,6 +23,9 @@ import no.rosbach.pass.crypto.card.ResponseApdu
  *
  * Android doesn't say when an NFC card leaves. So one can be here that is long gone. That is found out when it is
  * opened, and it isn't tried again.
+ *
+ * What can be connected to is used, whatever it is. So a bank card that is held to the phone hides a YubiKey in the USB
+ * port, until it is found to be gone.
  */
 class CardSlot : CardConnector, CardTap {
     /** One arrival. The same card is another one when it comes again. */
@@ -36,12 +41,36 @@ class CardSlot : CardConnector, CardTap {
      * [id], or until a connect or a command says that it is gone.
      */
     fun arrived(id: Any, connect: () -> Outcome<CardTransport, CardUnavailable>) {
+        setSilent(id, false)
         val arrival = Arrival(id, connect)
         arrivals.update { all -> all.filter { it.id != id } + arrival }
     }
 
     /** What has the card open already isn't told. */
-    fun removed(id: Any) = arrivals.update { all -> all.filter { it.id != id } }
+    fun removed(id: Any) {
+        setSilent(id, false)
+        takeOut(id)
+    }
+
+    /** For a card that is still there, but that isn't worth trying. It is a [trouble] until [removed] or [arrived]. */
+    fun notAnswering(id: Any) {
+        takeOut(id)
+        setSilent(id, true)
+    }
+
+    private fun takeOut(id: Any) = arrivals.update { all -> all.filter { it.id != id } }
+
+    /** The cards that are [notAnswering]. Also guards that [trouble] follows them. */
+    private val silent = mutableSetOf<Any>()
+    private val mutableTrouble = MutableStateFlow<CardUnavailable?>(null)
+
+    override val trouble: StateFlow<CardUnavailable?> = mutableTrouble.asStateFlow()
+
+    private fun setSilent(id: Any, isSilent: Boolean) = synchronized(silent) {
+        val _ = if (isSilent) silent.add(id) else silent.remove(id)
+        mutableTrouble.value =
+            if (silent.isEmpty()) null else CardUnavailable(CardUnavailableReason.NOT_ANSWERING)
+    }
 
     override suspend fun await() {
         val _ = arrivals.first { it.isNotEmpty() }
@@ -67,16 +96,6 @@ class CardSlot : CardConnector, CardTap {
     /** Leaves one alone that came later with the same id. */
     private fun forget(arrival: Arrival) = arrivals.update { it - arrival }
 
-    private fun CardUnavailable.isGone(): Boolean = when (reason) {
-        CardUnavailableReason.REMOVED, CardUnavailableReason.NO_CARD -> true
-        CardUnavailableReason.NO_SERVICE,
-        CardUnavailableReason.NO_READER,
-        CardUnavailableReason.HELD_BY_OTHER_PROCESS,
-        CardUnavailableReason.NOT_OPENPGP,
-        CardUnavailableReason.SHORT_COMMANDS_ONLY,
-        -> false
-    }
-
     private inner class Connection(
         private val arrival: Arrival,
         private val transport: CardTransport,
@@ -84,4 +103,16 @@ class CardSlot : CardConnector, CardTap {
         override fun transmit(apdu: ByteArray): Outcome<ResponseApdu, CardUnavailable> =
             transport.transmit(apdu).also { if (it is Outcome.Err && it.error.isGone()) forget(arrival) }
     }
+}
+
+/** Whether the card isn't there any more, as far as a connection can tell. */
+internal fun CardUnavailable.isGone(): Boolean = when (reason) {
+    CardUnavailableReason.REMOVED, CardUnavailableReason.NO_CARD -> true
+    CardUnavailableReason.NO_SERVICE,
+    CardUnavailableReason.NO_READER,
+    CardUnavailableReason.HELD_BY_OTHER_PROCESS,
+    CardUnavailableReason.NOT_OPENPGP,
+    CardUnavailableReason.NOT_ANSWERING,
+    CardUnavailableReason.SHORT_COMMANDS_ONLY,
+    -> false
 }

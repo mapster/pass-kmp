@@ -13,7 +13,9 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,7 +43,8 @@ import kotlin.time.Duration.Companion.milliseconds
 class KeyListener(private val activity: ComponentActivity, private val slot: CardSlot) {
     private val nfc: Nfc? = NfcAdapter.getDefaultAdapter(activity)?.let(::Nfc)
     private val usb: PluggedKeys<UsbDevice>? =
-        activity.getSystemService(UsbManager::class.java)?.let { PluggedKeys(slot, Port(it), asked) }
+        activity.getSystemService(UsbManager::class.java)
+            ?.let { PluggedKeys(slot, Port(it), asked, activity.lifecycleScope) }
 
     private val mutableIsNfcOff = MutableStateFlow(false)
 
@@ -134,10 +137,10 @@ class KeyListener(private val activity: ComponentActivity, private val slot: Car
 
         /**
          * Also ends what is going on with the key. Android waits for the answer to a command first, which can take as
-         * long as a touch does. The main thread can't.
+         * long as a touch does. The main thread can't, and the activity may be gone by then.
          */
         private fun ignore(tag: Tag) {
-            val ignoring = activity.lifecycleScope.launch(Dispatchers.IO) {
+            val ignoring = ignoringScope.launch {
                 // False when it is gone already.
                 val _ = adapter.ignore(tag, IGNORED_MILLIS, null, null)
             }
@@ -162,19 +165,24 @@ class KeyListener(private val activity: ComponentActivity, private val slot: Car
     }
 
     /** For all activities. */
-    private companion object {
-        val front = FrontScreen()
+    internal companion object {
+        private val front = FrontScreen()
+
+        /** For the end of the app, which no activity may live to see: as when the one in front goes, but for good. */
+        fun end() = front.end()
+
+        private val ignoringScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         /** The keys that the user was asked about. Android gives a key another name when it is plugged in again. */
-        val asked = mutableSetOf<UsbDevice>()
+        private val asked = mutableSetOf<UsbDevice>()
 
-        const val ACTION_ANSWERED = "no.rosbach.pass.phone.card.USB_ANSWERED"
-        const val READER_FLAGS =
+        private const val ACTION_ANSWERED = "no.rosbach.pass.phone.card.USB_ANSWERED"
+        private const val READER_FLAGS =
             NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK
 
         /** How long a key must have been away before Android tells anyone of it. */
-        const val IGNORED_MILLIS = 1000
+        private const val IGNORED_MILLIS = 1000
 
-        val IGNORING_TIME = 300.milliseconds
+        private val IGNORING_TIME = 300.milliseconds
     }
 }

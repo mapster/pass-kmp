@@ -40,7 +40,8 @@ internal class YubiKeyTransport(private val link: YubiKeyLink) : CardTransport {
     }
 
     /**
-     * Over USB, [close] then makes the key start anew.
+     * Over USB, [close] then makes the key start anew. If that fails while the key stays plugged in, nobody is told:
+     * the app takes the key for locked, but it may know the PIN until it is pulled out.
      *
      * Over NFC this does nothing, as the key forgets the PIN when it leaves the phone, which gives it its power. A key
      * that lies there after [close] may still know the PIN: closing doesn't take the power away, as Android only

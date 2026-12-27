@@ -2,6 +2,7 @@ package no.rosbach.pass.crypto
 
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,7 +64,8 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
 
     /**
      * That a card is waited for, and why the last try didn't do. It stays until a try has found an OpenPGP card, so it
-     * doesn't change while the wrong thing is tried again. Null when none is waited for, as always without a tap.
+     * doesn't change while the wrong thing is tried again. While there is a [CardTap.trouble], it is that instead. Null
+     * when none is waited for, as always without a tap.
      */
     val wanted: StateFlow<CardWanted?> = mutableWanted.asStateFlow()
 
@@ -208,20 +210,25 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
     private suspend fun awaitTap(tap: CardTap, problem: CardUnavailable?, before: Int): Boolean =
         coroutineScope {
             val waiting = launch(start = CoroutineStart.UNDISPATCHED) {
-                if (problem != null) {
-                    mutableWanted.value = CardWanted(problem)
-                    // What didn't do may still be there, such as a key without OpenPGP that is plugged in.
-                    delay(RETRY_PAUSE)
-                }
+                // What didn't do may still be there, such as a key without OpenPGP that is plugged in.
+                if (problem != null) delay(RETRY_PAUSE)
                 tap.await()
             }
-            if (!waiting.isCompleted) mutableWanted.value = CardWanted(problem)
+            val telling = if (waiting.isCompleted) null else launch(start = CoroutineStart.UNDISPATCHED) {
+                // What went wrong before a trouble says nothing any more after it.
+                var last = problem
+                tap.trouble.collect { trouble ->
+                    if (trouble != null) last = null
+                    mutableWanted.value = CardWanted(trouble ?: last)
+                }
+            }
             val stopping = launch(start = CoroutineStart.UNDISPATCHED) {
                 val _ = stops.first { it != before }
                 waiting.cancel()
             }
             waiting.join()
             stopping.cancel()
+            telling?.cancelAndJoin()
             stops.value == before
         }
 
@@ -347,7 +354,9 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
 
 /** Whether the user can put it right by holding the card to the phone (again), or a better one. */
 private fun CardUnavailableReason.mayTapHelp(): Boolean = when (this) {
-    CardUnavailableReason.REMOVED, CardUnavailableReason.NO_CARD, CardUnavailableReason.NOT_OPENPGP -> true
+    CardUnavailableReason.REMOVED, CardUnavailableReason.NO_CARD, CardUnavailableReason.NOT_OPENPGP,
+    CardUnavailableReason.NOT_ANSWERING,
+    -> true
     CardUnavailableReason.NO_SERVICE,
     CardUnavailableReason.NO_READER,
     CardUnavailableReason.HELD_BY_OTHER_PROCESS,

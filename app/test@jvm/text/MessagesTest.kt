@@ -109,6 +109,10 @@ class MessagesTest {
             "That isn't a YubiKey with your keys. Try the right one.",
             tapMessage(CardUnavailable(CardUnavailableReason.NOT_OPENPGP)),
         )
+        assertEquals(
+            "The YubiKey doesn't answer. Pull it out and plug it in again.",
+            tapMessage(CardUnavailable(CardUnavailableReason.NOT_ANSWERING)),
+        )
         assertEquals("Reading the YubiKey. Keep it there.", READING_CARD)
     }
 

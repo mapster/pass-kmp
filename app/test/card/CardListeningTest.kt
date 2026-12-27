@@ -1,9 +1,5 @@
 package no.rosbach.pass.app.card
 
-import no.rosbach.pass.core.err
-import no.rosbach.pass.core.errors.CardUnavailable
-import no.rosbach.pass.core.errors.CardUnavailableReason.NOT_OPENPGP
-import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -71,85 +67,16 @@ class CardListeningTest {
         assertEquals(listOf("+main", "-main"), logged())
     }
 
-    // USB.
-
-    private val slot = CardSlot()
-    private val asked = mutableSetOf<String>()
-
-    private inner class Port : UsbPort<String> {
-        var attached = listOf<String>()
-        val allowed = mutableSetOf<String>()
-        override fun attached() = attached
-        override fun mayUse(key: String) = key in allowed
-
-        override fun ask(key: String) {
-            log += "ask $key"
-        }
-
-        // One that nothing else gives.
-        override fun connect(key: String) = CardUnavailable(NOT_OPENPGP).err()
-    }
-
-    private val port = Port()
-    private val keys = PluggedKeys(slot, port, asked)
-
-    private fun isInSlot() = when (slot.open()) {
-        CardUnavailable(NOT_OPENPGP).err() -> true
-        CardUnavailable(NO_CARD).err() -> false
-        else -> error("unexpected")
-    }
-
     @Test
-    fun `a key that may be used is in the slot until it is pulled out`() {
-        port.attached = listOf("1")
-        port.allowed += "1"
-        keys.look()
-        assertEquals(true, isInSlot())
-        port.attached = emptyList()
-        keys.look()
-        assertEquals(false, isInSlot())
+    fun `at the end the one in front stops, and none starts any more`() {
+        front.came(main)
+        front.came(fill)
+        front.end()
+        assertEquals(listOf("+main", "-main", "+fill", "-fill"), logged())
+        front.left(fill)
+        front.left(main)
+        front.came(main)
         assertEquals(emptyList(), logged())
-    }
-
-    @Test
-    fun `the user is asked once for each time that a key is plugged in`() {
-        port.attached = listOf("1")
-        keys.look()
-        assertEquals(listOf("ask 1"), logged())
-        assertEquals(false, isInSlot())
-
-        // The question takes the screen away. When it is back, the answer may not have come yet.
-        keys.stop()
-        keys.look()
-        assertEquals(emptyList(), logged())
-        port.allowed += "1"
-        keys.look()
-        assertEquals(true, isInSlot())
-    }
-
-    @Test
-    fun `whoever says no is asked again only when the key is plugged in again`() {
-        port.attached = listOf("1")
-        keys.look()
-        keys.stop()
-        // On another screen too.
-        PluggedKeys(slot, port, asked).look()
-        assertEquals(listOf("ask 1"), logged())
-        port.attached = emptyList()
-        keys.look()
-        port.attached = listOf("1")
-        keys.look()
-        assertEquals(listOf("ask 1"), logged())
-    }
-
-    @Test
-    fun `the keys leave the slot with the screen, and come back with it`() {
-        port.attached = listOf("1", "2")
-        port.allowed += listOf("1", "2")
-        keys.look()
-        keys.stop()
-        assertEquals(false, isInSlot())
-        keys.look()
-        assertEquals(true, isInSlot())
+        assertEquals(false, front.isInFront(main))
     }
 }

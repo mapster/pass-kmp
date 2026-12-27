@@ -1,5 +1,7 @@
 package no.rosbach.pass.crypto.card
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.CardUnavailable
 
@@ -39,4 +41,12 @@ interface CardTap {
      * known to be gone. It is cancelled when nobody wants the card any more.
      */
     suspend fun await()
+
+    /**
+     * What is wrong with a card that is there, but that [await] doesn't return for. The user is told that while they
+     * are waited for. Null when nothing is, as always where that can't be known.
+     */
+    val trouble: StateFlow<CardUnavailable?> get() = NO_TROUBLE
 }
+
+private val NO_TROUBLE: StateFlow<CardUnavailable?> = MutableStateFlow(null)

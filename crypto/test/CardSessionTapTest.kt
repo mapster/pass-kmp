@@ -6,6 +6,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import no.rosbach.pass.cardsim.ManualTap
@@ -19,6 +20,7 @@ import no.rosbach.pass.core.errors.CardIoError
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason
 import no.rosbach.pass.core.errors.CardUnavailableReason.HELD_BY_OTHER_PROCESS
+import no.rosbach.pass.core.errors.CardUnavailableReason.NOT_ANSWERING
 import no.rosbach.pass.core.errors.CardUnavailableReason.NOT_OPENPGP
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_READER
@@ -74,12 +76,15 @@ class CardSessionTapTest {
     }
     private val cache = CachingPinProvider(user, PinCachePolicy.UntilCleared)
 
+    private val trouble = MutableStateFlow<CardUnavailable?>(null)
     private val connector = object : CardConnector {
         override val tap = object : CardTap {
             override suspend fun await() {
                 events += "await"
                 phone.await()
             }
+
+            override val trouble get() = this@CardSessionTapTest.trouble
         }
 
         override fun open() = run {
@@ -276,11 +281,34 @@ class CardSessionTapTest {
             cache.clear()
             val outcome = use(session = CardSession(connector, cache)).await()
             val expected = when (reason) {
-                REMOVED, NO_CARD, NOT_OPENPGP -> "0000ABCD".ok().ok()
+                REMOVED, NO_CARD, NOT_OPENPGP, NOT_ANSWERING -> "0000ABCD".ok().ok()
                 NO_SERVICE, NO_READER, HELD_BY_OTHER_PROCESS, SHORT_COMMANDS_ONLY -> CardUnavailable(reason).err()
             }
             assertEquals(expected, outcome, reason.name)
         }
+    }
+
+    @Test
+    fun `what is wrong with a card that is there is told while it lasts, also when nothing was tried`() = runBlocking {
+        trouble.value = CardUnavailable(NOT_ANSWERING)
+        removeInBlock()
+        val use = use()
+        untilWanted(NOT_ANSWERING)
+        trouble.value = null
+        untilWanted()
+
+        phone.hold(card)
+        untilWanted(REMOVED)
+        trouble.value = CardUnavailable(NOT_ANSWERING)
+        untilWanted(NOT_ANSWERING)
+        trouble.value = null
+        untilWanted()
+        phone.hold(card)
+        val _ = use.await().throwIfError()
+        assertNull(session.wanted.value)
+        trouble.value = CardUnavailable(NOT_ANSWERING)
+        delay(50)
+        assertNull(session.wanted.value)
     }
 
     // A wrong PIN.

@@ -91,7 +91,7 @@ private class UsbLink(
     override fun exchange(command: ByteArray): ByteArray = connection.sendAndReceive(command)
     override fun close() = connection.close()
 
-    /** Connecting turns the power on anew. */
+    /** Connecting turns the power on anew. When that fails, nobody is told, and the key may still know the PIN. */
     override fun reset() {
         val again = openUsb(manager, device)
         if (again is Outcome.Ok) again.value.close()

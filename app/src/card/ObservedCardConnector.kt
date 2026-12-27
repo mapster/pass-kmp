@@ -37,6 +37,8 @@ class ObservedCardConnector(
                     onTap()
                     tap.await()
                 }
+
+                override val trouble get() = tap.trouble
             }
         }
 
