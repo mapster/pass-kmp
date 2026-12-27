@@ -306,4 +306,7 @@ enum class CardUnavailableReason(val userMessage: String) {
     HELD_BY_OTHER_PROCESS("gpg is holding your YubiKey. Run \"gpgconf --kill scdaemon\" and try again."),
     NOT_OPENPGP("The connected card has no OpenPGP application."),
     REMOVED("The YubiKey was removed during the operation. Try again."),
+
+    /** A phone whose NFC can't carry commands of more than 255 bytes, as those for decrypting are. */
+    SHORT_COMMANDS_ONLY("This phone's NFC can't do this. Plug the YubiKey in."),
 }

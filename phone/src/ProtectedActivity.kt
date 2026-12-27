@@ -7,10 +7,12 @@ import android.view.View
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import android.view.autofill.AutofillManager
 import androidx.activity.ComponentActivity
+import no.rosbach.pass.phone.card.KeyListener
 
 /**
  * What every activity of ours is. Nobody gets a picture of its window, and Android offers none of its fields, such as
- * that for the PIN, to the autofill service, which may be ours or that of someone else.
+ * that for the PIN, to the autofill service, which may be ours or that of someone else. While it is in front, YubiKeys
+ * at the phone are for this app.
  */
 abstract class ProtectedActivity : ComponentActivity() {
     /**
@@ -22,12 +24,18 @@ abstract class ProtectedActivity : ComponentActivity() {
         applicationContext.createConfigurationContext(Configuration()).getSystemService(AutofillManager::class.java)
     }
 
+    /** From [onCreate] on. */
+    protected lateinit var keys: KeyListener
+        private set
+
     override fun getSystemService(name: String): Any? =
         if (name == AUTOFILL_SERVICE) idleAutofillManager else super.getSystemService(name)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if ((application as PhoneApplication).isScreenSecret) window.addFlags(FLAG_SECURE)
+        val application = application as PhoneApplication
+        keys = KeyListener(this, application.slot)
+        if (application.isScreenSecret) window.addFlags(FLAG_SECURE)
         // For fields that aren't Compose's.
         window.decorView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
     }

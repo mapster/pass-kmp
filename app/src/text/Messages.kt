@@ -218,9 +218,12 @@ fun tapMessage(lastProblem: CardIoError?): String = when ((lastProblem as? CardU
     CardUnavailableReason.NOT_OPENPGP -> "That isn't a YubiKey with your keys. Try the right one."
     // The others end the request, and are told as its error.
     null, CardUnavailableReason.NO_CARD, CardUnavailableReason.NO_READER, CardUnavailableReason.NO_SERVICE,
-    CardUnavailableReason.HELD_BY_OTHER_PROCESS,
+    CardUnavailableReason.HELD_BY_OTHER_PROCESS, CardUnavailableReason.SHORT_COMMANDS_ONLY,
     -> "Hold your YubiKey to the back of the phone, or plug it in."
 }
+
+/** For a phone that waits for the card, when the user has turned NFC off. */
+const val NFC_OFF: String = "NFC is off. Turn it on, or plug the YubiKey in."
 
 /** For a phone, while the card works. */
 const val READING_CARD: String = "Reading the YubiKey. Keep it there."

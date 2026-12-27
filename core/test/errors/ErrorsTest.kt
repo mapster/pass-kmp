@@ -16,6 +16,7 @@ class ErrorsTest {
                 "gpg is holding your YubiKey. Run \"gpgconf --kill scdaemon\" and try again.",
             CardUnavailableReason.NOT_OPENPGP to "The connected card has no OpenPGP application.",
             CardUnavailableReason.REMOVED to "The YubiKey was removed during the operation. Try again.",
+            CardUnavailableReason.SHORT_COMMANDS_ONLY to "This phone's NFC can't do this. Plug the YubiKey in.",
         )
         assertEquals(CardUnavailableReason.entries.toSet(), expected.keys)
         for ([reason, message] in expected) assertEquals(message, reason.userMessage, reason.name)

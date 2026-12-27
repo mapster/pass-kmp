@@ -6,6 +6,7 @@ product:
 
 dependencies:
   - //app: exported
+  - //card
   - //ui
   - $libs.androidx.activity.compose
   - $libs.bouncycastle.prov

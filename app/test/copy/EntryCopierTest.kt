@@ -27,6 +27,7 @@ import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_SERVICE
+import no.rosbach.pass.core.errors.CardUnavailableReason.SHORT_COMMANDS_ONLY
 import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.core.errors.CopyError
 import no.rosbach.pass.core.errors.EntryNotFound
@@ -355,6 +356,13 @@ class EntryCopierTest {
     fun `a service that isn't running is an error at once`() = runBlocking {
         missing = NO_SERVICE
         assertEquals(CardUnavailable(NO_SERVICE).err(), copy().result())
+        assertNull(copier.waitingFor.value)
+    }
+
+    @Test
+    fun `a phone whose NFC can't do it is an error at once`() = runBlocking {
+        missing = SHORT_COMMANDS_ONLY
+        assertEquals(CardUnavailable(SHORT_COMMANDS_ONLY).err(), copy().result())
         assertNull(copier.waitingFor.value)
     }
 

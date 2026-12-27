@@ -45,7 +45,8 @@ installed by it takes the option above from the environment, as
 
 - `core`: store model, `Outcome` and error values, and filesystem access. No Bouncy Castle, Compose or Android UI.
 - `crypto`: OpenPGP encryption and decryption on Bouncy Castle. No Compose.
-- `card`: OpenPGP smartcard (YubiKey) access over `javax.smartcardio` on JVM.
+- `card`: OpenPGP smartcard (YubiKey) access: over `javax.smartcardio` on JVM, and over NFC and USB with yubikit on
+  Android.
 - `git`: git history and sync of a store with JGit and MINA SSHD, isolated from the user's git config. No Compose.
   JGit stays on 7.x, because JGit 8 needs Java 25 bytecode, which Android can't use.
 - `cardsim`: a software OpenPGP card simulator. Only ever used as a `test-dependencies` entry, and by `androidTestApp`
@@ -98,6 +99,9 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
 - Every activity of ours is a `ProtectedActivity`: no screenshots, and no autofill in our own fields. For Compose,
   `importantForAutofill` alone does nothing. Nothing in the manifests is exported but the launcher activity and the
   autofill service.
+- YubiKeys are only heard of while an activity of ours is in front: `KeyListener`, which every `ProtectedActivity` has,
+  tells `CardSlot`. A virtual phone has neither NFC nor USB, so what can be decided without Android is in `app/src/card`,
+  with JVM tests. yubikit logs whole commands, with the PIN, so no app may have a slf4j provider.
 - What nobody catches is logged by `withoutMessage()`, also on Android. Start work only in coroutines, not in threads of
   your own, as Android logs those with the message.
 

@@ -4,6 +4,7 @@ product: android/app
 dependencies:
   - //phone
   - //cardsim
+  - $libs.yubikit.android # with slf4j, which a self-test asks where it logs
 
 settings:
   android:

@@ -351,6 +351,7 @@ private fun CardUnavailableReason.mayTapHelp(): Boolean = when (this) {
     CardUnavailableReason.NO_SERVICE,
     CardUnavailableReason.NO_READER,
     CardUnavailableReason.HELD_BY_OTHER_PROCESS,
+    CardUnavailableReason.SHORT_COMMANDS_ONLY,
     -> false
 }
 

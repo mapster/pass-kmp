@@ -20,6 +20,7 @@ val selfTests: List<SelfTestFunction> = listOf(
     SelfTestFunction(TestPhone::`it sets up and shows an entry`),
     SelfTestFunction(TestPhone::`nothing of ours is offered to autofill`),
     SelfTestFunction(TestPhone::`a failure is logged without its message`),
+    SelfTestFunction(TestPhone::`what libraries log goes nowhere`),
     SelfTestFunction(TestPhone::`Quit ends the app with the PIN and what was copied`, isOutside = true),
     SelfTestFunction(TestPhone::`a start that failed is tried again after Quit`, isOutside = true),
 )

@@ -222,7 +222,7 @@ class EntryCopier(
             CardUnavailableReason.NOT_OPENPGP,
             CardUnavailableReason.REMOVED,
             -> true
-            CardUnavailableReason.NO_SERVICE -> false
+            CardUnavailableReason.NO_SERVICE, CardUnavailableReason.SHORT_COMMANDS_ONLY -> false
         }
         is CardStatusError, is MalformedCardData -> true
     }

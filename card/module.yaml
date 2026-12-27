@@ -5,6 +5,9 @@ product:
 dependencies:
   - //crypto
 
+dependencies@android:
+  - $libs.yubikit.android
+
 test-dependencies:
   - //cardsim
   - $libs.kotlinx.coroutines.core

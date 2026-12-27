@@ -24,6 +24,7 @@ import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_READER
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_SERVICE
 import no.rosbach.pass.core.errors.CardUnavailableReason.REMOVED
+import no.rosbach.pass.core.errors.CardUnavailableReason.SHORT_COMMANDS_ONLY
 import no.rosbach.pass.core.errors.IntegrityCheckFailed
 import no.rosbach.pass.core.errors.PinBlocked
 import no.rosbach.pass.core.errors.PinEntryCancelled
@@ -276,7 +277,7 @@ class CardSessionTapTest {
             val outcome = use(session = CardSession(connector, cache)).await()
             val expected = when (reason) {
                 REMOVED, NO_CARD, NOT_OPENPGP -> "0000ABCD".ok().ok()
-                NO_SERVICE, NO_READER, HELD_BY_OTHER_PROCESS -> CardUnavailable(reason).err()
+                NO_SERVICE, NO_READER, HELD_BY_OTHER_PROCESS, SHORT_COMMANDS_ONLY -> CardUnavailable(reason).err()
             }
             assertEquals(expected, outcome, reason.name)
         }

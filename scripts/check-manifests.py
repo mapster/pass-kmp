@@ -9,6 +9,7 @@ With --apk, it also looks into a release build of androidApp, where the librarie
 """
 import argparse
 import re
+import struct
 import subprocess
 import sys
 import xml.etree.ElementTree as ElementTree
@@ -40,6 +41,10 @@ MAY_BE_ADDED = {ANDROID + "usesCleartextTraffic", ANDROID + "networkSecurityConf
 
 COMPONENTS = ("activity", "activity-alias", "service", "receiver", "provider")
 TEST_ONLY_MODULES = ("cardsim", "gitsim")
+
+# How slf4j finds something that logs: since version 2, and before.
+LOG_PROVIDER_FILE = "META-INF/services/org.slf4j.spi.SLF4JServiceProvider"
+LOG_PROVIDER_CLASS = b"Lorg/slf4j/impl/StaticLoggerBinder;"
 
 problems = []
 
@@ -147,6 +152,23 @@ def check_dependencies():
                     problems.append(f"androidApp must not depend on {match[1]}, which {module} does")
 
 
+def classes_in(dex):
+    """The descriptors of the classes that are in a dex file, without those that are only named there."""
+    def numbers(offset, count=1):
+        return struct.unpack_from(f"<{count}I", dex, offset)
+
+    [strings], [types] = numbers(0x3C), numbers(0x44)
+    [count, classes] = numbers(0x60, 2)
+    for i in range(count):
+        [kind] = numbers(classes + 32 * i)
+        [name] = numbers(types + 4 * kind)
+        [start] = numbers(strings + 4 * name)
+        # Its length comes first, in as many bytes as it takes.
+        while dex[start] & 0x80:
+            start += 1
+        yield dex[start + 1:dex.index(0, start + 1)]
+
+
 def check_apk(apk, aapt2):
     tree = subprocess.run(
         [aapt2, "dump", "xmltree", "--file", "AndroidManifest.xml", apk], check=True, capture_output=True, text=True,
@@ -184,11 +206,15 @@ def check_apk(apk, aapt2):
     # R8 is told to keep the names.
     with zipfile.ZipFile(apk) as archive:
         code = [archive.read(name) for name in archive.namelist() if name.endswith(".dex")]
+        files = archive.namelist()
     if not any(b"Lno/rosbach/pass/phone/PhoneApp;" in dex for dex in code):
         problems.append(f"{apk.name}: it doesn't have the names of the classes, so this can't read it")
     for module in TEST_ONLY_MODULES:
         if any(f"Lno/rosbach/pass/{module}/".encode() in dex for dex in code):
             problems.append(f"{apk.name}: it has classes of {module}")
+    # yubikit logs whole commands, with the PIN, for whoever listens.
+    if LOG_PROVIDER_FILE in files or any(LOG_PROVIDER_CLASS in classes_in(dex) for dex in code):
+        problems.append(f"{apk.name}: it has a slf4j provider, so that libraries could log the PIN")
 
 
 def main():
