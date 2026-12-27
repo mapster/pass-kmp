@@ -1,16 +1,13 @@
 package no.rosbach.pass.ui.main
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -25,133 +22,23 @@ import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.ui.Phone
 import no.rosbach.pass.ui.assertReachable
-import no.rosbach.pass.ui.edit.EditFixture
 import no.rosbach.pass.ui.quick.PopupFixture
 import no.rosbach.pass.ui.runPhoneTest
 import no.rosbach.pass.ui.semantics
 import org.junit.jupiter.api.Timeout
-import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The main screen on a phone, with a clone from a real server and a simulated card whose PIN is remembered. */
+/** What is the same on every phone, or about their sizes. For what each must have room for, see [ReachableMain]. */
 @OptIn(ExperimentalTestApi::class)
 @Timeout(120)
-class NarrowMainTest {
-    @TempDir
-    lateinit var directory: Path
-
-    private var fixtures = 0
-    private lateinit var fixture: EditFixture
-    private val browser get() = fixture.main.browser
-    private var quits = 0
-    private var isQuitWanted by mutableStateOf(false)
-
-    @AfterTest
-    fun stop() {
-        if (::fixture.isInitialized) fixture.close()
-    }
-
-    private fun start(names: List<String> = listOf(MAIL, SHOP), content: String = CONTENT, prepare: () -> Unit = {}) {
-        if (::fixture.isInitialized) fixture.close()
-        fixture = EditFixture(directory.resolve("${fixtures++}"))
-        fixture.start(*names.map { it to content }.toTypedArray())
-        prepare()
-    }
-
-    private fun test(phone: Phone, block: suspend ComposeUiTest.() -> Unit) = runPhoneTest(phone) {
-        setContent {
-            phone.Screen {
-                MainScreen(fixture.main, isQuitWanted = isQuitWanted, onStay = { isQuitWanted = false }) { quits++ }
-            }
-        }
-        await { browser.state.value.hits.size == fixture.listed.size }
-        block()
-    }
-
-    /** On a small phone, a large one, and the small one with large letters. */
-    private fun onEachPhone(prepare: () -> Unit = {}, block: suspend ComposeUiTest.(Phone) -> Unit) {
-        for (phone in listOf(Phone(Phone.SMALL), Phone(Phone.LARGE), Phone(Phone.SMALL, fontScale = 1.5f))) {
-            start(prepare = prepare)
-            test(phone) { block(phone) }
-        }
-    }
-
-    private fun ComposeUiTest.await(condition: () -> Boolean) {
-        waitUntil(timeoutMillis = 10_000) { condition() }
-        waitForIdle()
-    }
-
-    private fun ComposeUiTest.click(text: String) {
-        onNodeWithText(text).performClick()
-        waitForIdle()
-    }
-
-    private fun ComposeUiTest.scrollAndClick(text: String) {
-        onNodeWithText(text).performScrollTo().performClick()
-        waitForIdle()
-    }
-
-    private fun ComposeUiTest.searchField() = onNode(hasContentDescription("Search") and hasSetTextAction())
-    private fun ComposeUiTest.passwordField() = onNode(hasContentDescription("Password") and hasSetTextAction())
-    private fun ComposeUiTest.row(name: String) = onNodeWithText(name.substringAfter('/'), useUnmergedTree = true)
-    private fun ComposeUiTest.open(name: String) {
-        row(name).performClick()
-        waitForIdle()
-    }
-
-    private fun ComposeUiTest.unlock(name: String = SHOP) {
-        open(name)
-        scrollAndClick("Unlock")
-        await { browser.state.value.entry != null && browser.state.value.phase == QuickPhase.Searching }
-    }
-
-    private fun Phone.goBack(test: ComposeUiTest) {
-        back()
-        test.waitForIdle()
-    }
-
-    private fun ComposeUiTest.assertListShown() {
-        searchField().assertIsDisplayed()
-        onNodeWithText("← Back").assertDoesNotExist()
-    }
-
-    private fun ComposeUiTest.assertListGone() {
-        searchField().assertDoesNotExist()
-        onNodeWithText("← Back").assertIsDisplayed()
-    }
-
-    // The list, and an entry.
-
-    @Test
-    fun `the list has the search at the top and one line for the sync at the bottom`() = onEachPhone { phone ->
-        assertListShown()
-        // Or the keyboard would hide the entries.
-        searchField().assertIsNotFocused()
-        val screen = phone.size
-        assertTrue(searchField().fetchSemanticsNode().positionInRoot.y < 20)
-        val sync = onNodeWithText("Details").fetchSemanticsNode()
-        assertTrue(sync.positionInRoot.y + sync.size.height > screen.height.value - 10, "${sync.boundsInRoot}")
-        onNodeWithText("Not synced yet").assertIsDisplayed()
-        onNodeWithText("Choose an entry", substring = true).assertDoesNotExist()
-        assertFalse(phone.canGoBack)
-
-        searchField().performTextInput("sho")
-        await { browser.state.value.hits.size == 1 }
-        row(SHOP).assertIsDisplayed()
-        row(MAIL).assertDoesNotExist()
-        val _ = assertReachable()
-    }
-
+internal class NarrowMainTest : MainOnPhone() {
     @Test
     fun `a tap opens the entry, and back returns to the same place in the list`() {
         val names = List(60) { "personal/site-%02d".format(it) }
@@ -196,14 +83,23 @@ class NarrowMainTest {
     }
 
     @Test
-    fun `the button of a row copies the password without opening the entry`() = onEachPhone { phone ->
-        onNodeWithContentDescription("Copy the password of $SHOP").performClick()
-        await { fixture.clipboard != null }
-        assertEquals("hunter2-example", fixture.clipboard)
-        assertListShown()
-        assertNull(browser.state.value.entry)
-        onNodeWithText("Copied. Cleared", substring = true).assertIsDisplayed()
-        assertFalse(phone.canGoBack)
+    fun `another profile starts at the top, and back doesn't`() {
+        start(List(40) { "personal/site-%02d".format(it) } + List(40) { "work/site-%02d".format(it) })
+        val phone = Phone()
+        test(phone) {
+            val list = onNode(hasScrollToIndexAction())
+            list.performScrollToIndex(60)
+            onAllNodesWithText("work", useUnmergedTree = true).onFirst().performClick()
+            await { browser.state.value.hits.size == 40 }
+            row("work/site-00").assertIsDisplayed()
+
+            list.performScrollToIndex(30)
+            waitForIdle()
+            open("work/site-31")
+            phone.goBack(this)
+            row("work/site-31").assertIsDisplayed()
+            row("work/site-00").assertDoesNotExist()
+        }
     }
 
     @Test
@@ -218,116 +114,6 @@ class NarrowMainTest {
             click("Dismiss")
             onNodeWithText("Dismiss").assertDoesNotExist()
         }
-    }
-
-    // What fills the screen.
-
-    @Test
-    fun `every button of an entry is within reach`() = onEachPhone { phone ->
-        open(SHOP)
-        assertListGone()
-        assertEquals(
-            listOf("← Back", "Unlock", "Copy password", "Copy login", "Copy URL", "Rename", "Delete"),
-            assertReachable(),
-        )
-        scrollAndClick("Unlock")
-        await { browser.state.value.entry != null }
-        scrollAndClick("Show all lines")
-        val shown = assertReachable()
-        assertTrue(shown.containsAll(listOf("Show", "Copy", "Hide all lines", "Edit", "Rename", "Delete")), "$shown")
-
-        for (question in listOf("Rename", "Delete")) {
-            scrollAndClick(question)
-            await { browser.changing.value != null }
-            assertTrue("Cancel" in assertReachable())
-            phone.goBack(this)
-            await { browser.changing.value == null }
-        }
-        assertListGone()
-    }
-
-    @Test
-    fun `the settings, the health and the sync fill the screen, and back leaves them`() = onEachPhone { phone ->
-        click("Settings")
-        assertListGone()
-        val settings = assertReachable()
-        assertTrue(settings.containsAll(listOf("Copy", "Store health", "Forget PIN", "Quit")), "$settings")
-
-        scrollAndClick("Store health")
-        await { fixture.main.health.state.value.scan != null && !fixture.main.health.state.value.isScanning }
-        assertListGone()
-        assertTrue("Scan again" in assertReachable())
-        phone.goBack(this)
-        onNodeWithText("Trusted keys").assertExists()
-        phone.goBack(this)
-        assertListShown()
-
-        click("Details")
-        assertListGone()
-        assertEquals(listOf("← Back", "Sync now"), assertReachable())
-        scrollAndClick("Sync now")
-        await { !fixture.main.isSyncing.value }
-        phone.goBack(this)
-        assertListShown()
-        assertFalse(phone.canGoBack)
-        onNodeWithText("Synced just now").assertIsDisplayed()
-    }
-
-    @Test
-    fun `the conflicts fill the screen`() = onEachPhone(
-        prepare = {
-            fixture.changeOnBoth(
-                Triple(MAIL, "mine-secret\nlogin: me\n", "theirs-secret\n"), Triple(SHOP, "mine\n", null),
-            )
-        },
-    ) { phone ->
-        onNodeWithText("Sync stopped", substring = true).assertIsDisplayed()
-        click("Details")
-        assertTrue("Choose which to keep" in assertReachable())
-        scrollAndClick("Choose which to keep")
-        assertListGone()
-        val choices = assertReachable()
-        assertTrue("Keep the chosen versions" in choices, "$choices")
-        onNodeWithContentDescription("Show This device of $MAIL").performScrollTo().performClick()
-        await { fixture.main.conflicts.state.value.shown != null }
-        val shown = assertReachable()
-        assertTrue("Hide this version" in shown, "$shown")
-        // The version is wiped with it.
-        phone.goBack(this)
-        assertNull(fixture.main.conflicts.state.value.shown)
-        assertListShown()
-    }
-
-    @Test
-    fun `the form fills the screen, and back asks first when it has changes`() = onEachPhone { phone ->
-        unlock()
-        scrollAndClick("Edit")
-        assertListGone()
-        val fields = assertReachable()
-        assertTrue(fields.containsAll(listOf("Generate", "Save", "Cancel")), "$fields")
-        scrollAndClick("Generate")
-        val more = assertReachable()
-        assertTrue("Close generator" in more, "$more")
-
-        onNode(hasSetTextAction() and hasText("me")).performScrollTo().performTextReplacement("someone")
-        waitForIdle()
-        phone.goBack(this)
-        onNodeWithText("Discard your changes?").assertIsDisplayed()
-        assertNotNull(fixture.main.editor.state.value)
-        assertTrue(assertReachable().containsAll(listOf("Keep editing", "Discard")))
-        // Once more is for the question.
-        phone.goBack(this)
-        onNodeWithText("Discard your changes?").assertDoesNotExist()
-        assertNotNull(fixture.main.editor.state.value)
-
-        phone.goBack(this)
-        scrollAndClick("Discard")
-        assertNull(fixture.main.editor.state.value)
-        // Where it was opened from.
-        onNodeWithText(SHOP).assertIsDisplayed()
-        assertListGone()
-        phone.goBack(this)
-        assertListShown()
     }
 
     @Test
@@ -392,12 +178,10 @@ class NarrowMainTest {
         }
     }
 
-    // The question about a key.
-
     @Test
     fun `the question about a key can be read and answered`() {
-        for (scale in listOf(1f, 1.5f)) for (size in listOf(Phone.SMALL, Phone.LARGE)) {
-            val popup = PopupFixture(directory.resolve("${fixtures++}"))
+        for (scale in listOf(1f, 1.5f)) for (size in listOf(Phone.SMALL, Phone.LARGE, Phone.TURNED)) {
+            val popup = PopupFixture(newDirectory())
             popup.start(listOf(MAIL))
             popup.paths.store.resolve(".gpg-id").writeText("test@example.invalid\n")
             val keys = popup.paths.store.resolve(".gpg-identities").createDirectories()
@@ -418,18 +202,47 @@ class NarrowMainTest {
         }
     }
 
-    // Wide, turned, and ended by Android.
-
     @Test
-    fun `from 720 dp on, it is the layout of the desktop`() {
-        for ([width, isWide] in listOf(719 to false, 720 to true, 914 to true)) {
+    fun `from 720 dp in width and 480 dp in height on, it is the layout of the desktop, also with a keyboard`() {
+        val sizes = listOf(
+            DpSize(719.dp, 600.dp) to false, DpSize(720.dp, 479.dp) to false, Phone.TURNED to false,
+            DpSize(720.dp, 480.dp) to true, DpSize(914.dp, 600.dp) to true,
+        )
+        for ([size, isWide] in sizes) for (keyboard in listOf(0.dp, Phone.TURNED_KEYBOARD)) {
             start()
-            test(Phone(DpSize(width.dp, 600.dp))) {
-                open(SHOP)
+            test(Phone(size, keyboard = keyboard)) {
+                open(MAIL)
                 if (isWide) searchField().assertIsDisplayed() else searchField().assertDoesNotExist()
                 onNodeWithText("Unlock").assertIsDisplayed()
-                if (isWide) onNodeWithText("Sync now").assertIsDisplayed()
+                if (isWide) onNodeWithText("Sync now").assertExists()
             }
+        }
+    }
+
+    @Test
+    fun `quitting from the settings of a tablet asks about a changed draft first`() {
+        start()
+        test(Phone(TABLET)) {
+            click("New entry")
+            onNode(hasSetTextAction() and hasText("Name")).performTextInput("personal/new")
+            waitForIdle()
+            click("Settings")
+            onNodeWithText("Discard your changes?").assertIsDisplayed()
+            click("Keep editing")
+            onNode(hasSetTextAction() and hasText("personal/new")).assertExists()
+            click("Settings")
+            click("Discard")
+            scrollAndClick("Quit")
+            assertEquals(1, quits)
+        }
+    }
+
+    @Test
+    fun `every button of a tablet is within reach of a finger`() {
+        start()
+        test(Phone(TABLET)) {
+            unlock()
+            assertTrue(assertReachable().containsAll(listOf("New entry", "Settings", "Edit", "Sync now")))
         }
     }
 
@@ -496,11 +309,5 @@ class NarrowMainTest {
             val text = phone.saved().toString()
             for (part in listOf("new", "typed", "secret")) assertTrue(part !in text, text)
         }
-    }
-
-    private companion object {
-        const val MAIL = "personal/mail"
-        const val SHOP = "personal/shop"
-        const val CONTENT = "hunter2-example\nlogin: me\nurl: https://example.com\notpauth://totp/example\n"
     }
 }

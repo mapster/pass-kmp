@@ -32,6 +32,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -129,10 +130,23 @@ internal class PinGuard(private val phase: () -> QuickPhase) {
     }
 }
 
+/** What stops what the user is asked for by a [PinOverlay], and only that. */
+internal interface AskedFor {
+    /** Whether [stop] can stop what uses the card now, while [phase] is what the screen shows. */
+    @Composable
+    fun canStopUse(phase: QuickPhase): Boolean
+
+    /** Ends the PIN prompt that shows, what waits for the card, or what uses it. Does nothing when that is over. */
+    fun stop()
+}
+
 /**
  * Shows [content], and the PIN field over it while [phase] is [QuickPhase.Pin]. Then nothing under it can be used.
- * [phases] tells when [phase] may have changed. [onBack] is for Esc and Cancel, and returns whether there was something
- * to go back from. [subject] says what a PIN is for that isn't for an entry.
+ * [phases] tells when [phase] may have changed. [subject] says what a PIN is for that isn't for an entry.
+ *
+ * While something is over the content, Esc, the system's way to go back and Cancel only [stop][AskedFor.stop] what that
+ * [asks for][asked]. When it can't be stopped, there is no Cancel, and the others do nothing. Otherwise Esc is for
+ * [onBack], which returns whether there was something to go back from, and so is the system's way while [canGoBack].
  *
  * From the first moment that a PIN is asked for, what is typed goes to its field. While something goes on that may ask
  * for one, it goes nowhere. When the field goes away, for whatever reason, the focus is never on a text field or a
@@ -149,7 +163,9 @@ internal class PinGuard(private val phase: () -> QuickPhase) {
 internal fun PinOverlay(
     phases: Flow<QuickPhase>,
     phase: () -> QuickPhase,
-    onBack: () -> Boolean,
+    asked: AskedFor,
+    onBack: () -> Boolean = { false },
+    canGoBack: Boolean = false,
     subject: String? = null,
     keyboard: PinKeyboard? = null,
     cardSince: StateFlow<Instant?> = NOT_IN_USE,
@@ -163,18 +179,19 @@ internal fun PinOverlay(
     val shown = current as? QuickPhase.Pin
     val pin = pins.current?.takeIf { it.prompt === shown?.prompt }
     val tap = if (device.hasTap) tapStep(phases, cardSince) else null
+    val canStop = tap !is TapStep.Keep || asked.canStopUse(current)
     var isKeyboardChosen by remember { mutableStateOf(false) }
     val typing = keyboard ?: PinKeyboard(isKeyboardChosen) { isKeyboardChosen = it }
     val hasPad = device.hasPinPad && !typing.isChosen
 
     val field = remember { FocusRequester() }
-    val cancel = remember { FocusRequester() }
-    var isCancelFocused by remember { mutableStateOf(false) }
+    val buttons = remember { PinButton.entries.associateWith { FocusRequester() } }
+    var focused by remember { mutableStateOf<PinButton?>(null) }
     var hasFocus by remember { mutableStateOf(false) }
     if (pin != null) {
         DisposableEffect(guard) {
             onDispose {
-                isCancelFocused = false
+                focused = null
                 guard.restAgain()
             }
         }
@@ -185,17 +202,34 @@ internal fun PinOverlay(
         }
     }
 
+    /** From where the PIN is typed to each button and back, or the other way around. */
+    fun moveFocus(isBackwards: Boolean) {
+        val stops = listOf(null) + if (device.hasPinPad) PinButton.entries else listOf(PinButton.CANCEL)
+        val next = stops[(stops.indexOf(focused) + if (isBackwards) -1 else 1).mod(stops.size)]
+        when {
+            next != null -> buttons.getValue(next).requestFocus()
+            hasPad -> guard.whole.takeFocus()
+            else -> field.requestFocus()
+        }
+    }
+
     fun onPinKey(event: KeyEvent, pin: PinInput): Boolean {
+        val focused = focused
+        // Or the arrows could take the focus to what is under the pad.
+        if (hasPad && event.key in ARROWS) {
+            moveFocus(isBackwards = event.key == Key.DirectionUp || event.key == Key.DirectionLeft)
+            return true
+        }
         when (event.key) {
-            Key.Enter, Key.NumPadEnter -> if (isCancelFocused) return false else pin.submit()
-            Key.Tab ->
-                if (!isCancelFocused) cancel.requestFocus()
-                else if (hasPad) guard.whole.takeFocus() else field.requestFocus()
+            Key.Enter, Key.NumPadEnter -> if (focused != null) return false else pin.submit()
+            Key.Tab -> moveFocus(isBackwards = event.isShiftPressed)
             Key.Backspace if hasPad -> pin.digits.delete()
             // For the field or the button, but for nothing under them before those have the focus.
             else -> {
-                if (!hasPad) return !pin.isFocused && !isCancelFocused
-                if (isCancelFocused) return false
+                if (!hasPad) return !pin.isFocused && focused == null
+                if (focused != null) return false
+                // Anything else is for the system, such as going back or the volume.
+                if (!event.hasCharacter()) return false
                 event.digit()?.let(pin.digits::type)
             }
         }
@@ -206,12 +240,15 @@ internal fun PinOverlay(
         val pin = pins.follow()
         return when {
             event.type == KeyEventType.KeyUp -> false
-            event.type == KeyEventType.KeyDown ->
-                if (event.key == Key.Escape) onBack() else pin != null && onPinKey(event, pin)
+            event.type == KeyEventType.KeyDown -> when {
+                event.key != Key.Escape -> pin != null && onPinKey(event, pin)
+                pin == null && tap == null -> onBack()
+                else -> true.also { if (canStop) asked.stop() }
+            }
             // What is typed.
             guard.takesTyping || pin?.isFocused == true -> false
             else -> {
-                if (!isCancelFocused && !hasPad) event.typed()?.let { pin?.type(it) }
+                if (focused == null && !hasPad) event.typed()?.let { pin?.type(it) }
                 true
             }
         }
@@ -232,6 +269,9 @@ internal fun PinOverlay(
                 .safeDrawingPadding(),
         ) { content(guard) }
         if (pin != null) Above {
+            fun Modifier.button(which: PinButton) = focusRequester(buttons.getValue(which)).onFocusChanged {
+                if (it.isFocused) focused = which else if (focused == which) focused = null
+            }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 PinEntry(
                     input = pin,
@@ -247,14 +287,15 @@ internal fun PinOverlay(
                             pin.clear()
                             typing.choose(hasPad)
                         },
+                        modifier = Modifier.button(PinButton.OTHER_WAY),
                     ) { Text(if (hasPad) "Use the keyboard" else "Use the PIN pad") }
                 }
-                CancelButton(
-                    onBack,
-                    Modifier.focusRequester(cancel).onFocusChanged { isCancelFocused = it.isFocused },
-                )
+                CancelButton(asked::stop, Modifier.button(PinButton.CANCEL))
             }
-        } else if (tap != null) Above { TapOverlay(tap, onBack) }
+        } else if (tap != null) Above { TapOverlay(tap, onCancel = asked::stop.takeIf { canStop }) }
+    }
+    device.back(isCovered || canGoBack) {
+        if (!isCovered) { val _ = onBack() } else if (canStop) asked.stop()
     }
     // After the content, which may take the focus itself.
     LaunchedEffect(hasFocus) {
@@ -262,9 +303,14 @@ internal fun PinOverlay(
     }
 }
 
+/** Those below the place where the PIN is typed. [OTHER_WAY] is only there on a device with a pad. */
+private enum class PinButton { OTHER_WAY, CANCEL }
+
+private val ARROWS = setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)
+
 @Composable
-internal fun CancelButton(onBack: () -> Boolean, modifier: Modifier = Modifier) = TextButton(
-    onClick = { val _ = onBack() },
+internal fun CancelButton(onCancel: () -> Unit, modifier: Modifier = Modifier) = TextButton(
+    onClick = onCancel,
     modifier = Modifier.padding(bottom = 12.dp).then(modifier),
 ) { Text("Cancel") }
 

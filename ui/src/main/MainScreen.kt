@@ -2,7 +2,6 @@ package no.rosbach.pass.ui.main
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -30,6 +29,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -41,6 +41,7 @@ import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.health.StoreHealth
+import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.app.text.failure
 import no.rosbach.pass.app.text.forDisplay
@@ -51,6 +52,7 @@ import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.ui.LocalDevice
 import no.rosbach.pass.ui.StartAtLogin
+import no.rosbach.pass.ui.components.AskedFor
 import no.rosbach.pass.ui.components.ErrorText
 import no.rosbach.pass.ui.components.NoteText
 import no.rosbach.pass.ui.components.PinGuard
@@ -86,6 +88,15 @@ internal fun MainScreen(
 ) {
     val state = rememberMainState(model, isQuitWanted, onStay, chooseFile, discardFile, onQuit)
     val device = LocalDevice.current
+    val asked = remember(state) {
+        object : AskedFor {
+            @Composable
+            override fun canStopUse(phase: QuickPhase) =
+                model.cardUse.collectAsState().value != null || phase is QuickPhase.Working
+
+            override fun stop() = state.stopAsked()
+        }
+    }
     val scope = rememberCoroutineScope()
     val keyboard = PinKeyboard(model.settings.collectAsState().value.pinKeyboard) { isChosen ->
         // When it can't be saved, the settings stay as they were, and so does this.
@@ -93,13 +104,13 @@ internal fun MainScreen(
     }
     Box(Modifier.onPreviewKeyEvent(state::onKey)) {
         PinOverlay(
-            state.phases, state::phase, state::back, keyboard = keyboard, cardSince = model.cardBusySince,
+            state.phases, state::phase, asked, state::back, state.canGoBack, keyboard = keyboard,
+            cardSince = model.cardBusySince,
         ) { guard ->
             if (device.isPhone) PhoneMain(state, waitingCopy, guard, onQuit)
             else WideMain(state, waitingCopy, guard) { MainContent(state, guard, hotkey, startAtLogin, onQuit) }
         }
     }
-    device.back(state.canGoBack) { val _ = state.back() }
 }
 
 /** The layout that fits. What is typed and shown stays when the phone is turned. */
@@ -110,16 +121,17 @@ private fun PhoneMain(state: MainState, waitingCopy: Copied?, guard: PinGuard, o
         movableContentOf { MainContent(state, guard, hotkey = null, startAtLogin = null) { currentOnQuit() } }
     }
     val list = rememberLazyListState()
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val isNarrow = maxWidth < WIDE
-        SideEffect { state.isNarrow = isNarrow }
-        if (isNarrow) NarrowMain(state, waitingCopy, guard, list, content)
-        else WideMain(state, waitingCopy, guard, content)
-    }
+    // That of the whole window, so that nothing moves when the keyboard comes.
+    val size = LocalWindowInfo.current.containerDpSize
+    val isNarrow = size.width < WIDE || size.height < HIGH
+    SideEffect { state.isNarrow = isNarrow }
+    if (isNarrow) NarrowMain(state, waitingCopy, guard, list, content)
+    else WideMain(state, waitingCopy, guard, content)
 }
 
-/** From here on, the list and the entry fit beside each other. */
+/** From both on, the list and the entry fit beside each other, with the sync below. A turned phone isn't as high. */
 private val WIDE = 720.dp
+private val HIGH = 480.dp
 
 /** Whether there is only room for one thing beside another when both are small. */
 internal val LocalIsNarrow = compositionLocalOf { false }

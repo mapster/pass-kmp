@@ -75,10 +75,10 @@ class TestPhone(private val instrumentation: Instrumentation, takesScreenshots: 
         move(SimulatedKey.Move.TAKE_AWAY)
     }
 
-    /** Types the PIN on the pad, which must be there. */
-    fun typePin() {
+    /** Types the PIN on the pad, which must be there, or [pin] in its place. */
+    fun typePin(pin: String = PIN) {
         screen.waitFor("Use the keyboard")
-        for (digit in PIN) screen.tap("$digit")
+        for (digit in pin) screen.tap("$digit")
         screen.tap("OK")
     }
 

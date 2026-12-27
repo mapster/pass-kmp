@@ -2,8 +2,10 @@ package no.rosbach.pass.app.browse
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +22,7 @@ import no.rosbach.pass.app.PhoneRules
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.card.CardUse
 import no.rosbach.pass.app.conflict.ConflictResolver
 import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.copy.EntryCopier
@@ -81,6 +84,12 @@ class MainModel(
 
     /** See [CardAccess.busySince]. */
     val cardBusySince: StateFlow<Instant?> get() = card.busySince
+
+    /** See [CardAccess.use] and [CardAccess.stopUse]. */
+    val cardUse: StateFlow<CardUse?> get() = card.use
+
+    @IgnorableReturnValue
+    fun stopCardUse(): Boolean = card.stopUse()
 
     /** How the sync is going, or null when [syncProblem] says why the store can't be synced. */
     val syncState: StateFlow<SyncState>? get() = store.sync?.state
@@ -242,8 +251,11 @@ class MainModel(
             mutableIsSyncing.value = true
         }
         mutableSyncError.value = null
+        lateinit var job: Job
+        // The card is only used to choose it, or to log in, so there is nothing yet that would be left half done.
+        val begun = card.begin(stop = { job.cancel() })
         // Not `async`, which would keep an unexpected exception to itself.
-        val job = scope.launch(card.begin()) {
+        job = scope.launch(begun, CoroutineStart.LAZY) {
             val outcome = action()
             // What the sync itself failed with is in its state, and what putting the files back did in [setAside].
             val toldElsewhere: List<UseCardError?> =
@@ -259,6 +271,7 @@ class MainModel(
             end()
             result.cancel()
         }
+        val _ = job.start()
         return result
     }
 

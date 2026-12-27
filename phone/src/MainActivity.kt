@@ -2,6 +2,7 @@ package no.rosbach.pass.phone
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
@@ -40,6 +41,12 @@ class MainActivity : ProtectedActivity() {
         setContent {
             CompositionLocalProvider(LocalDevice provides DEVICE) { AppTheme { Screen() } }
         }
+    }
+
+    /** The screens follow what has changed themselves, but not what is in the bars of Android: dark or light. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        enableEdgeToEdge()
     }
 
     @Composable

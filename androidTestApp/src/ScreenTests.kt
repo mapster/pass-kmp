@@ -113,6 +113,25 @@ fun TestPhone.`a wrong PIN keeps the pad and says how many tries are left`() {
     screen.waitFor("alice")
 }
 
+/** In the setup, where the key stays at the phone meanwhile. The server lets the user take that long. */
+fun TestPhone.`a wrong PIN for the clone is asked for again and the clone goes on`() {
+    setUpUntilAddress()
+    cloneUntilPin()
+    // The button of the phone stops it, and then it begins anew.
+    screen.back()
+    screen.isGone("Use the keyboard")
+    screen.tap("Clone")
+    typePin("111111")
+    screen.waitFor(TestPhone.HOLD_KEY)
+    move(SimulatedKey.Move.HOLD)
+    screen.waitFor("Wrong PIN. 2 attempts left.")
+    screen.waitFor("No digits typed")
+    screen.screenshot("setup-pin-wrong")
+    typePin()
+    screen.waitFor("On this YubiKey")
+    move(SimulatedKey.Move.TAKE_AWAY)
+}
+
 /** Every other screen, for its picture, and that the button of the phone leaves each. */
 fun TestPhone.`the back button of the phone leaves every screen`() {
     setUp()
@@ -182,10 +201,16 @@ fun TestPhone.`what is typed stays when the phone is turned`() {
     screen.hideKeyboard()
     screen.turn(Surface.ROTATION_90)
     try {
-        // There is room for the list beside it.
-        screen.waitFor("Search")
-        screen.screenshot("landscape")
+        // It isn't high enough for the list beside it.
         screen.waitFor("personal/example.org")
+        screen.waitFor("← Back")
+        screen.isGone("Search")
+        screen.screenshot("landscape")
+        screen.tap("personal/example.org")
+        screen.waitForKeyboard()
+        screen.screenshot("landscape-keyboard")
+        screen.waitFor("personal/example.org")
+        screen.hideKeyboard()
     } finally {
         screen.turn(Surface.ROTATION_0)
     }
@@ -194,24 +219,106 @@ fun TestPhone.`what is typed stays when the phone is turned`() {
     screen.scrollTo("bob")
 }
 
-/** With the phone turned, where the settings can be reached from the form. */
+/** With the phone turned: the list, an entry, and the PIN, with and without the keyboard. */
+fun TestPhone.`a turned phone has room for the PIN pad and for what is typed`() {
+    setUp()
+    application.phone.app.card.clearPin()
+    screen.turn(Surface.ROTATION_90)
+    try {
+        screen.waitFor("Details")
+        screen.screenshot("landscape-list")
+        screen.tap("Search")
+        screen.waitForKeyboard()
+        screen.type("example.c")
+        screen.isGone("wiki.example")
+        screen.screenshot("landscape-search")
+        screen.hideKeyboard()
+        screen.tap("example.com")
+        screen.scrollTo("Unlock")
+        screen.screenshot("landscape-entry")
+        screen.tap("Unlock")
+        screen.waitFor("No digits typed")
+        screen.screenshot("landscape-pin")
+        for (digit in TestPhone.PIN) {
+            screen.scrollTo("$digit")
+            screen.tap("$digit")
+        }
+        screen.scrollTo("Use the keyboard")
+        screen.tap("Use the keyboard")
+        screen.waitForKeyboard()
+        screen.type(TestPhone.PIN)
+        screen.screenshot("landscape-pin-keyboard")
+        screen.enter()
+        tapKey("alice")
+    } finally {
+        screen.turn(Surface.ROTATION_0)
+    }
+}
+
+/** What is typed on the pad is nowhere else, so it would be gone if Android made the screen anew. */
+fun TestPhone.`the app follows the theme and sizes and language of the phone and loses nothing`() {
+    setUp()
+    application.phone.app.card.clearPin()
+    unlock()
+    for (digit in "12") screen.tap("$digit")
+    screen.waitFor("2 digits typed")
+    val before = screen.placeOf("Use the keyboard")
+    val delete = screen.placeOf("Delete")
+    val ok = screen.placeOf("OK")
+    val [night, letters] = "cmd uimode night" to "settings put system font_scale"
+    val wasNight = "yes" in run(night)
+    val language = "cmd locale set-app-locales ${application.packageName} --user current --locales"
+    try {
+        val _ = run("$night ${if (wasNight) "no" else "yes"}")
+        Thread.sleep(2000)
+        screen.waitFor("2 digits typed")
+        screen.screenshot("other-theme")
+        val _ = run("$letters 1.5")
+        waitUntil("the letters are larger") { screen.placeOf("Use the keyboard").width() > before.width() * 1.2 }
+        screen.waitFor("2 digits typed")
+        val _ = run("$letters 1.0")
+        waitUntil("they are as before") { screen.placeOf("Use the keyboard").width() == before.width() }
+        val _ = run("wm density ${application.resources.displayMetrics.densityDpi * 3 / 4}")
+        waitUntil("everything is smaller") { screen.placeOf("Use the keyboard").width() < before.width() * 0.9 }
+        screen.waitFor("2 digits typed")
+        val _ = run("wm density reset")
+        waitUntil("it is as before") { screen.placeOf("Use the keyboard").width() == before.width() }
+        // It is written from right to left, but the pad isn't.
+        val _ = run("$language ar")
+        Thread.sleep(2000)
+        screen.waitFor("2 digits typed")
+        check(screen.placeOf("Delete") == delete && screen.placeOf("OK") == ok) { "The pad has other places" }
+        screen.screenshot("other-language")
+        screen.back()
+        waitUntil("the sides are swapped") { screen.placeOf("← Back").left > delete.right }
+    } finally {
+        val _ = run("$language ")
+        val _ = run("wm density reset")
+        val _ = run("$letters 1.0")
+        val _ = run("$night ${if (wasNight) "yes" else "no"}")
+    }
+    waitUntil("the sides are as before") { screen.placeOf("← Back").left < delete.left }
+}
+
+/** On a screen with as much room as that of a tablet, where the settings can be reached from the form. */
 fun TestPhone.`Quit from the settings asks about a changed draft first`() {
     setUp()
     screen.tap("New entry")
     screen.fill("Name", "personal/example.org")
     screen.hideKeyboard()
-    screen.turn(Surface.ROTATION_90)
+    // 1080 pixels are 864 dp then.
+    val _ = run("wm density 200")
     try {
         screen.tap("Settings")
         screen.waitFor("Discard your changes?")
-        screen.screenshot("landscape-question")
+        screen.screenshot("tablet-question")
         screen.tap("Keep editing")
         screen.waitFor("personal/example.org")
         screen.tap("Settings")
         screen.tap("Discard")
         quit()
     } finally {
-        screen.turn(Surface.ROTATION_0)
+        val _ = run("wm density reset")
     }
 }
 
@@ -282,9 +389,9 @@ fun TestPhone.`a key file is chosen with the picker and its copy is deleted`() {
     }
 }
 
-/** The strip that the other self-tests hide. */
+/** The strip that the other self-tests hide, also after one of them was stopped before its end. */
 fun TestPhone.`a person can hold the simulated key to the phone`() {
-    check(application.selfTestMark.delete())
+    application.selfTestMark.leaveBehind()
     openApp()
     screen.waitFor("TEST APP with a simulated key")
     screen.screenshot("strip")

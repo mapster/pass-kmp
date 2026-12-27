@@ -1,17 +1,21 @@
 package no.rosbach.pass.ui.main
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -29,6 +33,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import no.rosbach.pass.app.browse.Browser
 import no.rosbach.pass.app.copy.Copied
@@ -47,6 +52,9 @@ import no.rosbach.pass.ui.quick.syncStatus
 /**
  * For a phone: the entries with the search above them, or in their place the one thing that the user has opened, which
  * is the [content] or all about the sync. [list] is where the entries are scrolled to, also while they don't show.
+ *
+ * When there is hardly any height left, as on a turned phone with the keyboard, only the search and the entries show in
+ * the list. Anything else is as high as it needs then, and scrolls as a whole beside what scrolls in it.
  */
 @Composable
 internal fun NarrowMain(
@@ -57,31 +65,61 @@ internal fun NarrowMain(
     content: @Composable () -> Unit,
 ) = CompositionLocalProvider(LocalIsNarrow provides true) {
     // Also while the list doesn't show, so that it is only the user who moves it otherwise.
-    LaunchedEffect(state, list) { snapshotFlow { state.query.text }.drop(1).collect { list.scrollToItem(0) } }
-    Column(Modifier.fillMaxSize()) {
-        if (!state.isListShown) {
-            TextButton(onClick = { val _ = state.back() }, Modifier.padding(horizontal = 4.dp)) { Text("← Back") }
-            HorizontalDivider()
-        }
-        NotesAbove(state, guard, hasWarnings = state.isListShown)
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            when {
-                state.isListShown -> Entries(state, guard, list)
-                state.panel == Panel.ENTRY && state.draft == null && state.isSyncOpen ->
-                    Column { MainSync(state, guard) }
-                else -> content()
+    // By what is searched for, as the text is another one also when only the cursor has moved.
+    LaunchedEffect(state, list) {
+        snapshotFlow { state.query.text.toString() to state.entries.profile }.distinctUntilChanged().drop(1)
+            .collect { list.scrollToItem(0) }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val isAsked = state.keys.asked != null
+        val hasFailed = state.entries.phase is QuickPhase.Failed
+        val isShort = state.isListShown && !isAsked && !hasFailed && maxHeight < SHORT
+        val needed = when {
+            isShort -> 0.dp
+            !state.isListShown -> SCREEN
+            else -> {
+                val hasWarnings = state.model.keyWarnings.collectAsState().value.isNotEmpty()
+                LIST + (if (isAsked) QUESTION else if (hasWarnings) NOTE else 0.dp) + if (hasFailed) NOTE else 0.dp
             }
         }
-        NotesBelow(state.model, waitingCopy)
-        if (state.isListShown) {
-            HorizontalDivider()
-            SyncLine(state, guard)
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).height(maxOf(maxHeight, needed))) {
+            if (!state.isListShown) {
+                TextButton(onClick = { val _ = state.back() }, Modifier.padding(horizontal = 4.dp)) { Text("← Back") }
+                HorizontalDivider()
+            }
+            if (!isShort) NotesAbove(state, guard, hasWarnings = state.isListShown)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    state.isListShown -> Entries(state, guard, list, isShort)
+                    state.panel == Panel.ENTRY && state.draft == null && state.isSyncOpen ->
+                        Column { MainSync(state, guard) }
+                    else -> content()
+                }
+            }
+            if (!isShort) NotesBelow(state.model, waitingCopy)
+            if (state.isListShown && !isShort) {
+                HorizontalDivider()
+                SyncLine(state, guard)
+            }
         }
     }
 }
 
+/** With less, nothing but the search has room above two entries. */
+private val SHORT = 240.dp
+
+/** What it takes to use the list with all that is around it, and any other screen with a question above it. */
+private val LIST = 290.dp
+private val SCREEN = 360.dp
+
+/** The most that a question above the list takes, and that a warning there does. */
+private val QUESTION = 240.dp
+private val NOTE = 130.dp
+
 @Composable
-private fun Entries(state: MainState, guard: PinGuard, list: LazyListState) = Column(Modifier.fillMaxSize()) {
+private fun Entries(state: MainState, guard: PinGuard, list: LazyListState, isShort: Boolean) = Column(
+    Modifier.fillMaxSize(),
+) {
     val model = state.model
     val entries = state.entries
     OutlinedTextField(
@@ -95,7 +133,7 @@ private fun Entries(state: MainState, guard: PinGuard, list: LazyListState) = Co
         lineLimits = TextFieldLineLimits.SingleLine,
     )
     val profiles by model.profiles.collectAsState()
-    if (profiles.isNotEmpty()) Profiles(profiles, entries.profile, model.browser::showProfile)
+    if (profiles.isNotEmpty() && !isShort) Profiles(profiles, entries.profile, model.browser::showProfile)
     HorizontalDivider()
     (entries.phase as? QuickPhase.Failed)?.let { CopyFailed(it, model.browser) }
     if (entries.hits.isEmpty()) {
@@ -125,6 +163,7 @@ private fun Entries(state: MainState, guard: PinGuard, list: LazyListState) = Co
             ) { state.select(hit.name) }
         }
     }
+    if (isShort) return@Column
     HorizontalDivider()
     Row(Modifier.padding(horizontal = 8.dp)) {
         TextButton(state::create, enabled = model.canChange) { Text("New entry") }

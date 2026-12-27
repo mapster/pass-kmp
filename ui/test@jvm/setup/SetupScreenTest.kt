@@ -44,6 +44,7 @@ import no.rosbach.pass.core.ok
 import no.rosbach.pass.ui.AppTheme
 import no.rosbach.pass.ui.Phone
 import no.rosbach.pass.ui.assertReachable
+import no.rosbach.pass.ui.components.CountedStops
 import no.rosbach.pass.ui.components.PinOverlay
 import no.rosbach.pass.ui.runPhoneTest
 import no.rosbach.pass.ui.semantics
@@ -86,7 +87,7 @@ class SetupScreenTest {
         setContent {
             val phases = MutableStateFlow<QuickPhase>(QuickPhase.Searching)
             AppTheme {
-                PinOverlay(phases, { phases.value }, { false }) {
+                PinOverlay(phases, { phases.value }, CountedStops()) {
                     SetupStepView(step, actions, isRunning, null, clipboard, it)
                 }
             }
@@ -322,7 +323,7 @@ class SetupScreenTest {
                 val phases = MutableStateFlow<QuickPhase>(QuickPhase.Searching)
                 setContent {
                     phone.Screen {
-                        PinOverlay(phases, { phases.value }, { false }) {
+                        PinOverlay(phases, { phases.value }, CountedStops()) {
                             SetupStepView(shown, actions, false, null, clipboard, it)
                         }
                     }
@@ -342,7 +343,7 @@ class SetupScreenTest {
             val phases = MutableStateFlow<QuickPhase>(QuickPhase.Searching)
             setContent {
                 phone.Screen {
-                    PinOverlay(phases, { phases.value }, { false }) {
+                    PinOverlay(phases, { phases.value }, CountedStops()) {
                         SetupStepView(step, actions, false, null, clipboard, it)
                     }
                 }

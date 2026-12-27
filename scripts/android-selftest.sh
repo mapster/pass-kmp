@@ -138,8 +138,11 @@ done
 
 server=
 port=
+files="/sdcard/Android/data/$app/files"
+# The file says that a self-test runs, which one that was stopped can't take back.
 trap 'trap "" INT TERM HUP
     end_group "$server" 5
+    phone shell "rm -f $files/self-test" > /dev/null 2>&1 || true
     [[ -z "$port" ]] || phone reverse --remove "tcp:$port" > /dev/null 2>&1 || true' EXIT
 mkdir "$SELFTEST_DIR/server"
 cd "$root"
@@ -155,7 +158,6 @@ port="$(< "$SELFTEST_DIR/server/port")"
 uid="$(phone shell "cmd package list packages -U $app" | sed -n "s/^package:$app uid://p" | tr -d '\r')"
 phone reverse "tcp:$port" "tcp:$port" > /dev/null
 
-files="/sdcard/Android/data/$app/files"
 arguments=()
 [[ -z "${SELFTEST_SCREENSHOTS:-}" ]] || arguments+=(-e screenshots 1)
 failed=0

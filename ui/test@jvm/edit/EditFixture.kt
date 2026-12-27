@@ -27,6 +27,7 @@ import no.rosbach.pass.app.copy.SystemClipboard
 import no.rosbach.pass.app.quick.QuickSearch
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
+import no.rosbach.pass.cardsim.ManualTap
 import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKey
@@ -63,15 +64,20 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The models of the main window, with a clone of a store from a real SSH server, and a simulated card whose PIN is
- * remembered from the start. The entries are for [recipients], who are trusted.
+ * remembered from the start. The entries are for [recipients], who are trusted. With a [phone], [simulated] is held to
+ * that at first.
  */
-internal class EditFixture(private val directory: Path, private val recipients: List<TestKey> = listOf(testKey)) :
-    AutoCloseable {
+internal class EditFixture(
+    private val directory: Path,
+    private val recipients: List<TestKey> = listOf(testKey),
+    private val phone: ManualTap? = null,
+) : AutoCloseable {
     val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     val paths = AppPaths(directory)
     val settings = SettingsFile.open(paths).throwIfError()
     private val knownHosts = KnownHosts(paths.knownHosts)
-    private val card = CardAccess(SimCardConnector(SoftwareOpenPgpCard(testKey)), settings.current, scope)
+    val simulated = SoftwareOpenPgpCard(testKey)
+    val card = CardAccess(phone ?: SimCardConnector(simulated), settings.current, scope)
     private lateinit var server: GitTestServer
     lateinit var store: StoreSession
         private set
@@ -89,6 +95,7 @@ internal class EditFixture(private val directory: Path, private val recipients: 
     private val files = sortedMapOf<String, ByteArray>()
 
     fun start(vararg entries: Pair<String, String>) = runBlocking {
+        phone?.hold(simulated)
         val answering = scope.launch { card.prompt.collect { it?.submit(Pin("123456".toCharArray())) } }
         val identity = CardSshIdentity.read(card.session).throwIfError()
         settings.update { settings ->
@@ -256,6 +263,13 @@ internal class EditFixture(private val directory: Path, private val recipients: 
     }
 
     fun forgetPin() = runBlocking { card.clearPin().join() }
+
+    /** With the card there, as after the user has typed it. */
+    fun rememberPin() = runBlocking {
+        val answering = scope.launch { card.prompt.filterNotNull().first().submit(Pin("123456".toCharArray())) }
+        card.session.withUnlockedCard(emptySet(), PinPurpose.DECRYPT) { _, _ -> }.throwIfError()
+        answering.cancelAndJoin()
+    }
 
     /** Has the PIN asked for, as a sync does. */
     fun askForPin(): Job {

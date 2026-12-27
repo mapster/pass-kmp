@@ -6,6 +6,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType.Companion.Confirm
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType.Companion.ContextClick
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ComposeUiTest
@@ -59,7 +61,10 @@ import no.rosbach.pass.gitsim.commitFiles
 import no.rosbach.pass.gitsim.file
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.AfterTest
@@ -267,20 +272,114 @@ class AppScreenTest {
             await { app.card.prompt.value != null || app.card.wanted.value != null }
             if (app.card.prompt.value != null) enterPin()
             awaitText(HOLD)
+            val felt = phone.vibrations.size
             key.hold(simulated)
             await { step is SetupStep.TrustKeys }
-            await { phone.vibrations.isNotEmpty() }
+            // For the clone: the key was found, and may go. The requests before that were stopped.
+            await { phone.vibrations.size >= felt + 2 }
+            assertEquals(listOf(ContextClick, Confirm), phone.vibrations.drop(felt).take(2))
             click("Trust these keys")
             await { app.state.value is AppState.Ready }
             awaitText("Details")
         }
     }
 
+    /** Until the question for the PIN of the clone, on a phone. */
+    private fun ComposeUiTest.cloneUntilPin(server: GitTestServer, key: ManualTap, phone: Phone) {
+        show { phone.Screen { it() } }
+        await { step is SetupStep.Card }
+        click("Use this YubiKey")
+        awaitText(HOLD)
+        key.hold(simulated)
+        await { step is SetupStep.Remote }
+        key.remove()
+        await { onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        onNode(hasSetTextAction()).performTextReplacement(
+            "ssh://git@127.0.0.1:${server.remote.port}/srv/it's%20a%20store.git",
+        )
+        click("Clone")
+        await { step is SetupStep.HostKey }
+        click("Trust")
+        awaitText("Use the keyboard")
+    }
+
+    @Test
+    fun `on a phone, a new window can stop what the setup does with the key, in both steps`() {
+        val server = serve()
+        val key = ManualTap()
+        reader = key
+        val phone = Phone()
+        val ways = listOf<ComposeUiTest.() -> Unit>({ onNodeWithText("Cancel").performClick() }, { phone.back() })
+        runPhoneTest(phone) {
+            cloneUntilPin(server, key, phone)
+            enterPin()
+            awaitText(HOLD)
+            for (stop in ways) {
+                phone.restart(this) {}
+                awaitText(HOLD)
+                stop()
+                await { (step as? SetupStep.Remote)?.busy == false }
+                assertFalse(phone.canGoBack)
+                val reading = CountDownLatch(1)
+                val commands = AtomicInteger()
+                // With the first one, the app finds out that it is an OpenPGP card.
+                key.afterCommand = { if (commands.incrementAndGet() > 1) reading.await() }
+                click("Clone")
+                await { app.card.prompt.value != null || app.card.wanted.value != null }
+                if (app.card.prompt.value != null) enterPin()
+                awaitText(HOLD)
+                key.hold(simulated)
+                awaitText(KEEP)
+                phone.restart(this) {}
+                awaitText(KEEP)
+                stop()
+                waitForIdle()
+                onNodeWithText("Cancel").assertDoesNotExist()
+                onNodeWithText(KEEP).assertIsDisplayed()
+                // It does nothing until the key is free.
+                phone.back()
+                reading.countDown()
+                await { (step as? SetupStep.Remote)?.busy == false }
+                assertFalse(Files.exists(paths.store))
+                key.afterCommand = {}
+                key.remove()
+                click("Clone")
+                await { app.card.prompt.value != null || app.card.wanted.value != null }
+                if (app.card.prompt.value != null) enterPin()
+                awaitText(HOLD)
+            }
+            key.hold(simulated)
+            await { step is SetupStep.TrustKeys }
+        }
+    }
+
+    @Test
+    fun `on a phone, a wrong PIN for the clone is asked for again, and the clone goes on`() {
+        val server = serve()
+        val key = ManualTap()
+        reader = key
+        val phone = Phone()
+        runPhoneTest(phone) {
+            cloneUntilPin(server, key, phone)
+            enterPin("111111")
+            awaitText(HOLD)
+            key.hold(simulated)
+            awaitText("Wrong PIN. 2 attempts left.")
+            onNodeWithText("To log in to your git host").assertIsDisplayed()
+            assertEquals(2, simulated.userPinRetriesLeft)
+            assertTrue((step as SetupStep.Remote).busy)
+            enterPin()
+            await { step is SetupStep.TrustKeys }
+            assertEquals(3, simulated.userPinRetriesLeft)
+            assertEquals(2, simulated.transmitted.count { it[1].toInt() == 0x20 && it.size > 5 })
+        }
+    }
+
     private fun ComposeUiTest.awaitText(text: String) =
         await { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
 
-    private fun ComposeUiTest.enterPin() {
-        for (digit in "123456") click("$digit")
+    private fun ComposeUiTest.enterPin(pin: String = "123456") {
+        for (digit in pin) click("$digit")
         click("OK")
     }
 
@@ -299,6 +398,7 @@ class AppScreenTest {
 
     private companion object {
         const val HOLD = "Hold your YubiKey to the back of the phone, or plug it in."
+        const val KEEP = "Reading the YubiKey. Keep it there."
         val testKey = TestKeys.rsa()
         val PASSWORD_FIELD = SemanticsMatcher.keyIsDefined(SemanticsProperties.Password)
     }

@@ -13,6 +13,8 @@ import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.card.PinPrompt
+import no.rosbach.pass.app.card.PromptSource
 import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.ExpiredRecipient
@@ -24,15 +26,23 @@ import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.AppFileUnusable
+import no.rosbach.pass.core.errors.CardFailure
+import no.rosbach.pass.core.errors.CardIoError
 import no.rosbach.pass.core.errors.EntryNotFound
 import no.rosbach.pass.core.errors.GitIoFailure
 import no.rosbach.pass.core.errors.ImportKeyError
 import no.rosbach.pass.core.errors.KeyChanged
+import no.rosbach.pass.core.errors.NoMatchingKey
 import no.rosbach.pass.core.errors.OpenError
+import no.rosbach.pass.core.errors.PinBlocked
+import no.rosbach.pass.core.errors.PinEntryCancelled
+import no.rosbach.pass.core.errors.PinKdfUnsupported
+import no.rosbach.pass.core.errors.PinTooLong
 import no.rosbach.pass.core.errors.ReadEntryError
 import no.rosbach.pass.core.errors.RecipientExpired
 import no.rosbach.pass.core.errors.StoreIoFailure
 import no.rosbach.pass.core.errors.TrustKeyError
+import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.map
 import no.rosbach.pass.core.ok
@@ -340,7 +350,7 @@ class StoreSession private constructor(
             withContext(NonCancellable) {
                 withContext(Dispatchers.IO) {
                     val store = PasswordStore(paths.store)
-                    val credentials = CardCredentials(settings, card.session)
+                    val credentials = CardCredentials(settings, card)
                     val access = GitAccess(credentials, knownHosts) { remote ->
                         network?.permit(remote, mayAsk = credentials.mayPrompt) ?: Unit.ok()
                     }
@@ -399,8 +409,11 @@ data class ImportedKey(val isUsed: Boolean, val hasOther: Boolean, val unread: S
  */
 data class TrustedKey(val unread: StoreIoFailure?)
 
-/** Logs in with the card's key that is in the settings at that moment. */
-internal class CardCredentials(private val settings: SettingsFile, private val session: CardSession) :
+/**
+ * Logs in with the card's key that is in the settings at that moment. On a phone, the user is asked again after a wrong
+ * PIN, as they would have to begin anew otherwise, and hold the card there again. On a computer, that ends the login.
+ */
+internal class CardCredentials(private val settings: SettingsFile, private val card: CardAccess) :
     GitCredentialProvider {
     /** See [StoreSession.syncMayPrompt]. */
     @Volatile
@@ -415,13 +428,32 @@ internal class CardCredentials(private val settings: SettingsFile, private val s
             ?: return GitIoFailure("log in", "no card has been chosen in the settings").err()
         val identity = CardSshIdentity.parse(line)
             ?: return GitIoFailure("log in", "the card's SSH key in the settings is not valid").err()
-        return listOf(Signer(CardSshSigner(session, identity) { mayPrompt }, begun)).ok()
+        val signer = CardSshSigner(card.session, identity) { mayPrompt }
+        return listOf(Signer(signer, begun, asksAgain = { card.hasTap && mayPrompt })).ok()
     }
 }
 
-private class Signer(private val signer: SshSigner, private val context: CoroutineContext) : SshSigner by signer {
-    override suspend fun sign(data: ByteArray, algorithm: SshSignatureAlgorithm) =
-        withContext(context) { signer.sign(data, algorithm) }
+/** Signs in [context]. While [asksAgain], a PIN that didn't do is asked for again, for as long as there may be one. */
+private class Signer(
+    private val signer: SshSigner,
+    private val context: CoroutineContext,
+    private val asksAgain: () -> Boolean,
+) : SshSigner by signer {
+    override suspend fun sign(data: ByteArray, algorithm: SshSignatureAlgorithm): Outcome<ByteArray, CardFailure> {
+        var outcome = withContext(context) { signer.sign(data, algorithm) }
+        while (true) {
+            val error = (outcome as? Outcome.Err)?.error ?: return outcome
+            val mayTryAnother = when (error) {
+                is WrongPin -> error.retriesLeft > 0
+                PinTooLong -> true
+                PinBlocked, PinEntryCancelled, PinKdfUnsupported, is NoMatchingKey, is CardIoError -> false
+            }
+            if (!mayTryAnother || !asksAgain()) return outcome
+            // The session has forgotten the PIN that was wrong, so it needs another from the user.
+            val asking = PromptSource { request -> PinPrompt(request, error = error) }
+            outcome = withContext(context + asking) { signer.sign(data, algorithm) }
+        }
+    }
 }
 
 private fun Settings.trusted(): Set<Fingerprint> = trustedKeys.map(::Fingerprint).toSet()

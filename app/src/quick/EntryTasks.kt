@@ -93,7 +93,7 @@ internal class EntryTasks(
                 asked != null -> QuickPhase.Pin(asked, running.task.entry)
                 failure?.retry?.isAnswered == false ->
                     QuickPhase.Pin(failure.retry, failure.task.entry, failure.error)
-                elsewhere != null -> QuickPhase.Pin(elsewhere, elsewhere.entry)
+                elsewhere != null -> QuickPhase.Pin(elsewhere, elsewhere.entry, elsewhere.error)
                 wanted != null -> QuickPhase.Tap(card.wantedFor?.findEntry?.invoke(), wanted.lastProblem)
                 running != null -> copier.waitingFor.value?.let(QuickPhase::WaitingForCard)
                     ?: QuickPhase.Working(card.busySince.value)
@@ -130,7 +130,7 @@ internal class EntryTasks(
     private fun start(task: EntryTask, prompt: PinPrompt?) {
         val run = Running(task)
         run.prompt = prompt
-        run.source = PromptSource(task::entry) { request -> promptFor(run, request) }
+        run.source = PromptSource(task::entry, stop = { stopFromCard(run) }) { request -> promptFor(run, request) }
         run.job = scope.launch(run.source, CoroutineStart.LAZY) { run(run) }
         running = run
         failure = null
@@ -233,6 +233,9 @@ internal class EntryTasks(
         onChange()
     }
 
+    /** Stops [run] if it still goes on, and nothing that has begun since. */
+    private fun stopFromCard(run: Running): Unit = synchronized(lock) { if (running === run) stop() }
+
     /** Forgets the last error, and stops asking for another PIN after it. */
     fun forgetFailure() {
         val forgotten = failure ?: return
@@ -245,16 +248,28 @@ internal class EntryTasks(
      * Stops what is going on and returns true, or returns false when there is nothing to stop. That is a PIN prompt,
      * whoever it is for, something that waits for a tap, a task, or an error that is showing. [shown] is the [phase]
      * that the user sees.
+     *
+     * On a phone, what waits for the user covers everything else. So when that is something elsewhere, only that ends,
+     * and a task or an error here stays.
      */
     fun back(shown: QuickPhase): Boolean {
         val elsewhere = promptElsewhere()
         val isTapElsewhere = isTapElsewhere()
         if (elsewhere == null && !isTapElsewhere && running == null && failure == null) return false
+        if (card.hasTap && elsewhere != null && (shown as? QuickPhase.Pin)?.prompt === elsewhere) {
+            elsewhere.cancel()
+            onChange()
+            return true
+        }
+        if (isTapElsewhere && shown is QuickPhase.Tap) {
+            card.stopWaiting()
+            onChange()
+            return true
+        }
         stop()
         forgetFailure()
         // Only when it is the one that shows, and not behind a prompt of ours.
         if ((shown as? QuickPhase.Pin)?.prompt === elsewhere) elsewhere?.cancel()
-        if (shown is QuickPhase.Tap && isTapElsewhere) card.stopWaiting()
         onChange()
         return true
     }

@@ -98,8 +98,12 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
   app needs `isOutside`, and finds nothing of the app in its memory. So does one about the app in the background, as
   Android never takes the process of a self-test for that.
 - What a phone does otherwise than a computer is in `LocalDevice` of `ui`: the PIN pad, the request for the key, going
-  back, and one thing at a time below 720 dp. The desktop has the wide layout at every width. Test a changed screen with
-  `runPhoneTest` and `assertReachable`, also with large letters.
+  back, and one thing at a time below 720 dp of width or 480 dp of height, so also when it is turned. The desktop has
+  the wide layout at every size. Test a changed screen with `runPhoneTest` and `assertReachable`, also with large
+  letters, and turned with a keyboard (`SMALL_TURNED`, `TURNED_KEYBOARD`).
+- While the PIN pad or the request for the key is over a screen, Cancel and going back only stop what that is for, with
+  `CardAccess.stopUse`, and never touch the screen under it. What can't be stopped then has no Cancel. Whatever begins
+  something that may ask for the key says how it is stopped, in `CardAccess.begin` or `PromptSource`.
 - `rememberSaveable` is written to the disk by Android: nothing secret in it, nor the name of an entry.
 - The simulated key of `androidTestApp` isn't at the phone until something holds it there. A self-test does so with
   `tapKey(…)`, which waits until the app asks for it, and `move(…)`, which can also take it away too soon.

@@ -33,7 +33,7 @@ open class SelfTest : Instrumentation() {
         val test = selfTests.find { it.name == name } ?: return end("failure" to "There is no test '$name'")
         val takesScreenshots = arguments.containsKey("screenshots")
         val phone = TestPhone(this, takesScreenshots)
-        phone.application.selfTestMark.writeText("")
+        phone.application.selfTestMark.set()
         try {
             if (!test.asksForNotifications) phone.allowNotifications()
             test.run(phone, isBefore = arguments.containsKey("before"))
@@ -50,7 +50,7 @@ open class SelfTest : Instrumentation() {
     }
 
     private fun end(vararg results: Pair<String, String>) {
-        val _ = (targetContext.applicationContext as TestApplication).selfTestMark.delete()
+        (targetContext.applicationContext as TestApplication).selfTestMark.clear()
         finish(Activity.RESULT_OK, Bundle().apply { for ([key, value] in results) putString(key, value) })
     }
 }

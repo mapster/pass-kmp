@@ -42,6 +42,9 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
         touch(start, MotionEvent.ACTION_UP, place.exactCenterX(), place.exactCenterY())
     }
 
+    /** Where [text] is, in pixels, once it can be tapped and stays where it is. */
+    fun placeOf(text: String): Rect = steadyPlaceOf(text)
+
     /** Waits for [text] as [tap] does, and swipes it away to the right. */
     fun swipe(text: String) {
         val place = steadyPlaceOf(text)
@@ -57,9 +60,9 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
     }
 
     private fun steadyPlaceOf(text: String): Rect = waitFor("'$text' to tap") {
-        val first = placeOf(text) ?: return@waitFor null
+        val first = placeNow(text) ?: return@waitFor null
         Thread.sleep(PAUSE_MILLIS)
-        first.takeIf { it == placeOf(text) }
+        first.takeIf { it == placeNow(text) }
     }
 
     /** In a touch that began at [start]. */
@@ -98,18 +101,21 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
 
     fun back() = press(KeyEvent.KEYCODE_BACK)
 
+    private fun hasKeyboard() = automation.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+
+    fun waitForKeyboard() = waitFor("the keyboard") { if (hasKeyboard()) Unit else null }
+
     /** Closes the keyboard on the screen, which covers a part of the app, if there is one within 3 seconds. */
     fun hideKeyboard() {
-        fun isShown() = automation.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
         // It comes a while after the field that it is for.
         val end = SystemClock.uptimeMillis() + KEYBOARD_MILLIS
-        while (!isShown()) {
+        while (!hasKeyboard()) {
             if (SystemClock.uptimeMillis() > end) return
             Thread.sleep(PAUSE_MILLIS)
         }
         Thread.sleep(SETTLING_MILLIS)
         back()
-        waitFor("the keyboard to go away") { if (isShown()) null else Unit }
+        waitFor("the keyboard to go away") { if (hasKeyboard()) null else Unit }
     }
 
     fun home() = press(KeyEvent.KEYCODE_HOME)
@@ -128,7 +134,7 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
 
     /** Scrolls down until [text] can be tapped, in whatever can be scrolled. */
     fun scrollTo(text: String) = waitFor("'$text' after scrolling") {
-        if (placeOf(text) != null) return@waitFor Unit
+        if (placeNow(text) != null) return@waitFor Unit
         for (node in nodes().filter { it.isScrollable }.toList()) {
             // It says whether there was any more of it.
             val _ = node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
@@ -164,7 +170,7 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
      * Where [text] can be tapped now, or null. A disabled button can't be, nor what is out of sight, or under another
      * window, such as the keyboard, or what Android shows for a while after something was copied.
      */
-    private fun placeOf(text: String): Rect? {
+    private fun placeNow(text: String): Rect? {
         val above = Region()
         for ([window, root] in windows()) {
             // The keyboard has a button for its own settings.

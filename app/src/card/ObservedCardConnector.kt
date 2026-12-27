@@ -1,11 +1,14 @@
 package no.rosbach.pass.app.card
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.CardUnavailable
-import no.rosbach.pass.core.map
+import no.rosbach.pass.core.err
+import no.rosbach.pass.core.ifError
+import no.rosbach.pass.core.ok
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.crypto.card.CardTap
 import no.rosbach.pass.crypto.card.CardTransport
@@ -16,12 +19,14 @@ import kotlin.time.Instant
 /**
  * Opens cards with [delegate] and tells when one is in use. Connections must come one at a time, as they do from a
  * `CardSession`. [onClosed] is called after each connection is closed, on the thread that closed it. [onTap] is called
- * before each wait for a tap, in the coroutine that waits.
+ * before each wait for a tap, in the coroutine that waits. When that didn't lead to a connection, as the wait was
+ * cancelled or there was no card after all, [onNoCard] is called.
  */
 class ObservedCardConnector(
     private val delegate: CardConnector,
     private val clock: Clock,
     private val onTap: suspend () -> Unit = {},
+    private val onNoCard: () -> Unit = {},
     private val onClosed: () -> Unit = {},
 ) : CardConnector {
     private val since = MutableStateFlow<Instant?>(null)
@@ -35,16 +40,25 @@ class ObservedCardConnector(
             return object : CardTap {
                 override suspend fun await() {
                     onTap()
-                    tap.await()
+                    try {
+                        tap.await()
+                    } catch (e: CancellationException) {
+                        onNoCard()
+                        throw e
+                    }
                 }
 
                 override val trouble get() = tap.trouble
             }
         }
 
-    override fun open(): Outcome<CardTransport, CardUnavailable> = delegate.open().map { transport ->
+    override fun open(): Outcome<CardTransport, CardUnavailable> {
+        val transport = delegate.open().ifError {
+            onNoCard()
+            return it.err()
+        }
         since.value = clock.now()
-        ObservedTransport(transport)
+        return ObservedTransport(transport).ok()
     }
 
     private inner class ObservedTransport(private val transport: CardTransport) : CardTransport by transport {

@@ -44,6 +44,7 @@ import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.search.SearchHit
 import no.rosbach.pass.core.search.profile
+import no.rosbach.pass.ui.LocalDevice
 
 /** The [hits] with the one at the index [selected] in view, or the first when that is null. The rows get no focus. */
 @Composable
@@ -56,8 +57,9 @@ internal fun HitList(
 ) {
     val list = rememberLazyListState()
     LaunchedEffect(hits, selected) { list.showRow(selected ?: 0, hits.size) }
+    val minHeight = if (LocalDevice.current.isPhone) 48.dp else 36.dp
     LazyColumn(modifier.fillMaxSize().selectableGroup(), list) {
-        itemsIndexed(hits) { i, hit -> HitRow(hit, i == selected, profileWidth) { onClick(hit.name) } }
+        itemsIndexed(hits) { i, hit -> HitRow(hit, i == selected, profileWidth, minHeight) { onClick(hit.name) } }
     }
 }
 
@@ -81,7 +83,7 @@ internal fun HitRow(
     hit: SearchHit,
     isSelected: Boolean,
     profileWidth: Dp,
-    minHeight: Dp = 36.dp,
+    minHeight: Dp,
     after: @Composable () -> Unit = {},
     onClick: () -> Unit,
 ) {

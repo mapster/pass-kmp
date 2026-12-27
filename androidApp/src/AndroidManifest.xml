@@ -19,14 +19,16 @@
             android:name="no.rosbach.pass.RealApplication"
             android:allowBackup="false"
             android:dataExtractionRules="@xml/data_extraction_rules"
+            android:enableOnBackInvokedCallback="true"
             android:icon="@mipmap/ic_launcher"
             android:label="@string/app_name"
             android:roundIcon="@mipmap/ic_launcher_round"
             android:supportsRtl="true"
             android:theme="@android:style/Theme.Material.Light.NoActionBar">
-        <!-- What is typed stays when the phone is turned, or a keyboard is connected. -->
+        <!-- What is typed stays when the phone is turned, a keyboard is connected, or the theme, the size of the
+             letters or the language is changed. Compose follows all of these itself. -->
         <activity
-                android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden"
+                android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale|locale|layoutDirection"
                 android:exported="true"
                 android:name="no.rosbach.pass.phone.MainActivity"
                 android:windowSoftInputMode="adjustResize">

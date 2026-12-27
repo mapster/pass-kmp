@@ -1,6 +1,8 @@
 package no.rosbach.pass.ui.components
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -75,9 +77,9 @@ internal fun tapStep(phases: Flow<QuickPhase>, cardSince: StateFlow<Instant?>): 
     return step
 }
 
-/** Asks for the card, and says when it must stay. [onBack] stops waiting for it. */
+/** Asks for the card, and says when it must stay. [onCancel] is null when what it is for can't be stopped now. */
 @Composable
-internal fun TapOverlay(step: TapStep, onBack: () -> Boolean) = Column(
+internal fun TapOverlay(step: TapStep, onCancel: (() -> Unit)?) = Column(
     modifier = Modifier.padding(top = 12.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
 ) {
@@ -91,7 +93,7 @@ internal fun TapOverlay(step: TapStep, onBack: () -> Boolean) = Column(
         is TapStep.Keep -> Hint(READING_CARD, workingText(step.since, "").ifEmpty { null })
     }
     if (entry != null) Column(Modifier.padding(horizontal = 24.dp)) { PinSubject(entry.path.forDisplay()) }
-    CancelButton(onBack)
+    if (onCancel != null) CancelButton(onCancel) else Spacer(Modifier.height(24.dp))
 }
 
 private val LOST_TIME = 100.milliseconds

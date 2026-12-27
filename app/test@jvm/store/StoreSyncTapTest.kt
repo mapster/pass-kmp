@@ -20,11 +20,15 @@ import no.rosbach.pass.app.store.ClonedStore.Companion.testKey
 import no.rosbach.pass.cardsim.ManualTap
 import no.rosbach.pass.cardsim.encryptUnprotected
 import no.rosbach.pass.core.Entry
+import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason.REMOVED
+import no.rosbach.pass.core.errors.CopyError
+import no.rosbach.pass.core.errors.PinBlocked
 import no.rosbach.pass.core.errors.PinEntryCancelled
+import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.ConflictSide
 import no.rosbach.pass.core.sync.SyncResult.Synced
@@ -110,6 +114,54 @@ class StoreSyncTapTest {
         phone.hold(simulator)
         assertEquals(Synced(pulled = 1, pushed = 0).ok(), sync.result())
         assertEquals(0, clone.prompts.get())
+    }
+
+    /** How often a PIN was sent to the card. */
+    private fun attempts() = simulator.transmitted.count { it[1] == VERIFY && it.size > 5 }
+
+    private suspend fun answer(pin: String, error: CopyError?) {
+        until { clone.card.prompt.value?.error == error && clone.card.prompt.value != null }
+        checkNotNull(clone.card.prompt.value).submit(Pin(pin.toCharArray()))
+    }
+
+    @Test
+    fun `after a wrong PIN, a sync that the user wants asks for another and goes on`() = runBlocking {
+        start()
+        clone.answersPrompts = false
+        clone.forgetPin()
+        val before = attempts()
+        val sync = clone.scope.async { clone.sync.now() }
+        answer("000000", error = null)
+        until { clone.card.prompt.value?.error == WrongPin(2) }
+        assertEquals(1, attempts() - before, "nothing is sent until the user has typed another")
+
+        answer("111111", error = WrongPin(2))
+        answer("123456", error = WrongPin(1))
+
+        assertEquals(Synced(pulled = 1, pushed = 0).ok(), sync.result())
+        assertEquals(3, attempts() - before)
+    }
+
+    @Test
+    fun `a blocked PIN ends the sync, and so does Cancel after a wrong one`() = runBlocking {
+        start()
+        clone.answersPrompts = false
+        clone.forgetPin()
+        val before = attempts()
+        val cancelled = clone.scope.async { clone.sync.now() }
+        answer("000000", error = null)
+        until { clone.card.prompt.value?.error == WrongPin(2) }
+        checkNotNull(clone.card.prompt.value).cancel()
+        assertEquals(PinEntryCancelled.err(), cancelled.result())
+        assertEquals(1, attempts() - before)
+
+        val sync = clone.scope.async { clone.sync.now() }
+        answer("111111", error = null)
+        answer("222222", error = WrongPin(1))
+        val error = assertIs<Outcome.Err<*>>(sync.result()).error
+        assertTrue(error == WrongPin(0) || error == PinBlocked, "$error")
+        assertNull(clone.card.prompt.value)
+        assertEquals(3, attempts() - before)
     }
 
     private fun model(): MainModel {
@@ -349,5 +401,6 @@ class StoreSyncTapTest {
         const val OLD = "personal/example.com"
         const val NEW = "personal/example.org"
         const val AUTHENTICATE: Byte = 0x88.toByte()
+        const val VERIFY: Byte = 0x20
     }
 }

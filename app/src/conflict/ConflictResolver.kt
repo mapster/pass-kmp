@@ -1,6 +1,7 @@
 package no.rosbach.pass.app.conflict
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -265,7 +266,9 @@ class ConflictResolver(
         isResolving = true
         hide()
         update()
-        val job = scope.launch(card.begin()) { val _ = sync.resolve(chosen) }
+        lateinit var job: Job
+        val begun = card.begin(stop = { job.cancel() })
+        job = scope.launch(begun, CoroutineStart.LAZY) { val _ = sync.resolve(chosen) }
         // Also when it was cancelled, or failed in a way that nobody expected.
         val _ = job.invokeOnCompletion {
             synchronized(lock) {
@@ -274,6 +277,7 @@ class ConflictResolver(
                 update()
             }
         }
+        val _ = job.start()
     }
 
     private companion object {

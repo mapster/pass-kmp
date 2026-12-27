@@ -26,6 +26,7 @@ import no.rosbach.pass.ui.runPhoneTest
 import org.junit.jupiter.api.Timeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -37,7 +38,7 @@ class TapOverlayTest {
     private val cardSince = MutableStateFlow<Instant?>(null)
     private val shop = EntryName.parse("personal/shop").throwIfError()
     private val phone = Phone()
-    private var backs = 0
+    private val asked = CountedStops()
 
     private fun test(phone: Phone = this.phone, block: suspend ComposeUiTest.() -> Unit) = runPhoneTest(phone) {
         setContent { phone.Screen { Overlay() } }
@@ -46,7 +47,7 @@ class TapOverlayTest {
     }
 
     @Composable
-    private fun Overlay() = PinOverlay(phases, { phases.value }, { true.also { backs++ } }, cardSince = cardSince) {
+    private fun Overlay() = PinOverlay(phases, { phases.value }, asked, cardSince = cardSince) {
         OutlinedTextField(remember { TextFieldState("What is under it") })
     }
 
@@ -68,7 +69,7 @@ class TapOverlayTest {
         assertEquals(emptyList(), phone.vibrations)
         assertEquals(listOf("Cancel"), assertReachable())
         onNodeWithText("Cancel").performClick()
-        assertEquals(1, backs)
+        assertEquals(1, asked.stops)
     }
 
     @Test
@@ -88,6 +89,30 @@ class TapOverlayTest {
         settle()
         onNodeWithText(KEEP).assertDoesNotExist()
         assertEquals(listOf(ContextClick, Confirm), phone.vibrations)
+    }
+
+    @Test
+    fun `while it can't be stopped, there is no Cancel, and back does nothing`() = test {
+        asked.isStoppable = false
+        phases.value = QuickPhase.Tap(shop, lastProblem = null)
+        settle()
+        // Waiting always can be.
+        phone.back()
+        assertEquals(1, asked.stops)
+        cardSince.value = Clock.System.now()
+        phases.value = QuickPhase.Working(cardSince.value)
+        settle()
+        assertEquals(emptyList(), assertReachable())
+        assertTrue(phone.canGoBack)
+        phone.back()
+        assertEquals(1, asked.stops)
+
+        asked.isStoppable = true
+        waitForIdle()
+        assertEquals(listOf("Cancel"), assertReachable())
+        phone.back()
+        onNodeWithText("Cancel").performClick()
+        assertEquals(3, asked.stops)
     }
 
     @Test

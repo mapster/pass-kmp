@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import no.rosbach.pass.app.card.CardAccess
@@ -35,7 +34,7 @@ import no.rosbach.pass.app.setup.Setup
 import no.rosbach.pass.app.setup.SetupStep
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.git.RemoteUrl
-import no.rosbach.pass.ui.LocalDevice
+import no.rosbach.pass.ui.components.AskedFor
 import no.rosbach.pass.ui.components.ErrorText
 import no.rosbach.pass.ui.components.PinGuard
 import no.rosbach.pass.ui.components.PinKeyboard
@@ -49,31 +48,31 @@ import kotlin.time.Instant
 @Composable
 internal fun SetupScreen(setup: Setup, card: CardAccess, clipboard: SecretClipboard, scope: CoroutineScope) {
     val actions = remember(setup, scope) { RunningSetup(setup, scope) }
-    val device = LocalDevice.current
 
     /** While a step works, a PIN may come to be asked for at any time. */
     fun phase(): QuickPhase {
         val prompt = card.prompt.value
         val wanted = card.wanted.value
         return when {
-            prompt != null -> QuickPhase.Pin(prompt)
+            prompt != null -> QuickPhase.Pin(prompt, error = prompt.error)
             wanted != null -> QuickPhase.Tap(entry = null, wanted.lastProblem)
             setup.step.value.isBusy -> QuickPhase.Working(card.busySince.value)
             else -> QuickPhase.Searching
         }
     }
 
-    /** Stops asking for the PIN or the card, and what it was for. False when neither is asked for, or used. */
-    fun back(): Boolean {
-        val prompt = card.prompt.value
-        when {
-            prompt != null -> prompt.cancel()
-            card.wanted.value != null || device.hasTap && card.busySince.value != null -> actions.cancel()
-            else -> return false
-        }
-        return true
-    }
+    val asked = remember(card) {
+        object : AskedFor {
+            @Composable
+            override fun canStopUse(phase: QuickPhase) = card.use.collectAsState().value != null
 
+            // The card knows what it is for, also when another screen has started that, before Android ended it.
+            override fun stop() {
+                val prompt = card.prompt.value
+                if (prompt != null) prompt.cancel() else card.stopUse()
+            }
+        }
+    }
     val phases = remember(setup, card) {
         combine(setup.step, card.prompt, card.wanted, card.busySince) { _, _, _, _ -> phase() }
     }
@@ -81,7 +80,7 @@ internal fun SetupScreen(setup: Setup, card: CardAccess, clipboard: SecretClipbo
     PinOverlay(
         phases = phases,
         phase = ::phase,
-        onBack = ::back,
+        asked = asked,
         subject = "To log in to your git host",
         keyboard = PinKeyboard(settings.pinKeyboard) { isChosen ->
             val _ = scope.launch(Dispatchers.IO) {
@@ -95,8 +94,6 @@ internal fun SetupScreen(setup: Setup, card: CardAccess, clipboard: SecretClipbo
         val since by card.busySince.collectAsState()
         SetupStepView(step, actions, actions.isRunning, since, clipboard, guard)
     }
-    val phase by phases.collectAsState(phase())
-    device.back(phase is QuickPhase.Pin || phase is QuickPhase.Tap) { val _ = back() }
 }
 
 /** What the user can do. Each belongs to a step, see [Setup]. */
@@ -121,19 +118,11 @@ private class RunningSetup(private val setup: Setup, private val scope: Coroutin
     override fun trustKeys() = run { trustKeys() }
     override fun startOver() = run { startOver() }
 
-    private var job: Job? = null
-
-    /** Stops what goes on. The step can be tried again then. */
-    fun cancel() {
-        job?.cancel()
-    }
-
     private fun run(action: suspend Setup.() -> Unit) {
         if (isRunning) return
         isRunning = true
         // At once, so that the step is busy before the next key.
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) { setup.action() }
-        this.job = job
         val _ = job.invokeOnCompletion { isRunning = false }
     }
 }

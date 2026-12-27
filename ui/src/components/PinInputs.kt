@@ -41,6 +41,10 @@ internal fun Modifier.onEnter(action: () -> Unit): Modifier = onPreviewKeyEvent 
 internal fun KeyEvent.typed(): Char? =
     utf16CodePoint.toChar().takeIf { type == KeyEventType.Unknown && !it.isISOControl() && it != NO_CHAR }
 
+/** Whether this key types something, also when that is only a space. */
+internal fun KeyEvent.hasCharacter(): Boolean =
+    utf16CodePoint != 0 && utf16CodePoint.toChar().let { !it.isISOControl() && it != NO_CHAR }
+
 /** The digit that is on this key, or null. Unlike [typed], it goes by the key going down, on every system. */
 internal fun KeyEvent.digit(): Char? = utf16CodePoint.toChar().takeIf { it in '0'..'9' }
 

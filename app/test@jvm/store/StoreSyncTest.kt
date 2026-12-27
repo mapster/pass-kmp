@@ -196,6 +196,16 @@ class StoreSyncTest {
         assertEquals(0, prompts.get())
     }
 
+    @Test
+    fun `on a computer, a wrong PIN ends the sync`() = runBlocking {
+        start()
+        forgetPin()
+        pin = "000000"
+        assertIs<Outcome.Err<*>>(sync.now())
+        assertEquals(1, prompts.get())
+        assertNull(card.prompt.value)
+    }
+
     // In the background.
 
     @Test

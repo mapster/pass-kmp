@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import no.rosbach.pass.app.PhoneRules
@@ -62,7 +63,15 @@ class CardAccess(
     private val cache = CachingPinProvider(pins, settings.value.idleTimeout(), timeSource, clock) {
         val _ = lockCard()
     }
-    private val observed = ObservedCardConnector(connector, clock, onTap = ::beforeTap, onClosed = ::checkPin)
+    private val mutableUse = MutableStateFlow<CardUse?>(null)
+
+    private val observed = ObservedCardConnector(
+        connector, clock, onTap = ::beforeTap, onNoCard = { mutableUse.value = null },
+        onClosed = {
+            mutableUse.value = null
+            checkPin()
+        },
+    )
 
     /** Also guards that [pinCached] follows [cache]: whoever writes it last has read the cache last. */
     private val pinCheck = Any()
@@ -89,6 +98,24 @@ class CardAccess(
     @Volatile
     internal var wantedFor: PromptSource? = null
         private set
+
+    /**
+     * What the user was asked to bring the card for, if [stopUse] can stop it: from when the card is waited for until
+     * it isn't in use any more. Null for anything else, such as what goes on in the background, and on a computer,
+     * where nobody is asked for the card.
+     */
+    val use: StateFlow<CardUse?> = mutableUse.asStateFlow()
+
+    /**
+     * Stops what the user was asked to bring the card for, and returns whether there was something. What the card is
+     * doing at that moment is finished first, and [busySince] tells when that is.
+     */
+    @IgnorableReturnValue
+    fun stopUse(): Boolean {
+        val stopped = mutableUse.getAndUpdate { null } ?: return false
+        stopped.stop()
+        return true
+    }
 
     private val mutableUses = MutableStateFlow(0)
 
@@ -123,7 +150,9 @@ class CardAccess(
     }
 
     private suspend fun beforeTap() {
-        wantedFor = currentCoroutineContext()[PromptSource]
+        val source = currentCoroutineContext()[PromptSource]
+        wantedFor = source
+        mutableUse.value = (source?.stop ?: currentCoroutineContext()[BegunAt]?.stop)?.let(::CardUse)
         // It got its PIN before that, and would only find out now.
         if (prompts.isStopped()) session.stopWaiting()
     }
@@ -165,8 +194,11 @@ class CardAccess(
         session.stopWaiting()
     }
 
-    /** For the coroutine context of something that begins now, and may ask for the PIN, see [stopAsking]. */
-    internal fun begin(): CoroutineContext = prompts.begin()
+    /**
+     * For the coroutine context of something that begins now, and may ask for the PIN, see [stopAsking]. [stop] ends it
+     * for [stopUse], on any thread. Without that, it can't be stopped while it uses the card.
+     */
+    internal fun begin(stop: (() -> Unit)? = null): CoroutineContext = prompts.begin(stop)
 
     /**
      * As [clearPin], for when the app ends. But it leaves the card alone unless that has accepted a PIN here since it
@@ -211,3 +243,6 @@ class CardAccess(
         val PIN_CHECK_INTERVAL = 30.seconds
     }
 }
+
+/** Something that the user has started and that has the card, or waits for it, see [CardAccess.use]. */
+class CardUse internal constructor(internal val stop: () -> Unit)

@@ -340,6 +340,12 @@ class StoreHealth(
         true
     }
 
+    /**
+     * Stops a PIN prompt, whoever it is for, what waits for a tap, or opening the entry, and returns whether there was
+     * something. The repair goes on.
+     */
+    fun stopOpening(): Boolean = synchronized(lock) { tasks.back(state.value.phase) }
+
     /** The user has read [HealthState.failed]. */
     fun dismissFailures(): Unit = synchronized(lock) {
         failed = emptyMap()

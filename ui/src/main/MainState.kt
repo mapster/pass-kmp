@@ -29,6 +29,7 @@ import no.rosbach.pass.app.edit.EditorPhase
 import no.rosbach.pass.app.edit.EditorState
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.ui.components.AskedFor
 import no.rosbach.pass.ui.components.isShortcut
 import no.rosbach.pass.ui.edit.DraftFields
 import no.rosbach.pass.ui.edit.EditActions
@@ -248,6 +249,23 @@ internal class MainState(
     val canGoBack: Boolean
         get() = keys.asked != null || isPuttingBack || panel != Panel.ENTRY || entries.phase != QuickPhase.Searching ||
             draft != null || change != null || isNarrow && !isListShown
+
+    /**
+     * Stops what the user is asked for the PIN or the card for, or what uses that, and nothing else: whatever is shown
+     * under the question stays. See [AskedFor].
+     */
+    fun stopAsked() {
+        val phase = phase()
+        if (phase !is QuickPhase.Pin && phase !is QuickPhase.Tap) {
+            // One that is shown may only be waiting behind something else.
+            if (model.stopCardUse() || phase.isResting) return
+        }
+        val _ = when (panel) {
+            Panel.CONFLICTS -> conflicts.back()
+            Panel.HEALTH -> health.stopOpening()
+            Panel.ENTRY, Panel.SETTINGS -> browser.back()
+        }
+    }
 
     /** Goes back from what is going on, then from a question, the form and the others. False when there is nothing. */
     fun back(): Boolean {

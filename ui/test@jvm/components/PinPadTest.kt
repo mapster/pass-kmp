@@ -1,5 +1,6 @@
 package no.rosbach.pass.ui.components
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Button
 import androidx.compose.runtime.getValue
@@ -8,11 +9,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -24,7 +32,9 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,8 +69,11 @@ class PinPadTest {
     private val answers = CopyOnWriteArrayList<String>()
     private val phases = MutableStateFlow<QuickPhase>(QuickPhase.Searching)
     private var isKeyboardChosen by mutableStateOf(false)
-    private var backs = 0
+    private val asked = CountedStops()
     private var underneath = 0
+
+    /** The keys that went down and that nothing on the screen has taken. */
+    private val seen = mutableListOf<Key>()
 
     private val prompts = PinPrompts()
     private val scope = CoroutineScope(Dispatchers.Default)
@@ -85,12 +98,18 @@ class PinPadTest {
 
     private fun test(phone: Phone = Phone(), block: suspend ComposeUiTest.() -> Unit) = runPhoneTest(phone) {
         setContent {
-            phone.Screen {
-                PinOverlay(
-                    phases, { phases.value }, { true.also { backs++ } }, subject = "To test",
-                    keyboard = PinKeyboard(isKeyboardChosen) { isKeyboardChosen = it },
-                ) {
-                    Button({ underneath++ }, Modifier.fillMaxSize()) { PlainText("What is under it") }
+            fun onLeft(event: KeyEvent): Boolean {
+                if (event.type == KeyEventType.KeyDown) seen += event.key
+                return false
+            }
+            Box(Modifier.onKeyEvent(::onLeft)) {
+                phone.Screen {
+                    PinOverlay(
+                        phases, { phases.value }, asked, subject = "To test",
+                        keyboard = PinKeyboard(isKeyboardChosen) { isKeyboardChosen = it },
+                    ) {
+                        Button({ underneath++ }, Modifier.fillMaxSize()) { PlainText("What is under it") }
+                    }
                 }
             }
         }
@@ -106,6 +125,22 @@ class PinPadTest {
 
     private fun ComposeUiTest.assertTyped(text: String) =
         onNodeWithContentDescription(text, useUnmergedTree = true).assertExists()
+
+    @Test
+    fun `the pad has the same places in a language that is written from right to left`() {
+        val phone = Phone()
+        test(phone) {
+            ask()
+            waitForIdle()
+            fun places() = (('0'..'9').map { "$it" } + listOf("Delete", "OK"))
+                .associateWith { onNodeWithText(it).fetchSemanticsNode().boundsInRoot }
+            val before = places()
+            phone.direction = LayoutDirection.Rtl
+            waitForIdle()
+            assertEquals(before, places())
+            assertTrue(before.getValue("1").left < before.getValue("3").left)
+        }
+    }
 
     @Test
     fun `a finger that moves a little still types, and does nothing under the pad`() = test {
@@ -223,9 +258,61 @@ class PinPadTest {
         assertAnswers("739")
     }
 
+    /** Whether the pad leaves [key] to the system. */
+    private fun ComposeUiTest.isLeft(key: Key): Boolean {
+        seen.clear()
+        onRoot().performKeyInput { pressKey(key) }
+        waitForIdle()
+        return key in seen
+    }
+
+    @Test
+    fun `keys of the system go past the pad, and those that type something don't`() = test {
+        ask()
+        waitForIdle()
+        for (key in listOf(Key.Back, Key.VolumeUp, Key.VolumeDown, Key.VolumeMute, Key.Power, Key.HeadsetHook)) {
+            assertTrue(isLeft(key), "$key")
+        }
+        for (key in listOf(Key.Seven, Key.Backspace, Key.Tab, Key.DirectionDown)) assertTrue(!isLeft(key), "$key")
+        // They typed nothing either.
+        assertTyped("No digits typed")
+        assertEquals(0, underneath)
+    }
+
+    @Test
+    fun `Tab reaches every button below the pad, in both directions, and Enter presses them`() = test {
+        ask()
+        waitForIdle()
+        fun press(key: Key, isShift: Boolean = false) {
+            onRoot().performKeyInput { if (isShift) withKeyDown(Key.ShiftLeft) { pressKey(key) } else pressKey(key) }
+            waitForIdle()
+        }
+        press(Key.Tab)
+        onNodeWithText("Use the keyboard").assertIsFocused()
+        press(Key.Tab)
+        onNodeWithText("Cancel").assertIsFocused()
+        press(Key.Tab)
+        onNodeWithText("Cancel").assertIsNotFocused()
+        press(Key.Seven)
+        assertTyped("1 digit typed")
+        press(Key.Tab, isShift = true)
+        onNodeWithText("Cancel").assertIsFocused()
+        press(Key.Tab, isShift = true)
+        press(Key.Enter)
+        assertTrue(isKeyboardChosen)
+        onNode(hasSetTextAction()).assertIsFocused()
+        press(Key.Tab)
+        onNodeWithText("Use the PIN pad").assertIsFocused()
+        press(Key.Tab)
+        press(Key.Enter)
+        assertEquals(1, asked.stops)
+        assertEquals(emptyList(), answers.toList())
+        assertEquals(0, underneath)
+    }
+
     @Test
     fun `everything is within reach on small and turned screens, with large letters`() {
-        for (size in listOf(Phone.SMALL, Phone.LARGE, Phone.TURNED, DpSize(640.dp, 360.dp))) {
+        for (size in listOf(Phone.SMALL, Phone.LARGE, Phone.TURNED, Phone.SMALL_TURNED)) {
             for (scale in listOf(1f, 1.5f)) {
                 phases.value = QuickPhase.Searching
                 test(Phone(size, scale)) {

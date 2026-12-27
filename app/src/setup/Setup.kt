@@ -2,9 +2,11 @@ package no.rosbach.pass.app.setup
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.SettingsFile
@@ -122,7 +124,7 @@ class Setup private constructor(private val context: Context) {
     private val marker = context.paths.store.resolve(".git").resolve("passkmp-setup")
 
     private val store = PasswordStore(context.paths.store)
-    private val credentials = CardCredentials(context.settings, context.card.session)
+    private val credentials = CardCredentials(context.settings, context.card)
     private val access = GitAccess(credentials, context.knownHosts) { remote ->
         context.network?.permit(remote, mayAsk = true) ?: Unit.ok()
     }
@@ -134,7 +136,7 @@ class Setup private constructor(private val context: Context) {
      */
     suspend fun readCard() = work<SetupStep>({ it is SetupStep.Card || it is SetupStep.Remote }) { from ->
         mutableStep.value = from.with(busy = true, error = null)
-        val identity = CardSshIdentity.readWhenBrought(context.card.session)
+        val identity = withContext(begun()) { CardSshIdentity.readWhenBrought(context.card.session) }
             .ifError { return@work from.with(busy = false, error = it) }
         // Not cancellable, or the step could show the key of the old card when the new one is saved.
         withContext(NonCancellable) {
@@ -151,13 +153,13 @@ class Setup private constructor(private val context: Context) {
      */
     suspend fun clone(url: String) = work<SetupStep.Remote> { from ->
         val remote = RemoteUrl.parse(url).ifError { return@work from.copy(error = it) }
-        cloneFrom(remote, from.copy(error = null), context.card.begin())
+        cloneFrom(remote, from.copy(error = null), begun())
     }
 
     /** From [SetupStep.HostKey]: trusts the key that is shown, and clones again. */
     suspend fun trustHost() = work<SetupStep.HostKey> { from ->
         val asked = checkNotNull(unknownHost) { "There is no host key without a clone" }
-        val begun = context.card.begin()
+        val begun = begun()
         mutableStep.value = asked.step.copy(busy = true)
         withContext(Dispatchers.IO) { context.knownHosts.trust(from.key) }
             .ifError { return@work asked.step.copy(error = it) }
@@ -217,6 +219,12 @@ class Setup private constructor(private val context: Context) {
                 mutableStep.value = next ?: step.value.idle()
             }
         }
+    }
+
+    /** For the caller, which can be stopped with [CardAccess.stopUse] while it has the card, or waits for it. */
+    private suspend fun begun(): CoroutineContext {
+        val caller = currentCoroutineContext().job
+        return context.card.begin(stop = { caller.cancel() })
     }
 
     /**
