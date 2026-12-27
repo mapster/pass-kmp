@@ -45,8 +45,10 @@ class FillMatch(val entry: EntryName, val why: Why) {
  * is a [guess][FillMatch.Why.GUESS] for both. Below a folder that looks like a site, no other name is certain either.
  *
  * It is a login there for certain when it has no dot, as `bank`, or when [suffixes] knows the end of the folder and not
- * that of the name, as `alice.smith`. The folder at the top is a profile: `example.com/github.com` is only for
- * `github.com`, and `example.com/wifi` is no more than a guess for `example.com`.
+ * that of the name, as `alice.smith`. The folder at the top is usually a profile, so `personal/github.com` is certain.
+ * But it can be a site too, in a store without profiles, or be named after an employer. When [suffixes] knows its end,
+ * or it is an address, everything below it is a guess: `example.com/github.com` for both, and `example.com/wifi` for
+ * `example.com`.
  */
 class EntryMatcher(private val suffixes: PublicSuffixes) {
     /**
@@ -115,17 +117,18 @@ class EntryMatcher(private val suffixes: PublicSuffixes) {
         val segments = name.segments
         val own = normalizedHost(segments.last())
         val folder = segments.getOrNull(segments.size - 2)?.let(::normalizedHost)
-        // Without the profile, which may be named after an employer or a family, and says nothing about its entries.
         val folders = segments.drop(1).dropLast(1)
+        // A profile, unless it is named after a site.
+        val isTopSite = segments.size > 1 && normalizedHost(segments.first())?.let(::isSite) == true
         // Below what looks like a site, any name may be a login or a file, as `jane.kim` and `notes.md`.
-        val isOwnCertain = folders.none { '.' in it }
-        val isFolderCertain = folders.isNotEmpty() && folders.dropLast(1).none { '.' in it }
+        val isOwnCertain = !isTopSite && folders.none { '.' in it }
+        val isFolderCertain = !isTopSite && folders.isNotEmpty() && folders.dropLast(1).none { '.' in it }
 
         val hasOwnDot = own != null && '.' in own
         val hasFolderDot = folder != null && '.' in folder
         return when {
             hasOwnDot && hasFolderDot && isSite(folder) && !isSite(own) -> listOf(EntrySite(folder, isFolderCertain))
-            hasOwnDot && hasFolderDot && folders.isNotEmpty() ->
+            hasOwnDot && hasFolderDot && (isTopSite || folders.isNotEmpty()) ->
                 listOf(EntrySite(own, isCertain = false), EntrySite(folder, isCertain = false))
             hasOwnDot -> listOf(EntrySite(own, isOwnCertain))
             hasFolderDot -> listOf(EntrySite(folder, isFolderCertain))

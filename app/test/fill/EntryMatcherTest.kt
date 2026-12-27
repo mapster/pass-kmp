@@ -120,9 +120,36 @@ class EntryMatcherTest {
     }
 
     @Test
-    fun `a name in the profile is only for its own site`() {
-        assertEquals(emptyList(), match(website("example.com"), "example.com/a.github.io"))
-        assertEquals(listOf("example.com/other.org" to SITE), match(website("other.org"), "example.com/other.org"))
+    fun `a folder at the top that is a site is as unclear as the others`() {
+        for (name in listOf("jane.kim", "other.org", "a.github.io")) {
+            for (top in listOf("example.com", "192.0.2.7")) {
+                val entry = "$top/$name"
+                for (host in listOf(top, name)) {
+                    assertEquals(listOf(entry to GUESS), match(website(host), entry), "$entry at $host")
+                    assertEquals(
+                        listOf(entry to REMEMBERED), match(website(host), entry, remembered = names(entry)), entry,
+                    )
+                }
+            }
+        }
+        for (entry in listOf("example.com/accounts/jane.kim", "example.com/jane.kim/old")) {
+            assertEquals(listOf(entry to GUESS), match(website("jane.kim"), entry), entry)
+            assertEquals(emptyList(), match(website("example.com"), entry), entry)
+        }
+    }
+
+    @Test
+    fun `in a profile that isn't a site, a name is only for its own site`() {
+        // Nobody can have registered the last one.
+        for (profile in listOf("personal", "work", "bank", "j.smith")) {
+            val entry = "$profile/other.org"
+            assertEquals(listOf(entry to SITE), match(website("other.org"), entry), entry)
+            assertEquals(emptyList(), match(website(profile), entry), entry)
+        }
+    }
+
+    @Test
+    fun `a login without a site's name is one in its folder`() {
         // A login with a dot isn't a site, nor is one that is a top-level domain.
         for (login in listOf("alice.smith", "bank", "alice@example.org", "com")) {
             assertEquals(
