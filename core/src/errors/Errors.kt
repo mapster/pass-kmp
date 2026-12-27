@@ -16,7 +16,14 @@ sealed interface StoreMoveError : MoveEntryError
 sealed interface RecipientsError : WriteEntryError
 
 /** Future: typealias CardIoError = CardUnavailable | CardStatusError | MalformedCardData */
-sealed interface CardIoError : CardFailure, SshIdentityError
+sealed interface CardIoError : AwaitCardError, SshIdentityError
+
+/**
+ * For a card that the user is asked to bring, which they may not want to.
+ *
+ * Future: typealias AwaitCardError = CardIoError | PinEntryCancelled
+ */
+sealed interface AwaitCardError : CardFailure, ChooseCardError
 
 /**
  * Future: typealias CardFailure =
@@ -67,7 +74,10 @@ sealed interface ChangeError
 sealed interface SaveError : WriteEntryError, DeleteEntryError, MoveEntryError
 
 /** Future: typealias SshIdentityError = CardIoError | NoAuthenticationKey | UnsupportedCardKey */
-sealed interface SshIdentityError : UseCardError, SetupError
+sealed interface SshIdentityError : ChooseCardError
+
+/** Future: typealias ChooseCardError = SshIdentityError | PinEntryCancelled */
+sealed interface ChooseCardError : UseCardError, SetupError
 
 /**
  * Future: typealias RemoteError =
@@ -91,12 +101,12 @@ sealed interface IntegrateError : SyncError
 /** Future: typealias SyncError = RemoteError | IntegrateError | RemoteHistoryRewritten */
 sealed interface SyncError : UseCardError
 
-/** Future: typealias UseCardError = SyncError | SshIdentityError | AppFileUnusable */
+/** Future: typealias UseCardError = SyncError | ChooseCardError | AppFileUnusable */
 sealed interface UseCardError
 
 /**
  * Future: typealias SetupError =
- *     CloneError | SshIdentityError | UnsupportedRemote | AppFileUnusable | StoreIoFailure | NoGpgId |
+ *     CloneError | ChooseCardError | UnsupportedRemote | AppFileUnusable | StoreIoFailure | NoGpgId |
  *     RecipientNotFound
  */
 sealed interface SetupError
@@ -187,7 +197,8 @@ data object PinTooLong : CardFailure
 /** The card expects PINs hashed with a KDF (`kdf-setup` in gpg), which isn't supported. No PIN was sent to it. */
 data object PinKdfUnsupported : CardFailure
 
-data object PinEntryCancelled : CardFailure
+/** The user didn't give the PIN, or stopped the wait for a card that they were to bring. */
+data object PinEntryCancelled : AwaitCardError
 
 /**
  * The card's key [cardKeyId] is not one of [messageKeyIds], the keys that would do. When decrypting, these are the

@@ -124,6 +124,15 @@ class SetupScreenTest {
     private val remote = SetupStep.Remote("ssh-rsa AAAAexample openpgp:0123", busy = false, error = null)
 
     @Test
+    fun `cancelling the wait for the card is no error`() {
+        runComposeUiTest {
+            show(SetupStep.Card(busy = false, error = PinEntryCancelled))
+            onNodeWithText("Use this YubiKey").assertIsDisplayed()
+            onNodeWithText("No PIN was entered.").assertDoesNotExist()
+        }
+    }
+
+    @Test
     fun `the remote step clones the address, with the button or Enter`() {
         runComposeUiTest {
             show(remote)

@@ -41,7 +41,8 @@ import no.rosbach.pass.ui.components.onEnter
 internal fun CardStep(step: SetupStep.Card, actions: SetupActions, isBusy: Boolean) {
     StepTitle("Connect your YubiKey")
     PlainText("It opens your passwords, and logs in to the git host that has them. No PIN is needed yet.")
-    StepError(step.error?.message(), isBusy)
+    // Cancelling is the user's own choice, which is no error.
+    StepError(step.error?.takeUnless { it == PinEntryCancelled }?.message(), isBusy)
     Button(actions::readCard, enabled = !isBusy) { Text("Use this YubiKey") }
 }
 

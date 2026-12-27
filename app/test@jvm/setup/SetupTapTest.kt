@@ -14,6 +14,7 @@ import no.rosbach.pass.app.PassApp
 import no.rosbach.pass.cardsim.ManualTap
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.core.errors.PinEntryCancelled
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -41,6 +42,12 @@ class SetupTapTest {
             cancelled.cancelAndJoin()
             assertEquals(SetupStep.Card(busy = false, error = null), setup.step.value)
             assertNull(app.card.wanted.value)
+
+            val stopped = scope.launch { setup.readCard() }
+            withTimeout(5.seconds) { val _ = app.card.wanted.first { it != null } }
+            app.card.stopAsking()
+            withTimeout(5.seconds) { stopped.join() }
+            assertEquals(SetupStep.Card(busy = false, error = PinEntryCancelled), setup.step.value)
 
             val reading = scope.launch { setup.readCard() }
             withTimeout(5.seconds) { val _ = app.card.wanted.first { it != null } }

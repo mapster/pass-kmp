@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.AwaitCardError
 import no.rosbach.pass.core.errors.CardFailure
 import no.rosbach.pass.core.errors.CardIoError
 import no.rosbach.pass.core.errors.CardStatusError
@@ -60,7 +61,10 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
     private val mutex = Mutex()
     private val mutableWanted = MutableStateFlow<CardWanted?>(null)
 
-    /** That a card is waited for, and why the last try didn't do. Null when none is, as always without a tap. */
+    /**
+     * That a card is waited for, and why the last try didn't do. It stays until a try has found an OpenPGP card, so it
+     * doesn't change while the wrong thing is tried again. Null when none is waited for, as always without a tap.
+     */
     val wanted: StateFlow<CardWanted?> = mutableWanted.asStateFlow()
 
     /** How many times [stopWaiting] was called. */
@@ -131,29 +135,35 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
     /**
      * Opens whatever card is present and runs [block] on [Dispatchers.IO], without asking for the PIN. [block] can
      * read what the card tells anyone, and [lock][OpenPgpCard.lock] the card, but can't rely on the PIN being verified.
-     * Otherwise like [withUnlockedCard].
-     *
-     * Only with [awaitTap] is the user asked for the card, if there is a tap, and asked again when it is lost. That is
-     * for when they are waiting for this. After [stopWaiting] the result is the last problem, or `NO_CARD`.
+     * Otherwise like [withUnlockedCard]. The user is never asked for the card.
+     */
+    suspend fun <R> withCard(block: (OpenPgpCard, CardInfo) -> R): Outcome<R, CardIoError> =
+        mutex.withLock { withContext(Dispatchers.IO) { openAndRun(block) }.outcome }
+
+    /**
+     * As the other one, but with [awaitTap] the user is asked for the card, if there is a tap, and asked again when it
+     * is lost. That is for when they are waiting for this. After [stopWaiting] the result is [PinEntryCancelled].
      */
     suspend fun <R> withCard(
-        awaitTap: Boolean = false,
+        awaitTap: Boolean,
         block: (OpenPgpCard, CardInfo) -> R,
-    ): Outcome<R, CardIoError> = mutex.withLock { openUntilDone(connector.tap.takeIf { awaitTap }, block) }
+    ): Outcome<R, AwaitCardError> = mutex.withLock { openUntilDone(connector.tap.takeIf { awaitTap }, block) }
 
     private suspend fun <R> openUntilDone(
         tap: CardTap?,
         block: (OpenPgpCard, CardInfo) -> R,
-    ): Outcome<R, CardIoError> {
+    ): Outcome<R, AwaitCardError> {
         val before = stops.value
         var problem: CardUnavailable? = null
-        while (true) {
-            if (tap != null && !awaitTap(tap, problem, before)) {
-                return (problem ?: CardUnavailable(CardUnavailableReason.NO_CARD)).err()
+        try {
+            while (true) {
+                if (tap != null && !awaitTap(tap, problem, before)) return PinEntryCancelled.err()
+                val attempt = withContext(Dispatchers.IO) { openAndRun(block) }
+                problem = attempt.lost
+                if (tap == null || problem == null) return attempt.outcome
             }
-            val attempt = withContext(Dispatchers.IO) { openAndRun(block) }
-            problem = attempt.lost
-            if (tap == null || problem == null) return attempt.outcome
+        } finally {
+            mutableWanted.value = null
         }
     }
 
@@ -178,19 +188,24 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
         val tap = connector.tap
         val before = stops.value
         var problem: CardUnavailable? = null
-        while (true) {
-            if (tap != null && !awaitTap(tap, problem, before)) return PinEntryCancelled.err()
-            val attempt = withContext(Dispatchers.IO) { unlockAndRun(use, block) } ?: return null
-            problem = attempt.lost
-            if (tap == null || problem == null) return attempt.outcome
+        try {
+            while (true) {
+                if (tap != null && !awaitTap(tap, problem, before)) return PinEntryCancelled.err()
+                val attempt = withContext(Dispatchers.IO) { unlockAndRun(use, block) } ?: return null
+                problem = attempt.lost
+                if (tap == null || problem == null) return attempt.outcome
+            }
+        } finally {
+            mutableWanted.value = null
         }
     }
 
     /**
      * Waits for the user to bring the card, after [problem] if there was one. False when [stopWaiting] was called since
-     * there were [before] stops. A card that is there already is only [wanted] after a problem.
+     * there were [before] stops. A card that is there already is only [wanted] after a problem. The caller resets
+     * [wanted].
      */
-    private suspend fun awaitTap(tap: CardTap, problem: CardUnavailable?, before: Int): Boolean = try {
+    private suspend fun awaitTap(tap: CardTap, problem: CardUnavailable?, before: Int): Boolean =
         coroutineScope {
             val waiting = launch(start = CoroutineStart.UNDISPATCHED) {
                 if (problem != null) {
@@ -209,9 +224,6 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
             stopping.cancel()
             stops.value == before
         }
-    } finally {
-        mutableWanted.value = null
-    }
 
     /**
      * How one try went. [lost] is why another tap may help, when the card was missing or went away. Without a tap,
@@ -233,6 +245,7 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
         openNoting().ifError { return failed(it) }.use { transport ->
             val card = OpenPgpCard(transport)
             card.select().ifError { return failed(it) }
+            mutableWanted.value = null
             val info = card.info().ifError { return failed(it) }
             ended(block(card, info), transport)
         }
@@ -256,6 +269,7 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
     ): Attempt<R, CardFailure>? = openNoting().ifError { return failed(it) }.use { transport ->
         val card = OpenPgpCard(transport)
         card.select().ifError { return failed(it) }
+        mutableWanted.value = null
         val info = card.info().ifError { return failed(it) }
         lastKnownRetriesLeft = info.userPinRetriesLeft
 
@@ -286,7 +300,9 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
 
         use.sentTo = identity
         if (connector.tap != null) unanswered = Unanswered(identity, info.userPinRetriesLeft)
-        val verified = card.verifyPin(use.pin, PinReference.USER)
+        // On a phone, the card is often gone by the time that it is asked how many attempts are left.
+        val retriesBefore = info.userPinRetriesLeft.takeIf { connector.tap != null }
+        val verified = card.verifyPin(use.pin, PinReference.USER, retriesBefore)
         // Nobody knows whether it counted when the card was lost before it answered.
         if ((verified as? Outcome.Err)?.error !is CardUnavailable) unanswered = null
         else if (connector.tap != null) lastKnownRetriesLeft = null

@@ -92,11 +92,12 @@ class OpenPgpCard(private val transport: CardTransport) {
      * A wrong PIN is [WrongPin], whether the card answers `63Cx`, with `x` retries left, or `6982` as a YubiKey does.
      * A YubiKey answers `6A80` to one that is too short to be a PIN. For `6982` and `6A80` the retries are read from the
      * card, which also tells whether it cost one; if that fails, the result is [CardStatusError], since the PIN was
-     * rejected all the same. `6983` is [PinBlocked].
+     * rejected all the same. With [retriesBefore], which the card had just before this, it is [WrongPin] then too:
+     * `6982` costs one, and `6A80` none. `6983` is [PinBlocked].
      *
      * The UTF-8 encoding of the PIN is zeroed before returning; the caller owns and closes [pin].
      */
-    fun verifyPin(pin: Pin, ref: PinReference): Outcome<Unit, CardFailure> {
+    fun verifyPin(pin: Pin, ref: PinReference, retriesBefore: Int? = null): Outcome<Unit, CardFailure> {
         val pinBytes = pin.chars.toUtf8ByteArray()
         var apdu = ByteArray(0)
         try {
@@ -108,7 +109,10 @@ class OpenPgpCard(private val transport: CardTransport) {
                 sw == SW_OK -> Unit.ok()
                 sw and 0xFFF0 == SW_WRONG_PIN_PREFIX -> WrongPin(sw and 0x0F).err()
                 sw == SW_SECURITY_STATUS_NOT_SATISFIED || sw == SW_WRONG_DATA ->
-                    info().map { WrongPin(it.userPinRetriesLeft) }.ifError { CardStatusError(sw) }.err()
+                    info().map { WrongPin(it.userPinRetriesLeft) }.ifError {
+                        val cost = if (sw == SW_SECURITY_STATUS_NOT_SATISFIED) 1 else 0
+                        if (retriesBefore != null) WrongPin(retriesBefore - cost) else CardStatusError(sw)
+                    }.err()
                 sw == SW_PIN_BLOCKED -> PinBlocked.err()
                 else -> CardStatusError(sw).err()
             }

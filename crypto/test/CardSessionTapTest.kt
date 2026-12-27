@@ -16,7 +16,6 @@ import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.CardFailure
 import no.rosbach.pass.core.errors.CardIoError
-import no.rosbach.pass.core.errors.CardStatusError
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason
 import no.rosbach.pass.core.errors.CardUnavailableReason.HELD_BY_OTHER_PROCESS
@@ -231,6 +230,29 @@ class CardSessionTapTest {
     }
 
     @Test
+    fun `the last problem stays until a card was found, so that nothing flickers`() = runBlocking {
+        val atOpen = CopyOnWriteArrayList<CardWanted?>()
+        lateinit var current: CardSession
+        val phoneConnector = connector
+        val connector = object : CardConnector by phoneConnector {
+            override fun open() = phoneConnector.open().also { atOpen += current.wanted.value }
+        }
+        val session = CardSession(connector, cache).also { current = it }
+        phone.holdSomethingElse()
+        val use = use(session = session)
+        until { phone.opens == 3 }
+        assertEquals(List(3) { CardWanted(CardUnavailable(NOT_OPENPGP)) }.drop(1), atOpen.take(3).drop(1))
+
+        val atCommand = CopyOnWriteArrayList<CardWanted?>()
+        phone.beforeCommand = { atCommand += session.wanted.value }
+        phone.hold(card)
+        assertEquals("0000ABCD".ok().ok(), use.await())
+        assertEquals(CardWanted(CardUnavailable(NOT_OPENPGP)), atCommand.first(), "while it is selected")
+        assertTrue(atCommand.drop(1).all { it == null }, "it works then")
+        assertNull(session.wanted.value)
+    }
+
+    @Test
     fun `while the wrong thing stays there, it isn't tried without a pause`() = runBlocking {
         phone.holdSomethingElse()
         val use = use()
@@ -273,18 +295,22 @@ class CardSessionTapTest {
     }
 
     @Test
-    fun `a wrong PIN isn't sent again when the card goes before it says how many attempts are left`() = runBlocking {
-        answers[0] = "654321"
+    fun `a wrong PIN is told also when the card goes before it says how many attempts are left`() = runBlocking {
+        phone.hold(card)
+        use().await().throwIfError()
+        // Someone has changed the PIN since.
+        val changed = SoftwareOpenPgpCard(testKey, pin = "999999")
         // The card has answered 6982, and is asked for its data next.
         var isVerified = false
         phone.afterCommand = { if (it.isVerify()) isVerified = true }
         removeAt { isVerified }
-        phone.hold(card)
+        phone.hold(changed)
 
-        assertEquals(CardStatusError(0x6982).err(), use().await())
+        assertEquals(WrongPin(2).err(), use().await())
 
-        assertEquals(1, phone.awaits)
-        assertEquals(1, verifies())
+        assertEquals(2, phone.awaits)
+        assertEquals(1, verifies(changed))
+        assertEquals(2, session.lastKnownRetriesLeft)
         assertFalse(cache.isCached)
     }
 
@@ -476,7 +502,15 @@ class CardSessionTapTest {
         val stopped = async { session.withCard(awaitTap = true) { _, info -> info.serial } }
         untilWanted()
         session.stopWaiting()
-        assertEquals(CardUnavailable(NO_CARD).err(), stopped.await())
+        assertEquals(PinEntryCancelled.err(), stopped.await())
+
+        phone.hold(card)
+        removeAt { true }
+        val lost = async { session.withCard(awaitTap = true) { _, info -> info.serial } }
+        untilWanted(REMOVED)
+        session.stopWaiting()
+        assertEquals(PinEntryCancelled.err(), lost.await())
+        assertNull(session.wanted.value)
     }
 
     @Test

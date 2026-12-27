@@ -38,6 +38,11 @@ class PinPrompt internal constructor(
     internal val isAnswered: Boolean get() = answer.isCompleted
     internal val isTaken: Boolean get() = taken.get()
 
+    /** Whether [forget] has ended it, so that what it is for ends too, and doesn't ask anew. */
+    @Volatile
+    internal var isForgotten: Boolean = false
+        private set
+
     /** Answers with [pin] and takes ownership of it: it is wiped here if the prompt already has an answer or is gone. */
     fun submit(pin: Pin) {
         if (answer.complete(pin)) onAnswer(true) else pin.close()
@@ -53,6 +58,13 @@ class PinPrompt internal constructor(
     internal fun discard() {
         val _ = answer.complete(null)
         if (taken.compareAndSet(false, true)) answer.getCompleted()?.close()
+    }
+
+    /** Wipes a PIN that was submitted before anyone waited for it, whose use then ends. Any other prompt stays. */
+    internal fun forget() {
+        if (!isAnswered || isTaken) return
+        isForgotten = true
+        discard()
     }
 
     /**

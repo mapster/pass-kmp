@@ -3,6 +3,7 @@ package no.rosbach.pass.git.ssh
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.ChooseCardError
 import no.rosbach.pass.core.errors.MalformedCardData
 import no.rosbach.pass.core.errors.NoAuthenticationKey
 import no.rosbach.pass.core.errors.SshIdentityError
@@ -43,9 +44,13 @@ data class CardSshIdentity(val fingerprint: Fingerprint, val publicKey: SshPubli
             return CardSshIdentity(Fingerprint(fingerprint), publicKey)
         }
 
-        /** Reads the identity from the card, which needs no PIN. For [awaitTap], see [CardSession.withCard]. */
-        suspend fun read(session: CardSession, awaitTap: Boolean = false): Outcome<CardSshIdentity, SshIdentityError> =
-            session.withCard(awaitTap, ::readFrom).ifError { return it.err() }
+        /** Reads the identity from the card, which needs no PIN. */
+        suspend fun read(session: CardSession): Outcome<CardSshIdentity, SshIdentityError> =
+            session.withCard(::readFrom).ifError { return it.err() }
+
+        /** As [read], but asks the user for the card if they bring it, see [CardSession.withCard]. */
+        suspend fun readWhenBrought(session: CardSession): Outcome<CardSshIdentity, ChooseCardError> =
+            session.withCard(awaitTap = true, ::readFrom).ifError { return it.err() }
 
         private fun readFrom(card: OpenPgpCard, info: CardInfo): Outcome<CardSshIdentity, SshIdentityError> {
             val fingerprint = info.authenticationFingerprint ?: return NoAuthenticationKey.err()

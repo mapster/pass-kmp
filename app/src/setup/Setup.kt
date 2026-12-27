@@ -127,7 +127,7 @@ class Setup private constructor(private val context: Context) {
      */
     suspend fun readCard() = work<SetupStep>({ it is SetupStep.Card || it is SetupStep.Remote }) { from ->
         mutableStep.value = from.with(busy = true, error = null)
-        val identity = CardSshIdentity.read(context.card.session, awaitTap = true)
+        val identity = CardSshIdentity.readWhenBrought(context.card.session)
             .ifError { return@work from.with(busy = false, error = it) }
         // Not cancellable, or the step could show the key of the old card when the new one is saved.
         withContext(NonCancellable) {

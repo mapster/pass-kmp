@@ -20,6 +20,7 @@ import no.rosbach.pass.crypto.pin.CachingPinProvider
 import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinCachePolicy
 import no.rosbach.pass.crypto.pin.PinProvider
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
@@ -98,6 +99,21 @@ class CardAccess(
         }
     }
 
+    /** Those of uses that wait for their turn, and may have a PIN already. Empty without a tap. */
+    private val queued = CopyOnWriteArraySet<PinPrompt>()
+
+    /** Has [clearPin] forget the PIN in [prompt] too, until the returned handle is closed. Only with a tap. */
+    internal fun forgetsToo(prompt: PinPrompt): AutoCloseable {
+        if (hasTap) queued += prompt
+        return AutoCloseable { queued -= prompt }
+    }
+
+    /** Ends what has a PIN and waits, for its turn or for a tap. */
+    private fun stopWithPin() {
+        for (prompt in queued) prompt.forget()
+        session.stopWaiting()
+    }
+
     private suspend fun beforeTap() {
         wantedFor = currentCoroutineContext()[PromptSource]
         // It got its PIN before that, and would only find out now.
@@ -117,7 +133,8 @@ class CardAccess(
 
     /**
      * Forgets the PIN. The cached one is wiped before this returns, and one that is being entered or used now won't be
-     * cached. A prompt that is showing stays. What waits for a tap ends without one, since it has the PIN already.
+     * cached. A prompt that is showing stays. What waits for a tap ends without one, since it has the PIN already. So
+     * does an entry's use that has its PIN and waits for its turn, when the user brings the card.
      *
      * The card is locked afterwards, in [scope], once the [session] is free. That is best effort, as there may be no
      * card. The returned job ends when that is over, whether or not the card was locked. Wait for it with a time limit,
@@ -127,7 +144,7 @@ class CardAccess(
     fun clearPin(): Job {
         cache.clear()
         checkPin()
-        session.stopWaiting()
+        stopWithPin()
         return lockCard()
     }
 
@@ -151,7 +168,7 @@ class CardAccess(
     fun clearPinAtEnd(): Job {
         cache.clear()
         checkPin()
-        session.stopWaiting()
+        stopWithPin()
         return scope.launch {
             // One that is going on may be about to unlock it.
             session.awaitFree()

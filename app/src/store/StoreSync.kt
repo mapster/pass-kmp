@@ -262,7 +262,7 @@ class StoreSync(
         val sync = syncable().ifError { return it.err() }
         val begun = begun()
         return syncing.withLock {
-            val identity = CardSshIdentity.read(card.session, awaitTap = true).ifError { return it.err() }
+            val identity = CardSshIdentity.readWhenBrought(card.session).ifError { return it.err() }
             withContext(Dispatchers.IO) { chooseCard(identity, settings, card) }.ifError { return it.err() }
             sync(begun) { sync.sync() }
         }

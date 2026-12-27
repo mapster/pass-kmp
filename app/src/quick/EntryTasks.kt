@@ -136,7 +136,11 @@ internal class EntryTasks(
         failure = null
         onChange()
         // However it ends, also when it never got to run.
-        val _ = run.job.invokeOnCompletion { synchronized(lock) { run.prompt?.discard() } }
+        val queued = prompt?.let(card::forgetsToo)
+        val _ = run.job.invokeOnCompletion {
+            queued?.close()
+            synchronized(lock) { run.prompt?.discard() }
+        }
         val _ = run.job.start()
     }
 
@@ -168,7 +172,8 @@ internal class EntryTasks(
     /** The prompt for a [request] by the card session, which may have a PIN already. */
     private fun promptFor(run: Running, request: PinRequest): PinPrompt = synchronized(lock) {
         onChange()
-        val shown = run.prompt?.takeUnless { it.isTaken }
+        // One that was forgotten ends the task.
+        val shown = run.prompt?.takeUnless { it.isTaken && !it.isForgotten }
         if (shown != null) return shown
         // The remembered PIN is gone.
         val prompt = PinPrompt(request, run.task::entry) { changed() }
