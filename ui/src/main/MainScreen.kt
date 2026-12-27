@@ -5,47 +5,30 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.combine
 import no.rosbach.pass.app.HotkeyStatus
 import no.rosbach.pass.app.browse.Browser
 import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.copy.SecretClipboard
-import no.rosbach.pass.app.edit.EditorPhase
 import no.rosbach.pass.app.health.StoreHealth
-import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.app.text.failure
 import no.rosbach.pass.app.text.forDisplay
@@ -58,13 +41,11 @@ import no.rosbach.pass.core.search.profile
 import no.rosbach.pass.ui.StartAtLogin
 import no.rosbach.pass.ui.components.ErrorText
 import no.rosbach.pass.ui.components.NoteText
+import no.rosbach.pass.ui.components.PinGuard
 import no.rosbach.pass.ui.components.PinOverlay
 import no.rosbach.pass.ui.components.PlainText
 import no.rosbach.pass.ui.components.ScrollArea
-import no.rosbach.pass.ui.components.isShortcut
 import no.rosbach.pass.ui.components.now
-import no.rosbach.pass.ui.edit.DraftFields
-import no.rosbach.pass.ui.edit.EditActions
 import no.rosbach.pass.ui.edit.EditScreen
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
@@ -89,232 +70,64 @@ internal fun MainScreen(
     startAtLogin: StartAtLogin? = null,
     onQuit: () -> Unit,
 ) {
-    val browser = model.browser
-    val editor = model.editor
-    val conflicts = model.conflicts
-    val health = model.health
-    var panel by remember { mutableStateOf(Panel.ENTRY) }
-    var isPuttingBack by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val currentChooseFile by rememberUpdatedState(chooseFile)
-    val canChoose = chooseFile != null
-    val keys = remember(model, canChoose) {
-        KeyActions(model, scope, if (canChoose) suspend { currentChooseFile?.invoke() } else null)
-    }
-    val draft by editor.state.collectAsState()
-    val fields = draft?.let { begun -> remember(begun.draftNumber) { DraftFields(editor, begun) } }
-    if (fields != null) DisposableEffect(fields) { onDispose { fields.leave() } }
-
-    /** What to do once the draft is gone. While there is one, the user is asked about it, or it is being saved. */
-    var leaving by remember { mutableStateOf<(() -> Unit)?>(null) }
-
-    /**
-     * Does [then], which puts something else in the place of the form. When that has changes, the user is asked first.
-     * When it is being saved, that is waited for. Everything that takes the place of the form goes through here.
-     */
-    fun leaveForm(then: () -> Unit) {
-        fields?.push()
-        val state = editor.state.value
-        if (state != null && (state.isDirty || state.phase == EditorPhase.Saving)) {
-            leaving = then
-            return
-        }
-        leaving = null
-        editor.discard()
-        then()
-    }
-
-    /** As the user does it. It takes the place of quitting, if that was asked about. */
-    fun goTo(then: () -> Unit) {
-        onStay()
-        leaveForm(then)
-    }
-
-    fun create() = goTo {
-        panel = Panel.ENTRY
-        // An entry that isn't shown shouldn't stay open.
-        browser.hide()
-        val _ = editor.create(browser.state.value.profile)
-    }
-
-    /** Does what waited for the draft to be gone. Returns whether there was something. */
-    fun goOn(): Boolean {
-        val then = leaving ?: return false
-        leaving = null
-        then()
-        return true
-    }
-
-    val actions = remember(model, onStay, fields) {
-        object : EditActions {
-            override fun save() {
-                fields?.push()
-                val state = editor.state.value ?: return
-                editor.save()
-                // Without changes, it isn't saved again, and nothing tells that it is done.
-                if (!state.isDirty && editor.state.value == null) goOn()
-            }
-
-            override fun cancel() = goTo {}
-
-            override fun keepEditing() {
-                leaving = null
-                onStay()
-            }
-
-            override fun discard() {
-                editor.discard()
-                goOn()
-            }
-        }
-    }
-
-    /** What goes on for the entry, for the versions of one, or for a repair, whichever is shown. */
-    fun phase(): QuickPhase = when (panel) {
-        Panel.CONFLICTS -> conflicts.state.value.phase
-        Panel.HEALTH -> health.state.value.phase
-        Panel.ENTRY, Panel.SETTINGS -> browser.state.value.phase
-    }
-
-    fun back(): Boolean {
-        val editing = draft?.phase
-        when {
-            keys.asked != null && phase().isResting -> keys.cancel()
-            isPuttingBack && phase().isResting -> isPuttingBack = false
-            panel == Panel.CONFLICTS && conflicts.back() -> {}
-            panel == Panel.HEALTH && health.back() -> {}
-            browser.back() -> {}
-            // It can't be stopped.
-            editing == EditorPhase.Saving -> {}
-            draft != null && leaving != null -> actions.keepEditing()
-            editing != null && editing != EditorPhase.Editing -> editor.dismiss()
-            draft != null -> actions.cancel()
-            browser.changing.value != null -> browser.cancelChange()
-            else -> return (panel != Panel.ENTRY).also { panel = Panel.ENTRY }
-        }
-        return true
-    }
-
-    fun onKey(event: KeyEvent): Boolean {
-        // Not while a PIN is typed, or may be asked for.
-        if (!phase().isResting) return false
-        when {
-            event.isShortcut(Key.N) -> if (model.canChange) create()
-            event.isShortcut(Key.S) -> actions.save()
-            else -> return false
-        }
-        return true
-    }
-
-    // What was chosen during a save that failed isn't done, so that the user sees why it did, and loses nothing.
-    LaunchedEffect(draft?.draftNumber, draft?.failedSaves) {
-        if (leaving != null && draft.let { it != null && it.failedSaves > 0 }) actions.keepEditing()
-    }
-    LaunchedEffect(isQuitWanted) { if (isQuitWanted) leaveForm(onQuit) }
-    LaunchedEffect(editor) {
-        editor.saved.collect { name ->
-            // The files may not have it yet.
-            if (!goOn() && name in model.listing.value.names) browser.select(name)
-        }
-    }
-
-    // Once they are settled, or the other device agrees by now, there is nothing to choose.
-    val hasConflicts = conflicts.state.collectAsState().value.conflicts.isNotEmpty()
-    LaunchedEffect(hasConflicts) { if (!hasConflicts && panel == Panel.CONFLICTS) panel = Panel.ENTRY }
-    val onPutBack = remember { { isAsking: Boolean -> isPuttingBack = isAsking } }
-
-    val phases = remember(browser, conflicts, health) {
-        combine(snapshotFlow { panel }, browser.state, conflicts.state, health.state) { shown, entry, versions, repair ->
-            when (shown) {
-                Panel.CONFLICTS -> versions.phase
-                Panel.HEALTH -> repair.phase
-                Panel.ENTRY, Panel.SETTINGS -> entry.phase
-            }
-        }
-    }
-    Box(Modifier.onPreviewKeyEvent(::onKey)) {
-        PinOverlay(phases, ::phase, ::back) { guard ->
-            val state by browser.state.collectAsState()
-            Row(Modifier.fillMaxSize()) {
-                EntryPane(
-                    state = state,
-                    profiles = model.profiles.collectAsState().value,
-                    onSearch = browser::search,
-                    onProfile = browser::showProfile,
-                    onSelect = { name ->
-                        if (draft == null || draft?.editing != name) goTo {
-                            panel = Panel.ENTRY
-                            browser.select(name)
-                        }
-                    },
-                    guard = guard,
-                    modifier = Modifier.width(270.dp).fillMaxHeight(),
-                    isSettingsShown = panel == Panel.SETTINGS,
-                    onSettings = {
-                        goTo {
-                            // An entry that isn't shown shouldn't stay open.
-                            browser.hide()
-                            panel = if (panel == Panel.SETTINGS) Panel.ENTRY else Panel.SETTINGS
-                        }
-                    },
-                    onCreate = ::create.takeIf { model.canChange },
-                )
-                VerticalDivider()
-                Column(Modifier.weight(1f).fillMaxHeight()) {
-                    // The question takes the room of the warnings.
-                    keys.asked?.let { KeyQuestion(it, keys, guard) } ?: KeyWarnings(model, keys)
-                    KeyNote(keys)
-                    Column(Modifier.weight(1f).fillMaxWidth()) {
-                        val edited = draft
-                        when {
-                            panel == Panel.SETTINGS -> SettingsPanel(
-                                model, guard, hotkey, startAtLogin,
-                                onHealth = { goTo { panel = Panel.HEALTH } }, onQuit = onQuit,
-                            )
-                            panel == Panel.HEALTH -> HealthScreen(model, guard)
-                            panel == Panel.CONFLICTS -> ConflictScreen(conflicts, guard)
-                            edited != null && fields != null -> key(edited.draftNumber) {
-                                EditScreen(model, edited, fields, leaving != null, actions, guard)
-                            }
-                            else -> EntryDetails(state, model, guard, onEdit = { goTo { model.edit() } })
-                        }
-                    }
-                    FailedChange(browser)
-                    FailedRepairs(health)
-                    FilesPutBack(model)
-                    ChangeNote(model.changeNote.collectAsState().value)
-                    ClipboardNote(model.clipboard, waitingCopy)
-                    HorizontalDivider()
-                    SyncPanel(
-                        model = model,
-                        guard = guard,
-                        isPuttingBack = isPuttingBack,
-                        onPutBack = onPutBack,
-                        onChoose = {
-                            goTo {
-                                // An entry that isn't shown shouldn't stay open.
-                                browser.hide()
-                                panel = Panel.CONFLICTS
-                            }
-                        }.takeIf { panel != Panel.CONFLICTS },
-                    )
-                }
-            }
+    val state = rememberMainState(model, isQuitWanted, onStay, chooseFile, onQuit)
+    Box(Modifier.onPreviewKeyEvent(state::onKey)) {
+        PinOverlay(state.phases, state::phase, state::back) { guard ->
+            WideMain(state, waitingCopy, guard) { MainContent(state, guard, hotkey, startAtLogin, onQuit) }
         }
     }
 }
 
-/** What is on the right, when there is no form. */
-private enum class Panel { ENTRY, SETTINGS, CONFLICTS, HEALTH }
-
-/** Whether nothing goes on, although the last thing may have failed. */
-private val QuickPhase.isResting: Boolean get() = this == QuickPhase.Searching || this is QuickPhase.Failed
-
-/** Edits the entry that is unlocked, if one is. */
-private fun MainModel.edit() {
-    val [name, opened] = browser.takeForEditing() ?: return
-    val _ = editor.edit(opened, name)
+/** The entry, or what has taken its place. */
+@Composable
+private fun MainContent(
+    state: MainState,
+    guard: PinGuard,
+    hotkey: HotkeyStatus?,
+    startAtLogin: StartAtLogin?,
+    onQuit: () -> Unit,
+) {
+    val model = state.model
+    val draft = state.draft
+    val fields = state.fields
+    when {
+        state.panel == Panel.SETTINGS ->
+            SettingsPanel(model, guard, hotkey, startAtLogin, onHealth = state::showHealth, onQuit = onQuit)
+        state.panel == Panel.HEALTH -> HealthScreen(model, guard)
+        state.panel == Panel.CONFLICTS -> ConflictScreen(model.conflicts, guard)
+        draft != null && fields != null -> key(draft.draftNumber) {
+            EditScreen(model, draft, fields, state.isLeavingForm, state.actions, guard)
+        }
+        else -> EntryDetails(model.browser.state.collectAsState().value, model, guard, onEdit = state::edit)
+    }
 }
+
+/** The question about a key, which takes the room of the warnings about them, and what came of the last one. */
+@Composable
+internal fun NotesAbove(state: MainState, guard: PinGuard) {
+    val keys = state.keys
+    keys.asked?.let { KeyQuestion(it, keys, guard) } ?: KeyWarnings(state.model, keys)
+    KeyNote(keys)
+}
+
+/** What the user should know, whatever is shown. */
+@Composable
+internal fun NotesBelow(model: MainModel, waitingCopy: Copied?) {
+    FailedChange(model.browser)
+    FailedRepairs(model.health)
+    FilesPutBack(model)
+    ChangeNote(model.changeNote.collectAsState().value)
+    ClipboardNote(model.clipboard, waitingCopy)
+}
+
+@Composable
+internal fun MainSync(state: MainState, guard: PinGuard) = SyncPanel(
+    model = state.model,
+    guard = guard,
+    isPuttingBack = state.isPuttingBack,
+    onPutBack = state.onPutBack,
+    onChoose = state::showConflicts.takeIf { state.panel != Panel.CONFLICTS },
+)
 
 /** Tells that a rename or deletion failed after its question was left, until the user has read it. */
 @Composable
