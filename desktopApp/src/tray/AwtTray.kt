@@ -1,5 +1,6 @@
 package no.rosbach.pass.tray
 
+import no.rosbach.pass.app.notices.Notice
 import org.slf4j.LoggerFactory
 import java.awt.AWTException
 import java.awt.EventQueue

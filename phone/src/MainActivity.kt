@@ -18,11 +18,13 @@ import no.rosbach.pass.ui.components.NfcOffNotice
 /** The window of the app. What it shows is in [PhoneApp], and outlives it. */
 class MainActivity : ProtectedActivity() {
     private val phone get() = (application as PhoneApplication).phone
+    private val question = NotificationQuestion(this) { phone.lookAtNotifications() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         phone.onScreenOpened()
+        question.askWhen(phone.isPinHidden)
         setContent {
             AppTheme {
                 if (phone.isQuitting.collectAsState().value) return@AppTheme
@@ -50,6 +52,17 @@ class MainActivity : ProtectedActivity() {
         startActivity(Intent(Settings.ACTION_NFC_SETTINGS))
     } catch (_: ActivityNotFoundException) {
         startActivity(Intent(Settings.ACTION_SETTINGS))
+    }
+
+    override fun onStart() {
+        super.onStart()
+        phone.onMainStarted()
+    }
+
+    override fun onStop() {
+        // When it is only turned, or the like, it is back at once.
+        phone.onMainStopped(isLeaving = !isChangingConfigurations)
+        super.onStop()
     }
 
     override fun onDestroy() {

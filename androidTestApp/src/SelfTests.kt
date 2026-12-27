@@ -5,11 +5,20 @@ import kotlin.reflect.KFunction1
 /**
  * Fails by throwing. [name] is that of the function. With [isOutside], it runs in another process than the app, so that
  * it goes on when the app ends. It then finds nothing of the app in its own memory.
+ *
+ * Android shows the notifications of the app, unless it [asks][asksForNotifications] for that itself. [before] runs
+ * first, in a process of its own, and ends by stopping the whole app, the test too. What it kept is still there then.
  */
-class SelfTestFunction(private val function: KFunction1<TestPhone, Unit>, val isOutside: Boolean = false) {
+class SelfTestFunction(
+    private val function: KFunction1<TestPhone, Unit>,
+    val isOutside: Boolean = false,
+    val asksForNotifications: Boolean = false,
+    val before: KFunction1<TestPhone, Unit>? = null,
+) {
     val name: String get() = function.name
 
-    fun run(phone: TestPhone) = function(phone)
+    /** The test, or what is [before] it. */
+    fun run(phone: TestPhone, isBefore: Boolean) = if (isBefore) checkNotNull(before)(phone) else function(phone)
 }
 
 /**
@@ -23,4 +32,21 @@ val selfTests: List<SelfTestFunction> = listOf(
     SelfTestFunction(TestPhone::`what libraries log goes nowhere`),
     SelfTestFunction(TestPhone::`Quit ends the app with the PIN and what was copied`, isOutside = true),
     SelfTestFunction(TestPhone::`a start that failed is tried again after Quit`, isOutside = true),
+    SelfTestFunction(
+        TestPhone::`swiping the notification away forgets the PIN`, isOutside = true, asksForNotifications = true,
+    ),
+    SelfTestFunction(TestPhone::`the app hears that its notification is blocked`),
+    SelfTestFunction(TestPhone::`a key that expires soon is told about in a notification`),
+    SelfTestFunction(TestPhone::`leaving the app locks the entry and turning the phone does not`),
+    SelfTestFunction(TestPhone::`a text from elsewhere stays on the clipboard while the app can see it`),
+    SelfTestFunction(
+        TestPhone::`a copied password is gone from the clipboard after the time with the app in the background`,
+        isOutside = true,
+    ),
+    SelfTestFunction(
+        TestPhone::`after am force-stop the app starts without a PIN or a draft or a notification`,
+        isOutside = true, before = TestPhone::stopWithSomethingToLose,
+    ),
+    // It takes that long.
+    SelfTestFunction(TestPhone::`a draft is still there after five minutes in the background`, isOutside = true),
 )

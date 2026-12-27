@@ -114,7 +114,8 @@ fun TestPhone.`Quit ends the app with the PIN and what was copied`() {
     screen.waitFor("alice")
 }
 
-private fun TestPhone.hasCopy(): Boolean =
+/** Always false while the app isn't in front. */
+fun TestPhone.hasCopy(): Boolean =
     application.getSystemService(ClipboardManager::class.java).hasPrimaryClip()
 
 fun TestPhone.`a start that failed is tried again after Quit`() {

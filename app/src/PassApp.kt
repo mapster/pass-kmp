@@ -26,13 +26,14 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The running app. Only one may exist for the same [paths]. It starts in the background, in a child of [scope], and
- * [state] says how that goes.
+ * [state] says how that goes. [phone] is null on a computer.
  */
 class PassApp(
     val paths: AppPaths,
     connector: CardConnector,
     scope: CoroutineScope,
     private val clock: Clock = Clock.System,
+    phone: PhoneRules? = null,
 ) : AutoCloseable {
     private val starting = scope.child()
 
@@ -42,7 +43,7 @@ class PassApp(
     /** The defaults until the settings have been read. */
     private val cardSettings = MutableStateFlow(Settings())
 
-    val card: CardAccess = CardAccess(connector, cardSettings, cardScope, clock)
+    val card: CardAccess = CardAccess(connector, cardSettings, cardScope, clock, phone)
 
     @Volatile
     private var settingsFile: SettingsFile? = null

@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import no.rosbach.pass.app.PhoneRules
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
@@ -284,6 +285,20 @@ class MainModel(
     /** Trusts [key], which is as the user was shown it, as [StoreSession.trustKey] does. */
     suspend fun trustKey(key: UntrustedKey): Outcome<TrustedKey, TrustKeyError> =
         scope.async { store.trustKey(key) }.await()
+
+    /**
+     * Locks the entry that is shown, a version of one in conflict, and one that is being repaired. Hides the password
+     * and the other lines of the draft, which stays.
+     */
+    fun hideSecrets() {
+        browser.hide()
+        conflicts.hide()
+        health.hide()
+        editor.hide()
+    }
+
+    /** See [PhoneRules]. Null on a computer. */
+    val phone: PhoneRules? get() = card.phone
 
     /** Forgets the PIN, and locks the card in the background. */
     fun forgetPin() {

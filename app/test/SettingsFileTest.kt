@@ -60,6 +60,7 @@ class SettingsFileTest {
                 syncAfterMinutes = 10,
                 generator = GeneratorSettings(24, 1, 1, 1, 1, "!#$%&*+-=?@^_"),
                 popupHotkey = null,
+                pinUntilForgotten = null,
             ),
             open().current.value,
         )
@@ -70,7 +71,7 @@ class SettingsFileTest {
     fun `settings survive a restart`() {
         val generator = GeneratorSettings(12, null, 0, 3, null, "#")
         val settings =
-            Settings("ssh-rsa AAAA example", setOf(fingerprint), "work", 1, 600, 365, 1440, generator, "ctrl+f1")
+            Settings("ssh-rsa AAAA example", setOf(fingerprint), "work", 1, 600, 365, 1440, generator, "ctrl+f1", false)
         val file = open()
 
         assertEquals(Unit.ok(), file.update { settings })
@@ -135,6 +136,15 @@ class SettingsFileTest {
         writeFile("""{"fromTheFuture":{"a":[1]},"clipboardSeconds":30}""")
 
         assertEquals(Settings(clipboardSeconds = 30), open().current.value)
+    }
+
+    @Test
+    fun `a file from before the PIN could be remembered until it is forgotten reads as before`() {
+        writeFile("""{"pinIdleMinutes":5,"trustedKeys":["$fingerprint"],"popupHotkey":"ctrl+f1"}""")
+
+        val expected = Settings(pinIdleMinutes = 5, trustedKeys = setOf(fingerprint), popupHotkey = "ctrl+f1")
+        assertEquals(expected, open().current.value)
+        assertEquals(null, open().current.value.pinUntilForgotten)
     }
 
     @Test

@@ -34,19 +34,39 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
 
     /** Waits for [text], and taps in its middle, once it can be used and stays where it is. */
     fun tap(text: String) {
-        val place = waitFor("'$text' to tap") {
-            val first = placeOf(text) ?: return@waitFor null
-            Thread.sleep(PAUSE_MILLIS)
-            first.takeIf { it == placeOf(text) }
-        }
+        val place = steadyPlaceOf(text)
         val start = SystemClock.uptimeMillis()
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-            val now = SystemClock.uptimeMillis()
-            val event = MotionEvent.obtain(start, now, action, place.exactCenterX(), place.exactCenterY(), 0)
-            event.source = InputDevice.SOURCE_TOUCHSCREEN
-            check(automation.injectInputEvent(event, true)) { "The tap on '$text' was refused" }
-            event.recycle()
+            touch(start, action, place.exactCenterX(), place.exactCenterY())
         }
+    }
+
+    /** Waits for [text] as [tap] does, and swipes it away to the right. */
+    fun swipe(text: String) {
+        val place = steadyPlaceOf(text)
+        val width = place.width().coerceAtLeast(MIN_SWIPE)
+        val start = SystemClock.uptimeMillis()
+        touch(start, MotionEvent.ACTION_DOWN, place.exactCenterX(), place.exactCenterY())
+        for (step in 1..SWIPE_STEPS) {
+            Thread.sleep(SWIPE_STEP_MILLIS)
+            val x = place.exactCenterX() + width * step / SWIPE_STEPS
+            touch(start, MotionEvent.ACTION_MOVE, x, place.exactCenterY())
+        }
+        touch(start, MotionEvent.ACTION_UP, place.exactCenterX() + width, place.exactCenterY())
+    }
+
+    private fun steadyPlaceOf(text: String): Rect = waitFor("'$text' to tap") {
+        val first = placeOf(text) ?: return@waitFor null
+        Thread.sleep(PAUSE_MILLIS)
+        first.takeIf { it == placeOf(text) }
+    }
+
+    /** In a touch that began at [start]. */
+    private fun touch(start: Long, action: Int, x: Float, y: Float) {
+        val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x, y, 0)
+        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        check(automation.injectInputEvent(event, true)) { "A touch was refused" }
+        event.recycle()
     }
 
     /** Types [text] with a keyboard, into the field that has the focus. Waits until one has it. */
@@ -71,6 +91,27 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
     fun enter() = press(KeyEvent.KEYCODE_ENTER)
 
     fun back() = press(KeyEvent.KEYCODE_BACK)
+
+    /** Closes the keyboard on the screen, which covers a part of the app, if there is one within 3 seconds. */
+    fun hideKeyboard() {
+        fun isShown() = automation.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        // It comes a while after the field that it is for.
+        val end = SystemClock.uptimeMillis() + KEYBOARD_MILLIS
+        while (!isShown()) {
+            if (SystemClock.uptimeMillis() > end) return
+            Thread.sleep(PAUSE_MILLIS)
+        }
+        Thread.sleep(SETTLING_MILLIS)
+        back()
+        waitFor("the keyboard to go away") { if (isShown()) null else Unit }
+    }
+
+    fun home() = press(KeyEvent.KEYCODE_HOME)
+
+    /** Turns the phone to [rotation], as in `android.view.Surface`. */
+    fun turn(rotation: Int) {
+        check(automation.setRotation(rotation)) { "The phone can't be turned" }
+    }
 
     /** Waits until [text] isn't on the screen. While windows change, there may be nothing at all, but that isn't it. */
     fun isGone(text: String) = waitFor("'$text' to go away") {
@@ -115,12 +156,14 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
 
     /**
      * Where [text] can be tapped now, or null. A disabled button can't be, nor what is out of sight, or under another
-     * window, such as what Android shows for a while after something was copied.
+     * window, such as the keyboard, or what Android shows for a while after something was copied.
      */
     private fun placeOf(text: String): Rect? {
         val above = Region()
         for ([window, root] in windows()) {
-            val node = root.withChildren().firstOrNull { it.says(text) && it.isVisibleToUser && it.isEnabled }
+            // The keyboard has a button for its own settings.
+            val node = if (window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) null
+            else root.withChildren().firstOrNull { it.says(text) && it.isVisibleToUser && it.isEnabled }
             if (node != null) {
                 val place = Rect().also(node::getBoundsInScreen)
                 return place.takeUnless { it.isEmpty || above.contains(it.centerX(), it.centerY()) }
@@ -164,7 +207,13 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
         texts().any { it.equals(wanted, ignoreCase = true) }
 
     private companion object {
+        /** In pixels. A short text is swiped as far. */
+        const val MIN_SWIPE = 600
+        const val SWIPE_STEPS = 10
+        const val SWIPE_STEP_MILLIS = 15L
+
         /** For what moves or fades in. */
         const val SETTLING_MILLIS = 700L
+        const val KEYBOARD_MILLIS = 3000L
     }
 }

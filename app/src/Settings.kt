@@ -32,6 +32,11 @@ data class Settings(
     val generator: GeneratorSettings = GeneratorSettings(),
     /** The [Hotkey] for the popup. Null is the system's default, and empty is none. Linux has none. */
     val popupHotkey: String? = null,
+    /**
+     * Whether the PIN is remembered until the user forgets it, and not for [pinIdleMinutes]. Null is the default of the
+     * device: yes on a phone, whose notification shows it, and no on a computer. See [PhoneRules].
+     */
+    val pinUntilForgotten: Boolean? = null,
 ) {
     /** What is wrong with these settings, without quoting them, or null when they can be used. */
     internal fun problem(): String? = when {

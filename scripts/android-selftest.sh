@@ -7,8 +7,8 @@
 #
 # A name may be a part of one, such as "autofill". Ends with 0 when all pass, and with 1 when one fails, after showing
 # why, and what the app logged. When the session fails or takes too long, it ends as android-session.sh does, with 125
-# or 124, and after a signal with 128 and its number. ANDROID_SESSION_TIMEOUT is the limit for all of them, see
-# android-session.sh, which says what else is needed.
+# or 124, and after a signal with 128 and its number. ANDROID_SESSION_TIMEOUT is the limit for all of them, here 1200
+# by default, as one alone takes more than 5 minutes. See android-session.sh, which says what else is needed.
 #
 # SELFTEST_VARIANT=release      tests the release build, signed with a key that is made for it and deleted. It also
 #                               builds the release of androidApp, and checks what is in it. Needs build-tools in the
@@ -79,6 +79,7 @@ if [[ -z "${SELFTEST_DIR:-}" ]]; then
         rm "$SELFTEST_DIR/key"
     fi
     session=(scripts/android-session.sh)
+    export ANDROID_SESSION_TIMEOUT="${ANDROID_SESSION_TIMEOUT:-1200}"
     # In a session that is there already, such as for several runs, that phone does.
     [[ "${PASSKMP_ANDROID_SESSION:-}" != 1 ]] || session=()
     # In the background, as bash would only see a signal after it.
@@ -118,6 +119,7 @@ answer() {
 run_app SelfTest -e list 1
 mapfile -t all < <(answer tests)
 outside="$(answer outside)"
+two_parts="$(answer two-parts)"
 [[ ${#all[@]} -gt 0 ]] || fail "The app doesn't list its tests: $(cat "$SELFTEST_DIR/answer")"
 if [[ "${1:-}" == --list ]]; then
     printf '%s\n' "${all[@]}"
@@ -166,6 +168,11 @@ for name in "${tests[@]}"; do
     begin=$SECONDS
     class=SelfTest
     if grep -qxF -- "$name" <<< "$outside"; then class=OutsideSelfTest; fi
+    # It stops the app itself, so there is no answer. The test says so if it didn't get that far.
+    if grep -qxF -- "$name" <<< "$two_parts"; then
+        run_app "$class" "${arguments[@]}" -e before 1 -e test "$(quoted "$name")"
+        cp "$SELFTEST_DIR/answer" "$SELFTEST_DIR/before"
+    fi
     run_app "$class" "${arguments[@]}" -e test "$(quoted "$name")"
     if [[ "$(answer result)" == PASSED ]]; then
         echo "PASSED  $name ($((SECONDS - begin)) s)"
@@ -173,6 +180,7 @@ for name in "${tests[@]}"; do
         failed=$((failed + 1))
         echo "FAILED  $name ($((SECONDS - begin)) s)"
         cat "$SELFTEST_DIR/answer"
+        ! grep -qxF -- "$name" <<< "$two_parts" || { echo "--- the first part:"; cat "$SELFTEST_DIR/before"; }
         echo "--- the log of the app:"
         phone logcat -d --uid="$uid" '*:W' | tail -n 150 || true
         echo "---"

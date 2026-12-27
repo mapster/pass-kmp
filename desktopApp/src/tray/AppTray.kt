@@ -2,6 +2,7 @@ package no.rosbach.pass.tray
 
 import no.rosbach.pass.Os
 import no.rosbach.pass.SESSION_BUS
+import no.rosbach.pass.app.notices.Notice
 import no.rosbach.pass.sessionBusAddress
 import org.slf4j.LoggerFactory
 
@@ -23,12 +24,6 @@ enum class TrayAction(val label: String) {
 /** The menu for this status. */
 internal val TrayStatus.actions: List<TrayAction>
     get() = TrayAction.entries.filter { it != TrayAction.FORGET_PIN || pinCached }
-
-/** What a notification is about. A new one takes the place of the last one of its kind. */
-enum class NoticeKind { COPIED, KEY, SYNC }
-
-/** A notification, in plain text that can be shown as it is. One that [isBrief] goes away by itself. */
-data class Notice(val kind: NoticeKind, val title: String, val body: String, val isBrief: Boolean = false)
 
 /**
  * The tray icon and notifications. Everything here is best effort: the app works the same without them. All functions

@@ -33,11 +33,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import no.rosbach.pass.app.Hotkey
 import no.rosbach.pass.app.HotkeyAnswer
 import no.rosbach.pass.app.HotkeyStatus
+import no.rosbach.pass.app.PhoneRules
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.hotkey
@@ -70,13 +72,27 @@ internal fun SettingsPanel(
     onQuit: () -> Unit,
 ) = ScrollArea(Modifier.fillMaxSize()) {
     val settings by model.settings.collectAsState()
+    val phone = model.phone
+    val isUntilForgotten = phone != null && phone.isUntilForgotten(settings)
+    val canShowPin = phone != null && phone.canShowPin.collectAsState().value
+    if (phone != null) {
+        Title("PIN")
+        UntilForgottenSwitch(isUntilForgotten) { model.save { old -> old.copy(pinUntilForgotten = it) } }
+        if (isUntilForgotten && !canShowPin) {
+            NoteText("Allow notifications to have the PIN remembered until you swipe it away.")
+            OutlinedButton(phone.onAllow) { Text("Allow notifications") }
+        }
+        HorizontalDivider()
+    }
     Title("Times")
-    NumberSetting(
+    if (!isUntilForgotten || !canShowPin) NumberSetting(
         "Forget the PIN after", "minutes without use", settings.pinIdleMinutes, Settings.PIN_IDLE_MINUTES, guard,
     ) { model.save { old -> old.copy(pinIdleMinutes = it) } }
     NumberSetting(
         "Clear the clipboard after", "seconds", settings.clipboardSeconds, Settings.CLIPBOARD_SECONDS, guard,
     ) { model.save { old -> old.copy(clipboardSeconds = it) } }
+    // Android doesn't let the app look then.
+    if (phone != null) NoteText("In the background, that also clears what you have copied elsewhere since.")
     NumberSetting(
         "Sync by itself after", "minutes, when you use the app", settings.syncAfterMinutes, Settings.SYNC_AFTER_MINUTES,
         guard,
@@ -159,6 +175,34 @@ private fun Title(text: String) = Text(
     style = MaterialTheme.typography.titleMedium,
 )
 
+/** A switch, with its [label] on the left. */
+@Composable
+private fun LabelledSwitch(
+    label: String,
+    style: TextStyle,
+    isOn: Boolean,
+    enabled: Boolean = true,
+    onChange: (Boolean) -> Unit,
+) = Row(
+    modifier = Modifier.toggleable(value = isOn, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Text(label, Modifier.weight(1f, fill = false), style = style)
+    Switch(checked = isOn, onCheckedChange = null, enabled = enabled)
+}
+
+/** Only on a phone, see [PhoneRules]. It is saved at once. */
+@Composable
+private fun UntilForgottenSwitch(isOn: Boolean, save: suspend (Boolean) -> Outcome<Unit, AppFileUnusable>) {
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    LabelledSwitch("Remember the PIN until you forget it", MaterialTheme.typography.bodyMedium, isOn) { on ->
+        scope.launch { error = (save(on) as? Outcome.Err)?.error?.message() }
+    }
+    error?.let { ErrorText(it) }
+}
+
 /** It shows how it really is, before and after a change, and not what was asked for. */
 @Composable
 private fun StartAtLoginSwitch(system: StartAtLogin.Switch) {
@@ -182,16 +226,10 @@ private fun StartAtLoginSwitch(system: StartAtLogin.Switch) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            modifier = Modifier.toggleable(
-                value = isOn == true, enabled = !isBusy, role = Role.Switch, onValueChange = ::change,
-            ),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Start at login", style = MaterialTheme.typography.titleMedium)
-            Switch(checked = isOn == true, onCheckedChange = null, enabled = !isBusy)
-        }
+        LabelledSwitch(
+            "Start at login", MaterialTheme.typography.titleMedium, isOn = isOn == true, enabled = !isBusy,
+            onChange = ::change,
+        )
         NoteText("Has the app ready from the next login, without a window.")
         if (isOn == null && !isBusy) PlainText("The app can't tell whether this is on.")
         error?.let { ErrorText(it) }

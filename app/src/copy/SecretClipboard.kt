@@ -27,13 +27,17 @@ interface SystemClipboard {
      */
     fun put(text: CharArray, secret: Boolean): Outcome<Unit, ClipboardBusy>
 
-    /** Empties it if it still has what [put] put there last. When it doesn't, that is no error. */
+    /**
+     * Empties it if it still has what [put] put there last. When it doesn't, that is no error. A system that doesn't
+     * let this app see what is there, as Android doesn't in the background, empties it in any case.
+     */
     fun clearOwn(): Outcome<Unit, ClipboardBusy>
 }
 
 /**
  * Copies to [system]. What [copy] put there is cleared when [Settings.clipboardSeconds] have passed, whether or not
- * it was a secret. What another program has copied since is left alone. Can be used from several threads.
+ * it was a secret. What another program has copied since is left alone, where the system lets the app see
+ * that, see [SystemClipboard.clearOwn]. Can be used from several threads.
  *
  * The time is up when either the clock or the running time of the computer says so. The clock counts the time that the
  * computer slept, and is looked at every second. A clock that is set back doesn't keep the text for longer.

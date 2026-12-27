@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import no.rosbach.pass.app.AppPaths
+import no.rosbach.pass.app.PhoneRules
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.UsageFile
 import no.rosbach.pass.app.browse.Browser
@@ -61,6 +62,7 @@ internal class PopupFixture(
     private val content: String = "secret\nlogin: me\nurl: example.com\n",
     private val isClone: Boolean = false,
     private val needsHandOver: Boolean = false,
+    phone: PhoneRules? = null,
 ) : AutoCloseable {
     val scope = CoroutineScope(Dispatchers.Default)
     val paths = AppPaths(directory)
@@ -106,7 +108,7 @@ internal class PopupFixture(
                 }
             }
         },
-        settings.current, scope,
+        settings.current, scope, phone = phone,
     )
 
     lateinit var model: QuickSearch

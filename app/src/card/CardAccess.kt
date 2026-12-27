@@ -8,8 +8,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import no.rosbach.pass.app.PhoneRules
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.CardIoError
@@ -33,13 +36,15 @@ import kotlin.time.Instant
  *
  * An accepted PIN is kept until the user hasn't used it for [Settings.pinIdleMinutes]; background use doesn't count. A
  * job in [scope] looks for an expired one every 30 seconds, so it is wiped within that time also when nobody asks for
- * it. The card is then locked as by [clearPin], once for each PIN that expired.
+ * it. The card is then locked as by [clearPin], once for each PIN that expired. With a [phone], which is null on a
+ * computer, the PIN can be kept until it is forgotten, see [PhoneRules].
  */
 class CardAccess(
     connector: CardConnector,
     settings: StateFlow<Settings>,
     private val scope: CoroutineScope,
     clock: Clock = Clock.System,
+    val phone: PhoneRules? = null,
 ) {
     private val prompts = PinPrompts()
 
@@ -51,7 +56,7 @@ class CardAccess(
             isUnlocked = true
         }
     }
-    private val cache = CachingPinProvider(pins, settings.value.pinPolicy(), clock = clock) {
+    private val cache = CachingPinProvider(pins, settings.value.idleTimeout(), clock = clock) {
         val _ = lockCard()
     }
     private val observed = ObservedCardConnector(connector, clock, onTap = ::beforeTap, onClosed = ::checkPin)
@@ -89,8 +94,8 @@ class CardAccess(
 
     init {
         scope.launch {
-            settings.collectLatest {
-                cache.policy = it.pinPolicy()
+            combine(settings, phone?.canShowPin ?: flowOf(false), ::pinPolicy).collectLatest {
+                cache.policy = it
                 while (true) {
                     checkPin()
                     delay(PIN_CHECK_INTERVAL)
@@ -188,7 +193,11 @@ class CardAccess(
     @IgnorableReturnValue
     private fun checkPin(): Boolean = synchronized(pinCheck) { cache.isCached.also { cached.value = it } }
 
-    private fun Settings.pinPolicy() = PinCachePolicy.IdleTimeout(pinIdleMinutes.minutes)
+    private fun pinPolicy(settings: Settings, canShowPin: Boolean): PinCachePolicy =
+        if (canShowPin && phone?.isUntilForgotten(settings) == true) PinCachePolicy.UntilCleared
+        else settings.idleTimeout()
+
+    private fun Settings.idleTimeout() = PinCachePolicy.IdleTimeout(pinIdleMinutes.minutes)
 
     private companion object {
         val PIN_CHECK_INTERVAL = 30.seconds

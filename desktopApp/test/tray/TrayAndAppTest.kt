@@ -8,6 +8,8 @@ import no.rosbach.pass.FakeAwtClipboard
 import no.rosbach.pass.MainCopies
 import no.rosbach.pass.app.AppState
 import no.rosbach.pass.app.copy.EntryField
+import no.rosbach.pass.app.notices.Notice
+import no.rosbach.pass.app.notices.NoticeKind
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.crypto.pin.Pin

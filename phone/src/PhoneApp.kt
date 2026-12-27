@@ -6,15 +6,25 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.AppState
+import no.rosbach.pass.app.KeepAlive
+import no.rosbach.pass.app.KeepAliveControl
 import no.rosbach.pass.app.PassApp
+import no.rosbach.pass.app.PhoneRules
 import no.rosbach.pass.app.Quitting
 import no.rosbach.pass.app.QuittingApp
 import no.rosbach.pass.app.StoreModels
@@ -22,6 +32,9 @@ import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.cancelAtEnd
 import no.rosbach.pass.app.closeAtEnd
 import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.keepAlive
+import no.rosbach.pass.app.notices.Notices
+import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.crypto.card.CardConnector
 import kotlin.time.Duration.Companion.seconds
 
@@ -31,7 +44,8 @@ import kotlin.time.Duration.Companion.seconds
  * It is only closed by [quit], as Android ends the process without a word. An exception that nobody expected in [scope]
  * ends what threw it, and is logged. The rest goes on.
  */
-class PhoneApp(context: Context, connector: CardConnector) {
+@OptIn(ExperimentalCoroutinesApi::class)
+class PhoneApp(private val context: Context, connector: CardConnector) {
     private val onUncaught = CoroutineExceptionHandler { _, e -> logFailure("A task failed", e) }
 
     /** For [app], which needs it until it has been closed, and for closing. */
@@ -40,7 +54,24 @@ class PhoneApp(context: Context, connector: CardConnector) {
     /** For everything that uses [app], with or without an activity. It ends before that is closed. */
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + onUncaught)
 
-    val app: PassApp = PassApp(AppPaths(context.noBackupFilesDir.toPath().resolve("passkmp")), connector, appScope)
+    /** The part of [scope] on the main thread. */
+    private val ui = CoroutineScope(scope.coroutineContext + Dispatchers.Main)
+
+    private val notices = PhoneNotices(context)
+
+    /** For [KeepAliveService]. Only on the main thread. */
+    internal val keepAlive = KeepAliveControl(
+        needs = flow { emitAll(needs()) },
+        scope = ui,
+        start = { KeepAliveService.start(context) },
+        forgetPin = { forgetPin() },
+        clearClipboard = { secrets.value?.clearNow() },
+    )
+
+    val app: PassApp = PassApp(
+        AppPaths(context.noBackupFilesDir.toPath().resolve("passkmp")), connector, appScope,
+        phone = PhoneRules(keepAlive.canShowPin, onAllow = notices::openSettings),
+    )
 
     private val activities = context.getSystemService(ActivityManager::class.java)
 
@@ -74,8 +105,23 @@ class PhoneApp(context: Context, connector: CardConnector) {
     /** How many there are of [MainActivity]: for a moment two, or none, when Android makes it anew. */
     private var openScreens = 0
 
+    /** How many of them can be seen, and how many of all our activities. */
+    private var visibleMains = 0
+    private var visibleScreens = 0
+
+    /**
+     * Whether the PIN is remembered and the user could be asked to let a notification show that. Not while the card is
+     * in use or waited for, since a question on the screen takes a key at the phone away from the app.
+     */
+    internal val isPinHidden: Flow<Boolean>
+        get() = combine(
+            state, app.card.pinCached, keepAlive.canShowPin, app.card.busySince, app.card.wanted,
+        ) { state, isCached, canShow, busySince, wanted ->
+            state is AppState.Ready && isCached && !canShow && busySince == null && wanted == null
+        }
+
     private val quitting = Quitting(
-        CoroutineScope(scope.coroutineContext + Dispatchers.Main),
+        ui,
         object : QuittingApp {
             override val main get() = mutableMain.value
             override val isMainOpen get() = openScreens > 0
@@ -100,14 +146,69 @@ class PhoneApp(context: Context, connector: CardConnector) {
     )
 
     init {
-        val _ = scope.launch(Dispatchers.Main) { app.state.collect(::follow) }
+        val _ = ui.launch { app.state.collect(::follow) }
+        notices.onBlocking(::lookAtNotifications)
+        val _ = ui.launch { lookAtNotifications() }
+    }
+
+    /** What must not be lost now. It says nothing before the settings have been read. */
+    private fun needs(): Flow<KeepAlive> = combine(secrets, main, ::Pair).transformLatest { [secrets, main] ->
+        if (secrets != null) emitAll(keepAlive(app.card, secrets, listOfNotNull(main?.editor?.state)))
+    }
+
+    private fun forgetPin() {
+        app.card.clearPin()
+    }
+
+    /** Whether the user lets the app show that the PIN is remembered. Android doesn't always tell of a change. */
+    internal fun lookAtNotifications() = keepAlive.onAllowed(notices.isKeepAliveAllowed())
+
+    /** That one of our activities can be seen, with those that are over another app. */
+    internal fun onVisible() {
+        visibleScreens++
+        lookAtNotifications()
+        keepAlive.onFront(true)
+    }
+
+    internal fun onInvisible() {
+        visibleScreens--
+        keepAlive.onFront(visibleScreens > 0)
+    }
+
+    internal fun onMainStarted() {
+        visibleMains++
+    }
+
+    /**
+     * With [isLeaving], and without another one that can be seen, the user has left the app: what is decrypted is
+     * locked, and a draft hidden, as on the desktop. The PIN stays, and so does what was copied, each for its time.
+     * Another activity of ours that goes doesn't count, as that isn't leaving this one.
+     */
+    internal fun onMainStopped(isLeaving: Boolean) {
+        visibleMains--
+        if (isLeaving && visibleMains == 0) hideSecrets()
+    }
+
+    /** See [MainModel.hideSecrets]. */
+    fun hideSecrets() {
+        mutableMain.value?.hideSecrets()
+    }
+
+    /** Has Android tell what the app tells by itself, as long as it runs. */
+    private suspend fun tellAbout(store: StoreSession) {
+        val told = Notices(appName = "pass")
+        combine(store.sync?.state ?: flowOf(null), store.keyWarnings, told::forPhone)
+            .collect { news -> for (notice in news) notices.show(notice) }
     }
 
     private suspend fun follow(next: AppState) {
         if (next is AppState.SettingUp || next is AppState.Ready) {
             val secrets = secrets.value
                 ?: SecretClipboard(clipboard, app.settings.current, scope).also { mutableSecrets.value = it }
-            if (next is AppState.Ready) mutableMain.value = StoreModels.create(next, app, secrets, scope).main
+            if (next is AppState.Ready) {
+                mutableMain.value = StoreModels.create(next, app, secrets, scope).main
+                val _ = scope.launch { tellAbout(next.store) }
+            }
         }
         mutableState.value = next
         if (next is AppState.Broken) {
@@ -154,6 +255,7 @@ class PhoneApp(context: Context, connector: CardConnector) {
 
     private fun endProcess() {
         try {
+            KeepAliveService.stop(context)
             for (task in activities.appTasks) task.finishAndRemoveTask()
         } finally {
             Runtime.getRuntime().halt(0)

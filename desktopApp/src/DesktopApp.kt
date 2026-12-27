@@ -61,6 +61,9 @@ import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.hotkey
+import no.rosbach.pass.app.notices.Notices
+import no.rosbach.pass.app.notices.copiedNotice
+import no.rosbach.pass.app.notices.notSynced
 import no.rosbach.pass.app.quick.QuickCopy
 import no.rosbach.pass.app.quick.QuickSearch
 import no.rosbach.pass.app.text.message
@@ -70,10 +73,7 @@ import no.rosbach.pass.hotkey.GlobalHotkey
 import no.rosbach.pass.ipc.Command
 import no.rosbach.pass.ipc.CommandServer
 import no.rosbach.pass.tray.AppTray
-import no.rosbach.pass.tray.Notices
 import no.rosbach.pass.tray.TrayAction
-import no.rosbach.pass.tray.copiedNotice
-import no.rosbach.pass.tray.notSynced
 import no.rosbach.pass.tray.trayStatus
 import no.rosbach.pass.ui.AppScreen
 import no.rosbach.pass.ui.AppTheme
@@ -360,11 +360,7 @@ class DesktopApp(
      * password and the other lines of the draft, which stays.
      */
     internal fun hideSecrets() {
-        val main = main ?: return
-        main.browser.hide()
-        main.conflicts.hide()
-        main.health.hide()
-        main.editor.hide()
+        main?.hideSecrets()
     }
 
     private fun openMain() {

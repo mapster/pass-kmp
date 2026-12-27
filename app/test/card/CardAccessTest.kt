@@ -14,6 +14,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.withTimeout
+import no.rosbach.pass.app.PhoneRules
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
@@ -444,6 +445,70 @@ class CardAccessTest {
         assertTrue(access.pinCached.value)
         pass(90.seconds)
         assertFalse(access.pinCached.value)
+    }
+
+    /** One for the same card and settings on a phone, whose notification shows the PIN when [canShowPin]. */
+    private fun onPhone(canShowPin: MutableStateFlow<Boolean>) =
+        CardAccess(connector, settings, scope, clock, PhoneRules(canShowPin))
+
+    /** Whether the PIN is remembered by [access] after more than the idle time, and for how long that is. */
+    private suspend fun CoroutineScope.outlivesIdleTime(access: CardAccess): Boolean {
+        val use = async(Dispatchers.Default) {
+            access.session.withUnlockedCard(emptySet(), PinPurpose.DECRYPT) { _, info -> info.serial }
+        }
+        waitUntil { access.prompt.value != null }
+        assertNotNull(access.prompt.value).submit(Pin("123456".toCharArray()))
+        assertEquals("0000ABCD".ok(), use.await())
+        pass(15.minutes - 1.seconds)
+        assertTrue(access.pinCached.value)
+        pass(31.seconds)
+        return access.pinCached.value.also { finish(access.clearPin()) }
+    }
+
+    @Test
+    fun `the PIN is only remembered without a limit on a phone that shows it`() = runBlocking {
+        for ([wanted, untilForgotten] in listOf(null to true, true to true, false to false)) {
+            settings.value = Settings(pinUntilForgotten = wanted)
+            assertEquals(untilForgotten, outlivesIdleTime(onPhone(MutableStateFlow(true))), "$wanted, shown")
+            assertFalse(outlivesIdleTime(onPhone(MutableStateFlow(false))), "$wanted, not shown")
+            // A computer has nothing to swipe away.
+            assertFalse(outlivesIdleTime(access), "$wanted, on a computer")
+        }
+    }
+
+    @Test
+    fun `a PIN that can't be shown any more is wiped when it has been idle for too long`() = runBlocking {
+        val canShowPin = MutableStateFlow(true)
+        val phone = onPhone(canShowPin)
+        suspend fun unlockPhone() {
+            val use = async(Dispatchers.Default) {
+                phone.session.withUnlockedCard(emptySet(), PinPurpose.DECRYPT) { _, _ -> }
+            }
+            waitUntil { phone.prompt.value != null }
+            assertNotNull(phone.prompt.value).submit(Pin("123456".toCharArray()))
+            assertEquals(Unit.ok(), use.await())
+        }
+        unlockPhone()
+        pass(5.minutes)
+        canShowPin.value = false
+        scheduler.runCurrent()
+        assertTrue(phone.pinCached.value)
+        canShowPin.value = true
+        pass(2.hours)
+        assertTrue(phone.pinCached.value)
+
+        canShowPin.value = false
+        scheduler.runCurrent()
+
+        assertFalse(phone.pinCached.value)
+        finish(phone.clearPin())
+
+        canShowPin.value = true
+        scheduler.runCurrent()
+        unlockPhone()
+        settings.value = Settings(pinUntilForgotten = false)
+        pass(15.minutes + 30.seconds)
+        assertFalse(phone.pinCached.value)
     }
 
     @Test

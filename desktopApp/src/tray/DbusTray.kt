@@ -4,6 +4,8 @@ package no.rosbach.pass.tray
 
 import no.rosbach.pass.BusConnection
 import no.rosbach.pass.SESSION_BUS
+import no.rosbach.pass.app.notices.Notice
+import no.rosbach.pass.app.notices.NoticeKind
 import org.freedesktop.dbus.DBusPath
 import org.freedesktop.dbus.connections.impl.DBusConnection
 import org.freedesktop.dbus.exceptions.DBusExecutionException

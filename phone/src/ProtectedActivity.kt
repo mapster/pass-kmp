@@ -12,7 +12,7 @@ import no.rosbach.pass.phone.card.KeyListener
 /**
  * What every activity of ours is. Nobody gets a picture of its window, and Android offers none of its fields, such as
  * that for the PIN, to the autofill service, which may be ours or that of someone else. While it is in front, YubiKeys
- * at the phone are for this app.
+ * at the phone are for this app. While it can be seen, the service that keeps the app alive can start.
  */
 abstract class ProtectedActivity : ComponentActivity() {
     /**
@@ -38,5 +38,15 @@ abstract class ProtectedActivity : ComponentActivity() {
         if (application.isScreenSecret) window.addFlags(FLAG_SECURE)
         // For fields that aren't Compose's.
         window.decorView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+    }
+
+    override fun onStart() {
+        super.onStart()
+        (application as PhoneApplication).phone.onVisible()
+    }
+
+    override fun onStop() {
+        (application as PhoneApplication).phone.onInvisible()
+        super.onStop()
     }
 }

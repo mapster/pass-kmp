@@ -7,13 +7,13 @@ import no.rosbach.pass.DesktopFixture.Companion.type
 import no.rosbach.pass.DesktopFixture.Companion.until
 import no.rosbach.pass.app.AppState
 import no.rosbach.pass.app.browse.ChangeState
+import no.rosbach.pass.app.notices.Notice
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.setup.SetupStep
 import no.rosbach.pass.core.generator.GeneratorOptions
 import no.rosbach.pass.core.sync.ConflictSide
 import no.rosbach.pass.ipc.Command
 import no.rosbach.pass.tray.AppTray
-import no.rosbach.pass.tray.Notice
 import no.rosbach.pass.tray.TrayStatus
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Tag

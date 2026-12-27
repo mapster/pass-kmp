@@ -27,6 +27,7 @@ import kotlinx.coroutines.runBlocking
 import no.rosbach.pass.app.Hotkey
 import no.rosbach.pass.app.HotkeyAnswer
 import no.rosbach.pass.app.HotkeyStatus
+import no.rosbach.pass.app.PhoneRules
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.quick.QuickPhase
@@ -56,7 +57,9 @@ class SettingsPanelTest {
     @TempDir
     lateinit var directory: Path
 
-    private val fixture by lazy { PopupFixture(directory) }
+    /** Not null to be on a phone. */
+    private var phone: PhoneRules? = null
+    private val fixture by lazy { PopupFixture(directory, phone = phone) }
     private val settings get() = fixture.settings.current.value
     private var quits = 0
 
@@ -290,9 +293,69 @@ class SettingsPanelTest {
         }
     }
 
+    @Test
+    fun `on a phone, the PIN is remembered until it is forgotten, unless the user wants a time`() {
+        phone = PhoneRules(MutableStateFlow(true))
+        runComposeUiTest {
+            show()
+            field("Forget the PIN after").assertDoesNotExist()
+            onNodeWithText(ALLOW).assertDoesNotExist()
+            pinSwitch().performScrollTo().assertIsOn().performClick()
+            await { settings.pinUntilForgotten == false }
+            pinSwitch().assertIsOff()
+            field("Forget the PIN after").performScrollTo().assertIsDisplayed()
+            onNodeWithText(ALLOW).assertDoesNotExist()
+
+            pinSwitch().performScrollTo().performClick()
+            await { settings.pinUntilForgotten == true }
+            field("Forget the PIN after").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `on a phone without notifications, the settings say what that means for the PIN`() {
+        var asked = 0
+        val canShowPin = MutableStateFlow(false)
+        phone = PhoneRules(canShowPin) { asked++ }
+        runComposeUiTest {
+            show()
+            onNodeWithText(ALLOW).performScrollTo().assertIsDisplayed()
+            field("Forget the PIN after").performScrollTo().assertIsDisplayed()
+            onNodeWithText("Allow notifications").performScrollTo().performClick()
+            assertEquals(1, asked)
+
+            canShowPin.value = true
+            waitForIdle()
+            onNodeWithText(ALLOW).assertDoesNotExist()
+            field("Forget the PIN after").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `only on a phone, the clipboard is cleared whatever is there`() {
+        runComposeUiTest {
+            show()
+            onNodeWithText(CLEARS_ALL).assertDoesNotExist()
+            onNode(isToggleable()).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `on a phone, the settings say that the clipboard is cleared whatever is there`() {
+        phone = PhoneRules(MutableStateFlow(true))
+        runComposeUiTest {
+            show()
+            onNodeWithText(CLEARS_ALL).performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    private fun ComposeUiTest.pinSwitch() = onNode(isToggleable() and hasText("Remember the PIN until you forget it"))
+
     private fun ComposeUiTest.loginSwitch() = onNode(isToggleable() and hasText("Start at login"))
 
     private companion object {
+        const val ALLOW = "Allow notifications to have the PIN remembered until you swipe it away."
+        const val CLEARS_ALL = "In the background, that also clears what you have copied elsewhere since."
         const val LOGIN_LINE = "exec passkmp --background"
         const val HOTKEY = "Hotkey for the popup"
         const val BINDING = "bindsym \$mod+p exec passkmp --quick"

@@ -1,6 +1,8 @@
 package no.rosbach.pass.tray
 
 import no.rosbach.pass.DesktopFixture.Companion.until
+import no.rosbach.pass.app.notices.Notice
+import no.rosbach.pass.app.notices.NoticeKind
 import org.freedesktop.dbus.connections.impl.DBusConnection
 import org.freedesktop.dbus.connections.impl.DBusConnectionBuilder
 import org.freedesktop.dbus.exceptions.DBusExecutionException

@@ -95,13 +95,18 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
   app that asks to accept terms.
 - To add a self-test, write a function of `TestPhone`, and name it in the list in `SelfTests.kt`. Each starts as after
   the app was installed, in a process of its own. It finds things by the texts that the user sees. One that ends the
-  app needs `isOutside`, and finds nothing of the app in its memory.
+  app needs `isOutside`, and finds nothing of the app in its memory. So does one about the app in the background, as
+  Android never takes the process of a self-test for that.
 - Every activity of ours is a `ProtectedActivity`: no screenshots, and no autofill in our own fields. For Compose,
   `importantForAutofill` alone does nothing. Nothing in the manifests is exported but the launcher activity and the
   autofill service.
 - YubiKeys are only heard of while an activity of ours is in front: `KeyListener`, which every `ProtectedActivity` has,
   tells `CardSlot`. A virtual phone has neither NFC nor USB, so what can be decided without Android is in `app/src/card`,
   with JVM tests. yubikit logs whole commands, with the PIN, so no app may have a slf4j provider.
+- What would be lost if Android ended the app is in `KeepAlive`, and `KeepAliveControl` (both in `app`) decides when the
+  service runs and what its notification says. The PIN is only remembered without a limit while that notification shows
+  it. No notification, intent or channel has a secret or the name of an entry.
+- `PhoneApp.hideSecrets` is for when the *main* activity is left. The end of another activity of ours isn't that.
 - What nobody catches is logged by `withoutMessage()`, also on Android. Start work only in coroutines, not in threads of
   your own, as Android logs those with the message.
 
