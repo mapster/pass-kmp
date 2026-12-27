@@ -14,6 +14,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.fill.Associations
 import no.rosbach.pass.app.setup.Setup
 import no.rosbach.pass.app.store.LocalNetwork
 import no.rosbach.pass.app.store.StoreSession
@@ -59,6 +60,9 @@ class PassApp(
     /** The one instance in the app, since trusting a host is only safe within an instance. */
     private val knownHosts = KnownHosts(paths.knownHosts)
 
+    /** The one instance for [AppPaths.associations]. */
+    val associations: Associations = Associations(paths)
+
     private val mutableState = MutableStateFlow<AppState>(AppState.Starting)
     val state: StateFlow<AppState> = mutableState.asStateFlow()
 
@@ -85,7 +89,7 @@ class PassApp(
     private suspend fun openStore(settings: SettingsFile) {
         val store = StoreSession.open(paths, settings, card, knownHosts, clock, network)
             .ifError { return show(AppState.Broken(it)) }
-        show(AppState.Ready(store, StoreSync(store, card, settings, knownHosts)))
+        show(AppState.Ready(store, StoreSync(store, card, settings, knownHosts, associations)))
     }
 
     private fun show(next: AppState) = synchronized(stateLock) {

@@ -35,7 +35,6 @@ import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.EntryVersion
 import no.rosbach.pass.core.OpenedEntry
 import no.rosbach.pass.core.Outcome
-import no.rosbach.pass.core.PassService
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.core.errors.DeleteEntryError
@@ -312,7 +311,7 @@ class Browser(
         }
         if (target == asked.name) return cancelChange()
         val busy = asked.copy(isBusy = true, error = null)
-        carryOut(busy, { it.move(asked.name, target) }, { busy.copy(isBusy = false, error = it) }) { target }
+        carryOut(busy, { sync.move(asked.name, target) }, { busy.copy(isBusy = false, error = it) }) { target }
     }
 
     /**
@@ -337,7 +336,7 @@ class Browser(
         val busy = asked.copy(isBusy = true, error = null)
         carryOut<DeleteEntryError>(
             busy,
-            { passwords -> passwords.delete(asked.name, version.await().ifError { return@carryOut it.err() }) },
+            { sync.delete(asked.name, version.await().ifError { return@carryOut it.err() }) },
             { busy.copy(isBusy = false, error = it) },
         ) { null }
     }
@@ -348,12 +347,12 @@ class Browser(
     }
 
     /**
-     * Makes the change that [busy] is about with [make], and syncs it. [failed] is what to show after an error, and
-     * [selectedAfter] is the entry to select afterwards. Only while holding [lock].
+     * Makes the change that [busy] is about with [make], one of [sync], and then syncs it. [failed] is what to
+     * show after an error, and [selectedAfter] is the entry to select afterwards. Only while holding [lock].
      */
     private fun <E : Any> carryOut(
         busy: ChangeState,
-        make: suspend (PassService) -> Outcome<Unit, E>,
+        make: suspend () -> Outcome<Unit, E>,
         failed: (E) -> ChangeState,
         selectedAfter: () -> EntryName?,
     ) {
@@ -361,7 +360,7 @@ class Browser(
         mutableChanging.value = busy
         val result = confirmed.begin()
         val job = scope.launch {
-            val outcome = sync.change(make)
+            val outcome = make()
             synchronized(lock) {
                 goingOn = null
                 // When it isn't, the user has left the question.

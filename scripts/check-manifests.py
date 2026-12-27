@@ -43,6 +43,9 @@ MAY_BE_ADDED = {ANDROID + "usesCleartextTraffic", ANDROID + "networkSecurityConf
 COMPONENTS = ("activity", "activity-alias", "service", "receiver", "provider")
 TEST_ONLY_MODULES = ("cardsim", "gitsim")
 
+# In the resources of `phone`, which both apps get. Without its end, sites of different people would pass for one.
+SUFFIX_LIST = "no/rosbach/pass/phone/public_suffix_list.dat"
+
 # How slf4j finds something that logs: since version 2, and before.
 LOG_PROVIDER_FILE = "META-INF/services/org.slf4j.spi.SLF4JServiceProvider"
 LOG_PROVIDER_CLASS = b"Lorg/slf4j/impl/StaticLoggerBinder;"
@@ -208,6 +211,9 @@ def check_apk(apk, aapt2):
     with zipfile.ZipFile(apk) as archive:
         code = [archive.read(name) for name in archive.namelist() if name.endswith(".dex")]
         files = archive.namelist()
+        suffixes = archive.read(SUFFIX_LIST) if SUFFIX_LIST in files else b""
+    if suffixes != (ROOT / "phone/resources" / SUFFIX_LIST).read_bytes():
+        problems.append(f"{apk.name}: it doesn't have the Public Suffix List as it is in phone/resources")
     if not any(b"Lno/rosbach/pass/phone/PhoneApp;" in dex for dex in code):
         problems.append(f"{apk.name}: it doesn't have the names of the classes, so this can't read it")
     for module in TEST_ONLY_MODULES:

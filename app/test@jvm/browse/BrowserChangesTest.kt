@@ -13,6 +13,8 @@ import no.rosbach.pass.core.errors.EntryAlreadyExists
 import no.rosbach.pass.core.errors.EntryChanged
 import no.rosbach.pass.core.errors.InvalidEntryName
 import no.rosbach.pass.core.errors.NameTooSimilar
+import no.rosbach.pass.core.site.AppId
+import no.rosbach.pass.core.site.FillTarget
 import no.rosbach.pass.core.throwIfError
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
@@ -304,7 +306,53 @@ class BrowserChangesTest {
             }
         }
 
+    /** The entries that are remembered for the site, which [MAIL] is from the start. */
+    private fun remembered() = clone.associations.of(SITE).map { it.path }
+
+    private suspend fun startRemembering() {
+        start()
+        clone.associations.remember(SITE, clone.name(MAIL)).throwIfError()
+        select(MAIL)
+    }
+
+    @Test
+    fun `a site follows its entry to the new name, and is forgotten with it`() = runBlocking {
+        startRemembering()
+        rename("work/new")
+        assertEquals(listOf("work/new"), remembered())
+
+        clone.until { selected == "work/new" }
+        browser.askDelete()
+        browser.confirmDelete()
+        awaitDone()
+        assertEquals(emptyList(), remembered())
+    }
+
+    @Test
+    fun `a site stays with its entry when that isn't renamed or deleted`() = runBlocking {
+        startRemembering()
+        rename(SHOP)
+        assertIs<ChangeState.Renaming>(changing)
+        assertEquals(listOf(MAIL), remembered())
+
+        browser.cancelChange()
+        failToDelete { select(SHOP) }
+        assertEquals(listOf(MAIL), remembered())
+    }
+
+    @Test
+    fun `a site follows also when the files can't yet`() = runBlocking {
+        startRemembering()
+        clone.block()
+        rename("work/new")
+        assertNotNull(clone.sync.changeNote.value)
+
+        assertEquals(listOf("work/new"), remembered())
+        clone.unblock()
+    }
+
     private companion object {
+        val SITE = FillTarget.Website("example.com", isSecure = true, AppId("com.example.browser", AppId.UNKNOWN))
         const val MAIL = "personal/mail.example"
         const val SHOP = "personal/shop.example"
     }

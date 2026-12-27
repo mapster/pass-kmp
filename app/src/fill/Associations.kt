@@ -1,0 +1,161 @@
+package no.rosbach.pass.app.fill
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import no.rosbach.pass.app.AppPaths
+import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.core.err
+import no.rosbach.pass.core.errors.AppFileUnusable
+import no.rosbach.pass.core.files.PrivateFile
+import no.rosbach.pass.core.ifError
+import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.site.AppId
+import no.rosbach.pass.core.site.FillTarget
+import no.rosbach.pass.core.site.normalizedHost
+import java.io.IOException
+
+/**
+ * Which entries the user has chosen for a site or an app, in [AppPaths.associations]. They stay on this device. Can be
+ * used from several threads, but only one instance may exist for a file. Everything here can wait for the disk, so
+ * don't call it on the UI thread.
+ *
+ * What is remembered is filled in without a question, so it is for exactly what the user was asked about:
+ *
+ * - a site by its host, whichever trusted browser shows it. Whether the page is encrypted isn't part of it, so that
+ *   must be asked about each time;
+ * - an app by its name and certificate, and never when the certificate is [AppId.UNKNOWN];
+ * - a site that an app claims to show by all three.
+ *
+ * Losing this only means that the user is asked again. So a damaged file gives nothing, [problem] tells about it, and
+ * the next choice starts over. A file that can't be read just now is never replaced.
+ */
+class Associations(paths: AppPaths) {
+    private val file = PrivateFile(paths.associations)
+
+    /** The latest choice first. Null until the file has been read, which is tried again each time. */
+    private var chosen: Map<Asker, List<EntryName>>? = null
+
+    /** What was wrong with the file when it was last used, or null. */
+    @Volatile
+    var problem: AppFileUnusable? = null
+        private set
+
+    /** The entries that were chosen for [target], the latest first. Some may be gone from the store by now. */
+    @Synchronized
+    fun of(target: FillTarget): List<EntryName> {
+        val asker = askerOf(target) ?: return emptyList()
+        return load().ifError { return emptyList() }[asker].orEmpty()
+    }
+
+    /**
+     * Fills in [entry] for [target] without asking from now on. After an error, that isn't so. For an app whose
+     * certificate isn't known this does nothing, and the user is asked each time.
+     */
+    @Synchronized
+    fun remember(target: FillTarget, entry: EntryName): Outcome<Unit, AppFileUnusable> {
+        val asker = askerOf(target) ?: return Unit.ok()
+        val before = load().ifError { return it.err() }
+        val after = before + (asker to listOf(entry) + (before[asker].orEmpty() - entry))
+        save(after).ifError { return it.err() }
+        chosen = after
+        return Unit.ok()
+    }
+
+    /**
+     * [entry] was deleted, or the user doesn't want it to be filled in without a question any more. If that can't be
+     * saved, it is so until the app ends, and [problem] says why.
+     */
+    @Synchronized
+    fun forget(entry: EntryName): Unit = change { entries -> entries - entry }
+
+    /** [from] is now called [to]. What was remembered for another entry with that name, which is gone, is forgotten. */
+    @Synchronized
+    fun renamed(from: EntryName, to: EntryName): Unit =
+        change { entries -> (entries - to).map { if (it == from) to else it } }
+
+    private fun change(change: (List<EntryName>) -> List<EntryName>) {
+        // When it can't be read, `problem` says so.
+        val before = load().ifError { return }
+        val after = before.mapValues { [_, entries] -> change(entries) }.filterValues { it.isNotEmpty() }
+        if (after == before) return
+        chosen = after
+        val _ = save(after)
+    }
+
+    private fun load(): Outcome<Map<Asker, List<EntryName>>, AppFileUnusable> {
+        chosen?.let { return it.ok() }
+        val content = io { file.read() }.ifError { return it.err() }
+        val parsed = if (content == null) emptyMap() else parse(content)
+        problem = if (parsed == null) unusable("not valid choices") else null
+        return parsed.orEmpty().also { chosen = it }.ok()
+    }
+
+    private fun save(choices: Map<Asker, List<EntryName>>): Outcome<Unit, AppFileUnusable> {
+        val stored = choices.map { [asker, entries] ->
+            StoredChoice(asker.app?.packageName, asker.app?.certificate, asker.host, entries.map { it.path })
+        }
+        io { file.write(JSON.encodeToString(stored).encodeToByteArray()) }.ifError { return it.err() }
+        problem = null
+        return Unit.ok()
+    }
+
+    /** Null when any of it isn't what [save] writes. */
+    private fun parse(content: ByteArray): Map<Asker, List<EntryName>>? {
+        val stored = try {
+            JSON.decodeFromString<List<StoredChoice>>(content.decodeToString(throwOnInvalidSequence = true))
+        } catch (_: SerializationException) {
+            // Its message quotes the file.
+            return null
+        } catch (_: CharacterCodingException) {
+            return null
+        }
+        return stored.associate { choice ->
+            val entries = choice.entries.map { path -> EntryName.parse(path).ifError { return null } }
+            (choice.asker() ?: return null) to entries
+        }
+    }
+
+    private inline fun <T> io(block: () -> T): Outcome<T, AppFileUnusable> = try {
+        block().ok()
+    } catch (e: IOException) {
+        unusable(listOfNotNull(e::class.simpleName, e.message).joinToString(": ")).also { problem = it }.err()
+    }
+
+    private fun unusable(detail: String) = AppFileUnusable(file.path.toString(), detail)
+
+    /** What the choices are kept for: at least one of the two. */
+    private data class Asker(val app: AppId?, val host: String?)
+
+    private fun askerOf(target: FillTarget): Asker? = when (target) {
+        is FillTarget.Website -> Asker(app = null, target.host)
+        is FillTarget.App -> Asker(target.id, host = null)
+        is FillTarget.Claimed -> Asker(target.id, target.host)
+    }.takeUnless { it.app?.certificate == AppId.UNKNOWN }
+
+    /** An [Asker] and its entries as they are in the file, which is a list of these. */
+    @Serializable
+    private class StoredChoice(
+        val packageName: String? = null,
+        val certificate: String? = null,
+        val host: String? = null,
+        val entries: List<String>,
+    ) {
+        fun asker(): Asker? {
+            if (host != null && normalizedHost(host) != host) return null
+            if (packageName == null && certificate == null) return host?.let { Asker(app = null, it) }
+            if (packageName == null || certificate.isNullOrEmpty()) return null
+            val app = try {
+                AppId(packageName, certificate)
+            } catch (_: IllegalArgumentException) {
+                return null
+            }
+            return Asker(app, host)
+        }
+    }
+
+    private companion object {
+        val JSON = Json { ignoreUnknownKeys = true }
+    }
+}

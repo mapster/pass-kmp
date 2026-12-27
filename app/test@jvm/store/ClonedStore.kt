@@ -12,6 +12,7 @@ import kotlinx.coroutines.withTimeout
 import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.fill.Associations
 import no.rosbach.pass.cardsim.ManualTap
 import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
@@ -71,6 +72,7 @@ class ClonedStore(
     val paths = AppPaths(directory)
     val settings = SettingsFile.open(paths).throwIfError()
     private val knownHosts = KnownHosts(paths.knownHosts)
+    val associations = Associations(paths)
     val reader = SimCardConnector(SoftwareOpenPgpCard(testKey))
     val card = CardAccess(phone ?: reader, settings.current, scope, clock)
     val prompts = AtomicInteger()
@@ -124,7 +126,7 @@ class ClonedStore(
 
     private suspend fun open() {
         store = StoreSession.open(paths, settings, card, knownHosts, clock, network).throwIfError()
-        sync = StoreSync(store, card, settings, knownHosts)
+        sync = StoreSync(store, card, settings, knownHosts, associations)
     }
 
     /** Opens the store again, as when the app was ended and started. */

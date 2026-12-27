@@ -10,6 +10,9 @@ class AppPaths(val root: Path) {
     /** See [UsageFile]. */
     val usage: Path = root.resolve("usage.json")
 
+    /** See [no.rosbach.pass.app.fill.Associations]. */
+    val associations: Path = root.resolve("associations.json")
+
     /** The host keys the user trusts, in the format of OpenSSH's `known_hosts`. */
     val knownHosts: Path = root.resolve("known_hosts")
 

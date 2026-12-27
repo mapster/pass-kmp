@@ -17,6 +17,8 @@ import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.errors.StoreIoFailure
+import no.rosbach.pass.core.site.AppId
+import no.rosbach.pass.core.site.FillTarget
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.CardSession
 import no.rosbach.pass.crypto.card.CardConnector
@@ -133,6 +135,19 @@ class PassAppTest {
         assertEquals(listOf("example"), ready.store.listing.value.names.map { it.path })
         assertNotNull(ready.store.sync)
         assertEquals("not a key", app.settings.current.value.cardIdentity)
+    }
+
+    @Test
+    fun `what was chosen for a site is forgotten with its entry`() = runBlocking {
+        setUp()
+        val ready = assertIs<AppState.Ready>(start())
+        val site = FillTarget.Website("example.com", isSecure = true, AppId("com.example.browser", AppId.UNKNOWN))
+        val name = ready.store.listing.value.names.single()
+        app.associations.remember(site, name).throwIfError()
+
+        ready.sync.delete(name, ready.store.passwords.versionOf(name).throwIfError()).throwIfError()
+
+        assertEquals(emptyList(), app.associations.of(site))
     }
 
     @Test

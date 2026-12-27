@@ -38,6 +38,7 @@ val selfTests: List<SelfTestFunction> = listOf(
     SelfTestFunction(TestPhone::`a key file is chosen with the picker and its copy is deleted`),
     SelfTestFunction(TestPhone::`a person can hold the simulated key to the phone`),
     SelfTestFunction(TestPhone::`nothing of ours is offered to autofill`),
+    SelfTestFunction(TestPhone::`the list of sites is in the app and works as on a computer`),
     SelfTestFunction(TestPhone::`a failure is logged without its message`),
     SelfTestFunction(TestPhone::`what libraries log goes nowhere`),
     SelfTestFunction(TestPhone::`Quit ends the app with the PIN and what was copied`, isOutside = true),

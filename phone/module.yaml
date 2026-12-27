@@ -1,5 +1,6 @@
 # What the Android app does, for `androidApp` and `androidTestApp`. The toolchain doesn't merge the manifest or the
-# resources of a library, so this has only Kotlin, and both apps declare what is here by its full name.
+# `res` of a library, so this has only Kotlin, and both apps declare what is here by its full name. What is in
+# `resources` does get into both, for `getResourceAsStream`.
 product:
   type: kmp/lib
   platforms: [android]

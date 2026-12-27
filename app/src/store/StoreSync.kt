@@ -14,12 +14,16 @@ import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.BegunAt
 import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.fill.Associations
 import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.EntryVersion
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.PassService
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.AppFileUnusable
+import no.rosbach.pass.core.errors.DeleteEntryError
 import no.rosbach.pass.core.errors.GitIoFailure
+import no.rosbach.pass.core.errors.MoveEntryError
 import no.rosbach.pass.core.errors.NotAClone
 import no.rosbach.pass.core.errors.OpenError
 import no.rosbach.pass.core.errors.SyncError
@@ -51,7 +55,7 @@ import kotlin.time.Duration.Companion.seconds
  * [StoreSession.syncProblem], as a [GitIoFailure].
  *
  * [knownHosts] is the one that [store] was opened with. All syncs of the store must go through here, or a background
- * one could keep another from asking for the PIN.
+ * one could keep another from asking for the PIN. The [associations] are kept up to date by [move] and [delete].
  *
  * Every function runs in the coroutine of its caller and leaves nothing behind when that ends. So before
  * [StoreSession.close], cancel **and join** every coroutine that calls one: a cancelled one can take a moment to end.
@@ -61,6 +65,7 @@ class StoreSync(
     private val card: CardAccess,
     private val settings: SettingsFile,
     private val knownHosts: KnownHosts,
+    private val associations: Associations? = null,
 ) {
     private val mutableChangeNote = MutableStateFlow(store.repository?.unfinished?.takeIf { it.isChange }?.why)
 
@@ -171,6 +176,18 @@ class StoreSync(
         withContext(Dispatchers.IO) { store.sync?.refresh() }
         return outcome
     }
+
+    /** Renames an entry, as [change]. What was remembered for it follows, also when the files can't yet. */
+    internal suspend fun move(from: EntryName, to: EntryName): Outcome<Unit, MoveEntryError> = change { passwords ->
+        // Before the entries are listed again, so that nobody finds the new name without what belongs to it.
+        passwords.move(from, to).also { if (it.isRecorded()) associations?.renamed(from, to) }
+    }
+
+    /** Deletes an entry if it is [version], as [change], with what was remembered for it. */
+    internal suspend fun delete(name: EntryName, version: EntryVersion): Outcome<Unit, DeleteEntryError> =
+        change { passwords ->
+            passwords.delete(name, version).also { if (it.isRecorded()) associations?.forget(name) }
+        }
 
     /** Tries again to finish a change or a sync that couldn't be. Does nothing when there is none. */
     private suspend fun settle() {

@@ -56,7 +56,7 @@ installed by it takes the option above from the environment, as
 - `app`: what the apps do, without how it looks. No Compose, AWT or `java.smartcardio`.
 - `ui`: Compose UI shared by the apps. No `card` or AWT.
 - `phone`: what the Android app does, for both Android apps. Kotlin only: the toolchain doesn't merge the manifest or
-  resources of a library, so both apps declare what is here by its full name.
+  `res` of a library, so both apps declare what is here by its full name. Files in `phone/resources` do get into both.
 - `androidApp`, `desktopApp`: the application entry points. `androidApp` must never depend on `cardsim` or `gitsim`, not
   through another module either.
 - `androidTestApp`: `phone` with a simulated card, and the self-tests. Its manifest, `res` and `proguard-rules.pro` are
@@ -123,6 +123,9 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
 - `PhoneApp.hideSecrets` is for when the *main* activity is left. The end of another activity of ours isn't that.
 - What nobody catches is logged by `withoutMessage()`, also on Android. Start work only in coroutines, not in threads of
   your own, as Android logs those with the message.
+- Hosts are only compared as `normalizedHost()` gives them, and which entry belongs to a site is only decided in
+  `EntryMatcher`. `scripts/update-fill-data.sh` updates the Public Suffix List and the certificates in `Browsers.kt`.
+  Never change either by hand.
 
 ## Changing a store
 
