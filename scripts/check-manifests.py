@@ -31,6 +31,7 @@ AUTOFILL_SERVICE = "no.rosbach.pass.phone.fill.PassAutofillService"
 ONLY_IN_TESTS = {
     "no.rosbach.pass.test.FormActivity": False,
     "no.rosbach.pass.test.FailingActivity": False,
+    "no.rosbach.pass.test.KeyMoveReceiver": False,
     # Task 8 of plan 5 removes this one, when both apps get the real one.
     "no.rosbach.pass.test.CountingAutofillService": True,
 }

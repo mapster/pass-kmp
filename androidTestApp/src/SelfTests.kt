@@ -27,6 +27,16 @@ class SelfTestFunction(
  */
 val selfTests: List<SelfTestFunction> = listOf(
     SelfTestFunction(TestPhone::`it sets up and shows an entry`),
+    SelfTestFunction(TestPhone::`an entry is found and copied with one tap and edited and pushed`),
+    SelfTestFunction(TestPhone::`a key that is gone too soon is asked for again`),
+    SelfTestFunction(TestPhone::`a wrong PIN keeps the pad and says how many tries are left`),
+    SelfTestFunction(TestPhone::`the back button of the phone leaves every screen`),
+    SelfTestFunction(TestPhone::`what is typed stays when the phone is turned`),
+    SelfTestFunction(TestPhone::`Quit from the settings asks about a changed draft first`, isOutside = true),
+    SelfTestFunction(TestPhone::`after Android ended the app the same entry shows and is locked`, isOutside = true),
+    SelfTestFunction(TestPhone::`the local network is asked for when the store is there`),
+    SelfTestFunction(TestPhone::`a key file is chosen with the picker and its copy is deleted`),
+    SelfTestFunction(TestPhone::`a person can hold the simulated key to the phone`),
     SelfTestFunction(TestPhone::`nothing of ours is offered to autofill`),
     SelfTestFunction(TestPhone::`a failure is logged without its message`),
     SelfTestFunction(TestPhone::`what libraries log goes nowhere`),

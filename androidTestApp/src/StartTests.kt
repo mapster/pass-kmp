@@ -8,46 +8,64 @@ import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
 
 /** From the first start until the setup asks for the address of the store. */
-private fun TestPhone.setUpUntilAddress() {
+fun TestPhone.setUpUntilAddress() {
     openApp()
+    screen.waitFor("Use this YubiKey")
+    screen.screenshot("setup-card")
     screen.tap("Use this YubiKey")
-    screen.waitFor("Address")
+    screen.waitFor(TestPhone.HOLD_KEY)
+    screen.screenshot("setup-hold")
+    tapKey("Address")
     screen.screenshot("setup-remote")
 }
 
 /** From there until the PIN is asked for, to log in to the test server. */
-private fun TestPhone.cloneUntilPin() {
-    screen.fill("Address", storeUrl)
+fun TestPhone.cloneUntilPin(url: String = storeUrl) {
+    screen.fill("Address", url)
     screen.tap("Clone")
     // The server isn't known yet.
+    screen.waitFor("Trust")
+    screen.screenshot("setup-host")
     screen.tap("Trust")
-    screen.waitFor("YubiKey PIN")
+    screen.waitFor("Use the keyboard")
 }
 
 /** From the first start until the entries show. The app has the PIN then, and remembers it. */
 fun TestPhone.setUp() {
     setUpUntilAddress()
     cloneUntilPin()
+    screen.screenshot("setup-pin")
+    typePin()
     finishSetUp()
 }
 
-/** From when the PIN is asked for. */
-private fun TestPhone.finishSetUp() {
-    screen.screenshot("setup-pin")
-    screen.type(TestPhone.PIN)
-    screen.enter()
-    screen.waitFor("On this YubiKey")
+/** From when the PIN has been typed. */
+fun TestPhone.finishSetUp() {
+    tapKey("On this YubiKey")
     screen.screenshot("setup-keys")
     screen.tap("Trust these keys")
     screen.waitFor("Search")
+    // Android keeps what an earlier test copied.
+    application.getSystemService(ClipboardManager::class.java).clearPrimaryClip()
+}
+
+/** Opens the entry, from the list, and starts to unlock it. */
+fun TestPhone.unlock() {
+    screen.tap("example.com")
+    screen.waitFor("personal/example.com")
+    screen.tap("Unlock")
+}
+
+/** From an entry, or something else that has taken the place of the list. */
+fun TestPhone.goToSettings() {
+    screen.tap("← Back")
+    screen.tap("Settings")
 }
 
 fun TestPhone.`it sets up and shows an entry`() {
     setUp()
-    screen.tap("example.com")
-    screen.waitFor("personal/example.com")
-    screen.tap("Unlock")
-    screen.waitFor("alice")
+    unlock()
+    tapKey("alice")
     screen.screenshot("entry")
 }
 
@@ -73,15 +91,20 @@ fun TestPhone.`nothing of ours is offered to autofill`() {
     setUpUntilAddress()
     tapUnoffered("Address")
     cloneUntilPin()
+    // The pad has no field.
+    screen.tap("Use the keyboard")
     tapUnoffered("YubiKey PIN")
+    screen.type(TestPhone.PIN)
+    screen.enter()
     finishSetUp()
     tapUnoffered("Search")
+    screen.hideKeyboard()
     // Its form takes the focus itself.
     tapUnoffered("New entry")
 }
 
 /** From the settings. Waits until the process is gone, and looks whether it stays so. */
-private fun TestPhone.quit() {
+fun TestPhone.quit() {
     screen.scrollTo("Quit")
     screen.tap("Quit")
     waitUntil("the app has ended") { process() == null }
@@ -92,12 +115,11 @@ private fun TestPhone.quit() {
 
 fun TestPhone.`Quit ends the app with the PIN and what was copied`() {
     setUp()
-    screen.tap("example.com")
-    screen.tap("Unlock")
-    screen.waitFor("alice")
+    unlock()
+    tapKey("alice")
     screen.tap("Copy")
     waitUntil("it is copied") { hasCopy() }
-    screen.tap("Settings")
+    goToSettings()
     screen.scrollTo("The PIN is remembered.")
 
     quit()
@@ -107,12 +129,9 @@ fun TestPhone.`Quit ends the app with the PIN and what was copied`() {
     screen.tap("A password")
     waitUntil("the clipboard is empty") { !hasCopy() }
     openApp()
-    screen.tap("example.com")
-    screen.tap("Unlock")
-    screen.waitFor("YubiKey PIN")
-    screen.type(TestPhone.PIN)
-    screen.enter()
-    screen.waitFor("alice")
+    unlock()
+    typePin()
+    tapKey("alice")
 }
 
 /** Always false while the app isn't in front. */

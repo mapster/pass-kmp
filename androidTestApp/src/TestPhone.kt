@@ -3,12 +3,15 @@ package no.rosbach.pass.test
 import android.Manifest
 import android.app.Activity
 import android.app.Instrumentation
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import no.rosbach.pass.phone.MainActivity
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /** The phone that a self-test runs on, with the app as it is after it was installed. */
 class TestPhone(private val instrumentation: Instrumentation, takesScreenshots: Boolean) {
@@ -45,6 +48,40 @@ class TestPhone(private val instrumentation: Instrumentation, takesScreenshots: 
 
     fun open(intent: Intent) = (application as Context).startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
+    /** Has the app's process make [move] with the simulated key, and waits until that is done. */
+    fun move(move: SimulatedKey.Move) {
+        val isDone = CompletableFuture<Boolean>()
+        val answer = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val _ = isDone.complete(resultCode == Activity.RESULT_OK)
+            }
+        }
+        val intent = Intent(application, KeyMoveReceiver::class.java).setAction(move.name)
+            .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+        application.sendOrderedBroadcast(intent, null, answer, null, Activity.RESULT_CANCELED, null, null)
+        check(isDone.get(WAITING_MILLIS, TimeUnit.MILLISECONDS)) { "The key couldn't be moved: $move" }
+    }
+
+    /**
+     * Holds the simulated key to the phone when the app asks for it, and takes it away once [result] is on the screen.
+     */
+    fun tapKey(result: String) = tapKey { screen.waitFor(result) }
+
+    /** The same, once [waitForResult] returns. */
+    fun tapKey(waitForResult: () -> Unit) {
+        screen.waitFor(HOLD_KEY)
+        move(SimulatedKey.Move.HOLD)
+        waitForResult()
+        move(SimulatedKey.Move.TAKE_AWAY)
+    }
+
+    /** Types the PIN on the pad, which must be there. */
+    fun typePin() {
+        screen.waitFor("Use the keyboard")
+        for (digit in PIN) screen.tap("$digit")
+        screen.tap("OK")
+    }
+
     /** Waits until [condition] holds, which [what] describes. */
     fun waitUntil(what: String, condition: () -> Boolean) {
         val end = SystemClock.uptimeMillis() + WAITING_MILLIS
@@ -57,6 +94,8 @@ class TestPhone(private val instrumentation: Instrumentation, takesScreenshots: 
     companion object {
         /** The PIN of the simulated card. */
         const val PIN = "123456"
+
+        const val HOLD_KEY = "Hold your YubiKey to the back of the phone, or plug it in."
     }
 }
 

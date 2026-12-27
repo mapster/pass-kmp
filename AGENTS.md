@@ -97,6 +97,15 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
   the app was installed, in a process of its own. It finds things by the texts that the user sees. One that ends the
   app needs `isOutside`, and finds nothing of the app in its memory. So does one about the app in the background, as
   Android never takes the process of a self-test for that.
+- The simulated key of `androidTestApp` isn't at the phone until something holds it there. A self-test does so with
+  `tapKey(…)`, which waits until the app asks for it, and `move(…)`, which can also take it away too soon.
+- Self-tests share one git server, so one that pushes must change an entry that no other reads. Android's clipboard
+  outlives a test: `setUp` empties it.
+- For a person, `androidTestApp` has a yellow strip above every `ProtectedActivity`, with buttons that hold the
+  simulated key and take it away. It is hidden while a self-test runs. To try the app by hand on a virtual phone: start
+  `./kotlin run -m phoneServer -- <empty directory>`, install the app, `adb push` the server's `key.asc` to
+  `/sdcard/Android/data/no.rosbach.pass.test/files/`, and `adb reverse tcp:<port> tcp:<port>` for the port in `port`.
+  The address of the store is in `url`, and the PIN is 123456.
 - Every activity of ours is a `ProtectedActivity`: no screenshots, and no autofill in our own fields. For Compose,
   `importantForAutofill` alone does nothing. Nothing in the manifests is exported but the launcher activity and the
   autofill service.

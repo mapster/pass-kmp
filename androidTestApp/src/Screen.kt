@@ -11,6 +11,8 @@ import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.MotionEvent.PointerCoords
+import android.view.MotionEvent.PointerProperties
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE
 import android.view.accessibility.AccessibilityWindowInfo
@@ -36,9 +38,8 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
     fun tap(text: String) {
         val place = steadyPlaceOf(text)
         val start = SystemClock.uptimeMillis()
-        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-            touch(start, action, place.exactCenterX(), place.exactCenterY())
-        }
+        touch(start, MotionEvent.ACTION_DOWN, place.exactCenterX(), place.exactCenterY())
+        touch(start, MotionEvent.ACTION_UP, place.exactCenterX(), place.exactCenterY())
     }
 
     /** Waits for [text] as [tap] does, and swipes it away to the right. */
@@ -63,8 +64,13 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
 
     /** In a touch that began at [start]. */
     private fun touch(start: Long, action: Int, x: Float, y: Float) {
-        val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x, y, 0)
-        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        // The file picker of Android only takes what says that it is a finger.
+        val finger = PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
+        val place = PointerCoords().apply { this.x = x; this.y = y; pressure = 1f; size = 1f }
+        val event = MotionEvent.obtain(
+            start, SystemClock.uptimeMillis(), action, 1, arrayOf(finger), arrayOf(place), 0, 0, 1f, 1f, 0, 0,
+            InputDevice.SOURCE_TOUCHSCREEN, 0,
+        )
         check(automation.injectInputEvent(event, true)) { "A touch was refused" }
         event.recycle()
     }

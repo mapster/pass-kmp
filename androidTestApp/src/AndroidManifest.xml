@@ -52,6 +52,8 @@
                 android:exported="false"
                 android:name="no.rosbach.pass.test.FailingActivity"
                 android:process=":failing"/>
+        <!-- It holds the simulated key to the phone, and takes it away. -->
+        <receiver android:exported="false" android:name="no.rosbach.pass.test.KeyMoveReceiver"/>
         <service
                 android:exported="true"
                 android:name="no.rosbach.pass.test.CountingAutofillService"

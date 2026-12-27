@@ -18,25 +18,15 @@ private fun TestPhone.writeSettings(json: String) {
 }
 
 /** The titles of the notifications of the app. */
-private fun TestPhone.notices(): List<String> = application.getSystemService(NotificationManager::class.java)
+fun TestPhone.notices(): List<String> = application.getSystemService(NotificationManager::class.java)
     .activeNotifications.map { it.notification.extras.getString("android.title").orEmpty() }
 
 /** Leaves the app, by the home button. */
-private fun TestPhone.leave() {
+fun TestPhone.leave() {
     screen.home()
+    // One of them is always there.
     screen.isGone("Settings")
-}
-
-private fun TestPhone.unlock() {
-    screen.tap("example.com")
-    screen.tap("Unlock")
-}
-
-private fun TestPhone.enterPin() {
-    screen.waitFor("YubiKey PIN")
-    screen.type(TestPhone.PIN)
-    screen.enter()
-    screen.waitFor("alice")
+    screen.isGone("← Back")
 }
 
 /** Also of the question for the permission, which this test answers as a user does. */
@@ -54,7 +44,8 @@ fun TestPhone.`swiping the notification away forgets the PIN`() {
 
     openApp()
     unlock()
-    enterPin()
+    typePin()
+    tapKey("alice")
     // Its button does the same.
     waitUntil("the notification is there again") { notices() == listOf(PIN_NOTICE) }
     val _ = run(SHOW_NOTIFICATIONS)
@@ -62,7 +53,7 @@ fun TestPhone.`swiping the notification away forgets the PIN`() {
     screen.tap("Forget PIN")
     waitUntil("the notification is gone again") { notices().isEmpty() }
     val _ = run(HIDE_NOTIFICATIONS)
-    screen.tap("Settings")
+    goToSettings()
     screen.scrollTo("The PIN isn't remembered.")
 }
 
@@ -70,7 +61,7 @@ fun TestPhone.`a copied password is gone from the clipboard after the time with 
     writeSettings("""{"clipboardSeconds":10}""")
     setUp()
     unlock()
-    screen.waitFor("alice")
+    tapKey("alice")
     screen.tap("Copy")
     val copied = System.nanoTime()
     waitUntil("it is copied") { hasCopy() }
@@ -110,7 +101,7 @@ fun TestPhone.`a text from elsewhere stays on the clipboard while the app can se
 fun TestPhone.`leaving the app locks the entry and turning the phone does not`() {
     setUp()
     unlock()
-    screen.waitFor("alice")
+    tapKey("alice")
     screen.turn(Surface.ROTATION_90)
     try {
         Thread.sleep(2000)
@@ -129,7 +120,7 @@ fun TestPhone.`leaving the app locks the entry and turning the phone does not`()
     screen.isGone("alice")
     // The PIN is still remembered.
     screen.tap("Unlock")
-    screen.waitFor("alice")
+    tapKey("alice")
 }
 
 /**
@@ -150,7 +141,6 @@ fun TestPhone.`the app hears that its notification is blocked`() {
 
     openApp()
     screen.waitFor("Search")
-    screen.hideKeyboard()
     screen.tap("Settings")
     screen.scrollTo("Allow notifications to have the PIN remembered until you swipe it away.")
 }
@@ -178,13 +168,12 @@ fun TestPhone.`the settings say when restricted battery use hides the PIN`() {
     try {
         allow("ignore")
         screen.waitFor("Search")
-        screen.hideKeyboard()
         screen.tap("Settings")
         screen.scrollTo(missing)
         screen.screenshot("restricted")
         screen.scrollTo("Open app settings")
         screen.tap("Open app settings")
-        screen.isGone("Search")
+        screen.isGone("← Back")
         screen.screenshot("restricted-settings")
     } finally {
         allow("allow")
@@ -194,12 +183,13 @@ fun TestPhone.`the settings say when restricted battery use hides the PIN`() {
 
 fun TestPhone.`a draft is still there after five minutes in the background`() {
     setUp()
-    screen.hideKeyboard()
     screen.tap("Settings")
     screen.scrollTo("Forget PIN")
     screen.screenshot("settings")
     screen.tap("Forget PIN")
     waitUntil("nothing keeps the app") { notices().isEmpty() }
+    // Where the user was comes back otherwise.
+    screen.tap("← Back")
     leave()
     // Without a draft, Android ends it, so that this shows something.
     endInBackground()
@@ -225,14 +215,13 @@ fun TestPhone.`a draft is still there after five minutes in the background`() {
 }
 
 private fun TestPhone.beginDraft() {
-    screen.hideKeyboard()
     screen.tap("New entry")
     screen.hideKeyboard()
     screen.fill("Name", "personal/example.org")
 }
 
 /** What Android does with an app that isn't used, when it needs the memory. */
-private fun TestPhone.endInBackground() {
+fun TestPhone.endInBackground() {
     val _ = run("am set-inactive ${application.packageName} true")
     Thread.sleep(1000)
     val _ = run("am kill ${application.packageName}")
@@ -259,7 +248,7 @@ fun TestPhone.`after am force-stop the app starts without a PIN or a draft or a 
     check(notices().isEmpty()) { "There are notifications: ${notices()}" }
     screen.isGone("personal/example.org")
     unlock()
-    screen.waitFor("YubiKey PIN")
+    screen.waitFor("Use the keyboard")
 }
 
 private const val PIN_NOTICE = "YubiKey PIN remembered"
