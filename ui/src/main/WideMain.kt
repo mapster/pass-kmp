@@ -10,7 +10,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import no.rosbach.pass.app.copy.Copied
@@ -20,12 +19,11 @@ import no.rosbach.pass.ui.components.PinGuard
 @Composable
 internal fun WideMain(state: MainState, waitingCopy: Copied?, guard: PinGuard, content: @Composable () -> Unit) {
     val model = state.model
-    val entries by model.browser.state.collectAsState()
     Row(Modifier.fillMaxSize()) {
         EntryPane(
-            state = entries,
+            state = state.entries,
+            query = state.query,
             profiles = model.profiles.collectAsState().value,
-            onSearch = model.browser::search,
             onProfile = model.browser::showProfile,
             onSelect = state::select,
             guard = guard,

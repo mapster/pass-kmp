@@ -1,5 +1,6 @@
 package no.rosbach.pass.ui.main
 
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -10,13 +11,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.SaverScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import no.rosbach.pass.app.browse.Browser
+import no.rosbach.pass.app.browse.BrowserState
+import no.rosbach.pass.app.browse.ChangeState
 import no.rosbach.pass.app.browse.MainModel
+import no.rosbach.pass.app.copy.EntryField
 import no.rosbach.pass.app.edit.EditorPhase
 import no.rosbach.pass.app.edit.EditorState
 import no.rosbach.pass.app.quick.QuickPhase
@@ -25,19 +33,23 @@ import no.rosbach.pass.ui.components.isShortcut
 import no.rosbach.pass.ui.edit.DraftFields
 import no.rosbach.pass.ui.edit.EditActions
 import java.nio.file.Path
+import java.security.MessageDigest
 
 /** What takes the place of the entry, when there is no form. */
 internal enum class Panel { ENTRY, SETTINGS, CONFLICTS, HEALTH }
 
 /**
- * What the main window shows, and what its keys and buttons do, without how it is laid out. [draftState] follows the
- * draft in the editor of [model]. [onStay] is called when the user goes on with something else than quitting. To be
- * made by [rememberMainState], and used on the UI thread.
+ * What the main window shows, and what its keys and buttons do, without how it is laid out. [draftState],
+ * [browserState] and [changing] follow the draft in the editor of [model] and its browser. [onStay] is called when the
+ * user goes on with something else than quitting. To be made by [rememberMainState], and used on the UI thread.
  */
 internal class MainState(
     val model: MainModel,
     val keys: KeyActions,
+    private val place: MainPlace,
     draftState: State<EditorState?>,
+    browserState: State<BrowserState>,
+    changing: State<ChangeState?>,
     private val onStay: () -> Unit,
 ) {
     private val browser = model.browser
@@ -45,8 +57,29 @@ internal class MainState(
     private val conflicts = model.conflicts
     private val health = model.health
 
-    var panel: Panel by mutableStateOf(Panel.ENTRY)
-        private set
+    val panel: Panel get() = place.panel
+
+    /** What is typed in the search field, which goes to the browser. */
+    val query = TextFieldState()
+
+    /** Follows the browser. */
+    val entries: BrowserState by browserState
+    private val change: ChangeState? by changing
+
+    /**
+     * Whether there is only room for one thing at a time: for the list, or for what is on the right otherwise. Then the
+     * selected entry only shows once it is [opened][isEntryOpen], and [back] goes to the list from there.
+     */
+    var isNarrow: Boolean by mutableStateOf(false)
+
+    /** Whether the user has chosen to see the selected entry, or the one that is being edited. */
+    val isEntryOpen: Boolean get() = place.isEntryOpen && entries.selected != null
+
+    /** Whether all about the sync shows in the place of the list. Only when it [isNarrow]. */
+    val isSyncOpen: Boolean get() = place.isSyncOpen
+
+    /** Whether the list shows, when it [isNarrow]. */
+    val isListShown: Boolean get() = panel == Panel.ENTRY && draft == null && !isEntryOpen && !isSyncOpen
 
     /** Whether the user is asked if files should be put back. */
     var isPuttingBack: Boolean by mutableStateOf(false)
@@ -110,8 +143,14 @@ internal class MainState(
         leaveForm(then)
     }
 
+    private fun show(panel: Panel, isEntryOpen: Boolean = false) {
+        place.panel = panel
+        place.isEntryOpen = isEntryOpen
+        place.isSyncOpen = false
+    }
+
     fun create() = goTo {
-        panel = Panel.ENTRY
+        show(Panel.ENTRY)
         // An entry that isn't shown shouldn't stay open.
         browser.hide()
         val _ = editor.create(browser.state.value.profile)
@@ -125,27 +164,38 @@ internal class MainState(
 
     fun select(name: EntryName) {
         if (draft == null || draft?.editing != name) goTo {
-            panel = Panel.ENTRY
+            show(Panel.ENTRY, isEntryOpen = true)
             browser.select(name)
         }
+    }
+
+    /** Copies the password of [name] without opening it, from the list. */
+    fun copyPassword(name: EntryName) {
+        place.isEntryOpen = false
+        browser.select(name)
+        browser.copy(EntryField.PASSWORD)
+    }
+
+    fun openSync() {
+        place.isSyncOpen = true
     }
 
     /** Opens the settings, or closes them. */
     fun toggleSettings() = goTo {
         browser.hide()
-        panel = if (panel == Panel.SETTINGS) Panel.ENTRY else Panel.SETTINGS
+        show(if (panel == Panel.SETTINGS) Panel.ENTRY else Panel.SETTINGS)
     }
 
-    fun showHealth() = goTo { panel = Panel.HEALTH }
+    fun showHealth() = goTo { show(Panel.HEALTH) }
 
     fun showConflicts() = goTo {
         browser.hide()
-        panel = Panel.CONFLICTS
+        show(Panel.CONFLICTS)
     }
 
     /** Once they are settled, or the other device agrees by now, there is nothing to choose. */
     fun closeConflicts() {
-        if (panel == Panel.CONFLICTS) panel = Panel.ENTRY
+        if (panel == Panel.CONFLICTS) show(Panel.ENTRY)
     }
 
     /** Asks whether to put files back, or ends that question. */
@@ -162,7 +212,9 @@ internal class MainState(
     /** The draft is saved, as the entry [name]. */
     fun saved(name: EntryName) {
         // The files may not have it yet.
-        if (!goOn() && name in model.listing.value.names) browser.select(name)
+        if (goOn() || name !in model.listing.value.names) return
+        browser.select(name)
+        place.isEntryOpen = true
     }
 
     /** What was chosen during a save that failed isn't done, so that the user sees why it did, and loses nothing. */
@@ -192,6 +244,11 @@ internal class MainState(
         }
     }
 
+    /** Whether [back] has something to go back from. */
+    val canGoBack: Boolean
+        get() = keys.asked != null || isPuttingBack || panel != Panel.ENTRY || entries.phase != QuickPhase.Searching ||
+            draft != null || change != null || isNarrow && !isListShown
+
     /** Goes back from what is going on, then from a question, the form and the others. False when there is nothing. */
     fun back(): Boolean {
         val editing = draft?.phase
@@ -207,7 +264,15 @@ internal class MainState(
             editing != null && editing != EditorPhase.Editing -> editor.dismiss()
             draft != null -> actions.cancel()
             browser.changing.value != null -> browser.cancelChange()
-            else -> return (panel != Panel.ENTRY).also { panel = Panel.ENTRY }
+            // There, one comes from the other.
+            isNarrow && panel == Panel.HEALTH -> show(Panel.SETTINGS)
+            panel != Panel.ENTRY -> show(Panel.ENTRY)
+            isNarrow && isSyncOpen -> place.isSyncOpen = false
+            isNarrow && isEntryOpen -> {
+                place.isEntryOpen = false
+                browser.hide()
+            }
+            else -> return false
         }
         return true
     }
@@ -223,6 +288,39 @@ internal class MainState(
         return true
     }
 }
+
+/**
+ * Where the user is, which comes back when Android has ended the process in the background. So nothing here may be a
+ * secret, nor tell the name of an entry, as Android keeps it on the disk: [lastEntry] is only a hash of that.
+ */
+internal class MainPlace(
+    panel: Panel = Panel.ENTRY,
+    isEntryOpen: Boolean = false,
+    isSyncOpen: Boolean = false,
+    val lastEntry: String? = null,
+) {
+    var panel: Panel by mutableStateOf(panel)
+    var isEntryOpen: Boolean by mutableStateOf(isEntryOpen)
+    var isSyncOpen: Boolean by mutableStateOf(isSyncOpen)
+
+    class PlaceSaver(private val browser: Browser) : Saver<MainPlace, ArrayList<String?>> {
+        override fun SaverScope.save(value: MainPlace): ArrayList<String?> = arrayListOf(
+            value.panel.name, value.isEntryOpen.toString(), value.isSyncOpen.toString(),
+            browser.state.value.selected?.let(::hashOf),
+        )
+
+        override fun restore(value: ArrayList<String?>): MainPlace? {
+            val [panel, isEntryOpen, isSyncOpen, lastEntry] = value.takeIf { it.size == 4 } ?: return null
+            return MainPlace(
+                Panel.entries.find { it.name == panel } ?: Panel.ENTRY, isEntryOpen.toBoolean(), isSyncOpen.toBoolean(),
+                lastEntry,
+            )
+        }
+    }
+}
+
+private fun hashOf(name: EntryName): String =
+    MessageDigest.getInstance("SHA-256").digest(name.path.encodeToByteArray()).toHexString()
 
 /** Whether nothing goes on, although the last thing may have failed. */
 private val QuickPhase.isResting: Boolean get() = this == QuickPhase.Searching || this is QuickPhase.Failed
@@ -241,10 +339,19 @@ internal fun rememberMainState(
     val currentChooseFile by rememberUpdatedState(chooseFile)
     val canChoose = chooseFile != null
     val draft = model.editor.state.collectAsState()
+    val entries = model.browser.state.collectAsState()
+    val changing = model.browser.changing.collectAsState()
+    val place = rememberSaveable(model, saver = MainPlace.PlaceSaver(model.browser)) { MainPlace() }
     val state = remember(model, canChoose) {
         val keys = KeyActions(model, scope, if (canChoose) suspend { currentChooseFile?.invoke() } else null)
-        MainState(model, keys, draft, onStay = { currentOnStay() })
+        MainState(model, keys, place, draft, entries, changing, onStay = { currentOnStay() })
     }
+    LaunchedEffect(state) {
+        // After the process has ended, nothing is selected. It is as it was otherwise.
+        if (place.lastEntry == null || model.browser.state.value.selected != null) return@LaunchedEffect
+        model.browser.select(model.listing.value.names.find { hashOf(it) == place.lastEntry })
+    }
+    LaunchedEffect(state) { snapshotFlow { state.query.text.toString() }.collect(model.browser::search) }
     val fields = state.fields
     if (fields != null) DisposableEffect(fields) { onDispose { fields.leave() } }
     LaunchedEffect(state.draft?.draftNumber, state.draft?.failedSaves) { state.followSaves() }

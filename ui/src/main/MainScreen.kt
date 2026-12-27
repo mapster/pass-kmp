@@ -2,20 +2,31 @@ package no.rosbach.pass.ui.main
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -23,6 +34,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import no.rosbach.pass.app.HotkeyStatus
 import no.rosbach.pass.app.browse.Browser
 import no.rosbach.pass.app.browse.MainModel
@@ -37,11 +49,12 @@ import no.rosbach.pass.app.text.notRepaired
 import no.rosbach.pass.app.text.recordedMessage
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.GitIoFailure
-import no.rosbach.pass.core.search.profile
+import no.rosbach.pass.ui.LocalDevice
 import no.rosbach.pass.ui.StartAtLogin
 import no.rosbach.pass.ui.components.ErrorText
 import no.rosbach.pass.ui.components.NoteText
 import no.rosbach.pass.ui.components.PinGuard
+import no.rosbach.pass.ui.components.PinKeyboard
 import no.rosbach.pass.ui.components.PinOverlay
 import no.rosbach.pass.ui.components.PlainText
 import no.rosbach.pass.ui.components.ScrollArea
@@ -71,12 +84,44 @@ internal fun MainScreen(
     onQuit: () -> Unit,
 ) {
     val state = rememberMainState(model, isQuitWanted, onStay, chooseFile, onQuit)
+    val device = LocalDevice.current
+    val scope = rememberCoroutineScope()
+    val keyboard = PinKeyboard(model.settings.collectAsState().value.pinKeyboard) { isChosen ->
+        // When it can't be saved, the settings stay as they were, and so does this.
+        scope.launch { val _ = model.save { it.copy(pinKeyboard = isChosen) } }
+    }
     Box(Modifier.onPreviewKeyEvent(state::onKey)) {
-        PinOverlay(state.phases, state::phase, state::back) { guard ->
-            WideMain(state, waitingCopy, guard) { MainContent(state, guard, hotkey, startAtLogin, onQuit) }
+        PinOverlay(
+            state.phases, state::phase, state::back, keyboard = keyboard, cardSince = model.cardBusySince,
+        ) { guard ->
+            if (device.isPhone) PhoneMain(state, waitingCopy, guard, onQuit)
+            else WideMain(state, waitingCopy, guard) { MainContent(state, guard, hotkey, startAtLogin, onQuit) }
         }
     }
+    device.back(state.canGoBack) { val _ = state.back() }
 }
+
+/** The layout that fits. What is typed and shown stays when the phone is turned. */
+@Composable
+private fun PhoneMain(state: MainState, waitingCopy: Copied?, guard: PinGuard, onQuit: () -> Unit) {
+    val currentOnQuit by rememberUpdatedState(onQuit)
+    val content = remember(state, guard) {
+        movableContentOf { MainContent(state, guard, hotkey = null, startAtLogin = null) { currentOnQuit() } }
+    }
+    val list = rememberLazyListState()
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val isNarrow = maxWidth < WIDE
+        SideEffect { state.isNarrow = isNarrow }
+        if (isNarrow) NarrowMain(state, waitingCopy, guard, list, content)
+        else WideMain(state, waitingCopy, guard, content)
+    }
+}
+
+/** From here on, the list and the entry fit beside each other. */
+private val WIDE = 720.dp
+
+/** Whether there is only room for one thing beside another when both are small. */
+internal val LocalIsNarrow = compositionLocalOf { false }
 
 /** The entry, or what has taken its place. */
 @Composable
@@ -98,15 +143,18 @@ private fun MainContent(
         draft != null && fields != null -> key(draft.draftNumber) {
             EditScreen(model, draft, fields, state.isLeavingForm, state.actions, guard)
         }
-        else -> EntryDetails(model.browser.state.collectAsState().value, model, guard, onEdit = state::edit)
+        else -> EntryDetails(state.entries, model, guard, onEdit = state::edit)
     }
 }
 
-/** The question about a key, which takes the room of the warnings about them, and what came of the last one. */
+/**
+ * The question about a key, which takes the room of the warnings about them, and what came of the last one. The
+ * warnings only show with [hasWarnings].
+ */
 @Composable
-internal fun NotesAbove(state: MainState, guard: PinGuard) {
+internal fun NotesAbove(state: MainState, guard: PinGuard, hasWarnings: Boolean = true) {
     val keys = state.keys
-    keys.asked?.let { KeyQuestion(it, keys, guard) } ?: KeyWarnings(state.model, keys)
+    keys.asked?.let { KeyQuestion(it, keys, guard) } ?: if (hasWarnings) KeyWarnings(state.model, keys) else Unit
     KeyNote(keys)
 }
 
@@ -195,10 +243,11 @@ private fun KeyWarnings(model: MainModel, keys: KeyActions) {
     val colors = MaterialTheme.colorScheme
     ScrollArea(Modifier.heightIn(max = 120.dp), PaddingValues(horizontal = 16.dp, vertical = 10.dp)) {
         for (warning in warnings) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val isNarrow = LocalIsNarrow.current
+            BesideButton {
                 Text(
                     text = warning.message(),
-                    modifier = Modifier.weight(1f),
+                    modifier = if (isNarrow) Modifier.fillMaxWidth() else Modifier.weight(1f),
                     color = if (warning is KeyWarning.ExpiresSoon) colors.onSurface else colors.error,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -219,6 +268,14 @@ private fun KeyWarnings(model: MainModel, keys: KeyActions) {
     }
     HorizontalDivider()
 }
+
+/** A text with a button beside it, or below it when it [is narrow][LocalIsNarrow]. */
+@Composable
+private fun BesideButton(content: @Composable RowScope.() -> Unit) =
+    if (LocalIsNarrow.current) FlowRow(Modifier.fillMaxWidth(), Arrangement.End) { content() }
+    else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        content()
+    }
 
 @Composable
 private fun ImportButton(label: String, recipient: String, keys: KeyActions) {

@@ -28,7 +28,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -49,19 +48,20 @@ import no.rosbach.pass.app.browse.BrowserState
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.search.profile
+import no.rosbach.pass.ui.LocalDevice
 import no.rosbach.pass.ui.components.HitList
 import no.rosbach.pass.ui.components.NoteText
 import no.rosbach.pass.ui.components.PinGuard
 
 /**
- * The search, the profiles, and the entries that are found. Up and Down select another entry, from the search field and
- * from the list, which is one stop for Tab. [onCreate] is null when no entry can be made.
+ * The search for the [query], the profiles, and the entries that are found. Up and Down select another entry, from the
+ * search field and from the list, which is one stop for Tab. [onCreate] is null when no entry can be made.
  */
 @Composable
 internal fun EntryPane(
     state: BrowserState,
+    query: TextFieldState,
     profiles: List<String>,
-    onSearch: (String) -> Unit,
     onProfile: (String?) -> Unit,
     onSelect: (EntryName) -> Unit,
     isSettingsShown: Boolean,
@@ -70,8 +70,7 @@ internal fun EntryPane(
     guard: PinGuard,
     modifier: Modifier = Modifier,
 ) {
-    val query = remember { TextFieldState() }
-    LaunchedEffect(query) { snapshotFlow { query.text.toString() }.collect { onSearch(it) } }
+    val isPhone = LocalDevice.current.isPhone
     val selected = state.hits.indexOfFirst { it.name == state.selected }.takeIf { it >= 0 }
 
     fun onListKey(event: KeyEvent): Boolean {
@@ -90,7 +89,8 @@ internal fun EntryPane(
     Column(modifier) {
         val field = remember { FocusRequester() }
         // Only when the window is made. When a PIN is asked for, that field takes the focus from here.
-        LaunchedEffect(field) { if (guard.takesTyping) field.requestFocus() }
+        // On a phone, that would open the keyboard, which hides the entries.
+        LaunchedEffect(field) { if (guard.takesTyping && !isPhone) field.requestFocus() }
         OutlinedTextField(
             state = query,
             modifier = Modifier
@@ -131,7 +131,7 @@ internal fun EntryPane(
 }
 
 @Composable
-private fun Profiles(profiles: List<String>, shown: String?, onProfile: (String?) -> Unit) = FlowRow(
+internal fun Profiles(profiles: List<String>, shown: String?, onProfile: (String?) -> Unit) = FlowRow(
     modifier = Modifier
         .fillMaxWidth()
         .heightIn(max = 112.dp)

@@ -13,6 +13,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.SaverScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,6 +24,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import no.rosbach.pass.app.card.CardAccess
@@ -28,8 +33,12 @@ import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.setup.Setup
 import no.rosbach.pass.app.setup.SetupStep
+import no.rosbach.pass.core.Outcome
+import no.rosbach.pass.git.RemoteUrl
+import no.rosbach.pass.ui.LocalDevice
 import no.rosbach.pass.ui.components.ErrorText
 import no.rosbach.pass.ui.components.PinGuard
+import no.rosbach.pass.ui.components.PinKeyboard
 import no.rosbach.pass.ui.components.PinOverlay
 import no.rosbach.pass.ui.components.PlainText
 import no.rosbach.pass.ui.components.ScrollArea
@@ -40,28 +49,54 @@ import kotlin.time.Instant
 @Composable
 internal fun SetupScreen(setup: Setup, card: CardAccess, clipboard: SecretClipboard, scope: CoroutineScope) {
     val actions = remember(setup, scope) { RunningSetup(setup, scope) }
+    val device = LocalDevice.current
 
     /** While a step works, a PIN may come to be asked for at any time. */
     fun phase(): QuickPhase {
         val prompt = card.prompt.value
+        val wanted = card.wanted.value
         return when {
             prompt != null -> QuickPhase.Pin(prompt)
+            wanted != null -> QuickPhase.Tap(entry = null, wanted.lastProblem)
             setup.step.value.isBusy -> QuickPhase.Working(card.busySince.value)
             else -> QuickPhase.Searching
         }
     }
 
-    val phases = remember(setup, card) { combine(setup.step, card.prompt) { _, _ -> phase() } }
+    /** Stops asking for the PIN or the card, and what it was for. False when neither is asked for, or used. */
+    fun back(): Boolean {
+        val prompt = card.prompt.value
+        when {
+            prompt != null -> prompt.cancel()
+            card.wanted.value != null || device.hasTap && card.busySince.value != null -> actions.cancel()
+            else -> return false
+        }
+        return true
+    }
+
+    val phases = remember(setup, card) {
+        combine(setup.step, card.prompt, card.wanted, card.busySince) { _, _, _, _ -> phase() }
+    }
+    val settings by setup.settings.current.collectAsState()
     PinOverlay(
         phases = phases,
         phase = ::phase,
-        onBack = { card.prompt.value?.cancel() != null },
+        onBack = ::back,
         subject = "To log in to your git host",
+        keyboard = PinKeyboard(settings.pinKeyboard) { isChosen ->
+            val _ = scope.launch(Dispatchers.IO) {
+                // When it can't be saved, the settings stay as they were, and so does this.
+                val _ = setup.settings.update { it.copy(pinKeyboard = isChosen) }
+            }
+        },
+        cardSince = card.busySince,
     ) { guard ->
         val step by setup.step.collectAsState()
         val since by card.busySince.collectAsState()
         SetupStepView(step, actions, actions.isRunning, since, clipboard, guard)
     }
+    val phase by phases.collectAsState(phase())
+    device.back(phase is QuickPhase.Pin || phase is QuickPhase.Tap) { val _ = back() }
 }
 
 /** What the user can do. Each belongs to a step, see [Setup]. */
@@ -86,11 +121,19 @@ private class RunningSetup(private val setup: Setup, private val scope: Coroutin
     override fun trustKeys() = run { trustKeys() }
     override fun startOver() = run { startOver() }
 
+    private var job: Job? = null
+
+    /** Stops what goes on. The step can be tried again then. */
+    fun cancel() {
+        job?.cancel()
+    }
+
     private fun run(action: suspend Setup.() -> Unit) {
         if (isRunning) return
         isRunning = true
         // At once, so that the step is busy before the next key.
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) { setup.action() }
+        this.job = job
         val _ = job.invokeOnCompletion { isRunning = false }
     }
 }
@@ -113,7 +156,7 @@ internal fun SetupStepView(
     guard: PinGuard,
 ) {
     // Here, so that it is still there after the question about the host.
-    val url = remember { TextFieldState() }
+    val url = rememberSaveable(saver = AddressSaver) { TextFieldState() }
     // Never on a button or a field of the new step: an Enter or a PIN may still be on its way.
     DisposableEffect(step::class) {
         guard.rest()
@@ -132,6 +175,14 @@ internal fun SetupStepView(
             if (isBusy) PlainText(workingText(cardSince))
         }
     }
+}
+
+/** Only for an address that can be used, as anything else may have a password in it, and Android keeps this on disk. */
+private object AddressSaver : Saver<TextFieldState, String> {
+    override fun SaverScope.save(value: TextFieldState): String? =
+        value.text.toString().takeIf { RemoteUrl.parse(it) is Outcome.Ok }
+
+    override fun restore(value: String) = TextFieldState(value)
 }
 
 /** Anything may ask for the PIN, or move on to another step. */

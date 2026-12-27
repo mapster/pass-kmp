@@ -97,6 +97,9 @@ class Setup private constructor(private val context: Context) {
     private val mutableStep = MutableStateFlow<SetupStep>(SetupStep.Card(busy = false, error = null))
     val step: StateFlow<SetupStep> = mutableStep.asStateFlow()
 
+    /** Those that setup saves. */
+    val settings: SettingsFile get() = context.settings
+
     /** Guards [working] and changes of [mutableStep], so that whoever sees a new step can act on it at once. */
     private val turn = Any()
 

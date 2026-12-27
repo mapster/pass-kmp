@@ -128,7 +128,11 @@ internal fun SyncPanel(
     place: RestingPlace = remember { RestingPlace() },
     isChoosing: Boolean = false,
     isAsking: Boolean = false,
-) = ScrollArea(Modifier.heightIn(max = 230.dp), PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+) = ScrollArea(
+    // Where it is narrow, it has the screen for itself.
+    if (LocalIsNarrow.current) Modifier else Modifier.heightIn(max = 230.dp),
+    PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+) {
     if (problem != null) {
         ErrorText(problem.message(), place.modifier)
         PlainText("Passwords can still be read, but entries can't be changed.")

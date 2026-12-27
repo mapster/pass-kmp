@@ -3,8 +3,8 @@ package no.rosbach.pass.app
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.crypto.Fingerprint
@@ -37,6 +37,8 @@ data class Settings(
      * device: yes on a phone, whose notification shows it, and no on a computer. See [PhoneRules].
      */
     val pinUntilForgotten: Boolean? = null,
+    /** Whether the PIN is typed with the keyboard where there is a pad for it, as a PIN with letters needs. */
+    val pinKeyboard: Boolean = false,
 ) {
     /** What is wrong with these settings, without quoting them, or null when they can be used. */
     internal fun problem(): String? = when {

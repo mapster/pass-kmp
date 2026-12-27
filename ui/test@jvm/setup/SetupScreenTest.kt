@@ -12,11 +12,13 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -40,7 +42,10 @@ import no.rosbach.pass.core.errors.UnknownHostKey
 import no.rosbach.pass.core.errors.UnsupportedRemote
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.ui.AppTheme
+import no.rosbach.pass.ui.Phone
+import no.rosbach.pass.ui.assertReachable
 import no.rosbach.pass.ui.components.PinOverlay
+import no.rosbach.pass.ui.runPhoneTest
 import no.rosbach.pass.ui.semantics
 import no.rosbach.pass.ui.typeText
 import kotlin.test.AfterTest
@@ -292,6 +297,64 @@ class SetupScreenTest {
             waitForIdle()
             onNodeWithText("Trust these keys").assertIsNotEnabled()
             onNodeWithText("Start over").assertIsNotEnabled()
+        }
+    }
+
+    // On a phone.
+
+    @Test
+    fun `every button is within reach on a phone, also with large letters`() {
+        val fingerprint = Fingerprint("0123456789ABCDEF0123456789ABCDEF01234567")
+        val userId = "pass-kmp test <test@example.invalid>"
+        val keys = listOf(
+            RecipientKey("test@example.invalid", fingerprint, userId, onThisCard = true),
+            RecipientKey("another@example.invalid", fingerprint = null, userId = null, onThisCard = false),
+        )
+        val steps = listOf(
+            SetupStep.Card(busy = false, error = CardUnavailable(NO_CARD)) to listOf("Use this YubiKey"),
+            remote to listOf("Copy", "Clone"),
+            hostKey to listOf("Trust", "Don't trust"),
+            SetupStep.TrustKeys(keys, canStartOver = true, error = null) to listOf("Trust these keys"),
+        )
+        for ([shown, buttons] in steps) for (size in listOf(Phone.SMALL, Phone.LARGE)) for (scale in listOf(1f, 1.5f)) {
+            val phone = Phone(size, scale)
+            runPhoneTest(phone) {
+                val phases = MutableStateFlow<QuickPhase>(QuickPhase.Searching)
+                setContent {
+                    phone.Screen {
+                        PinOverlay(phases, { phases.value }, { false }) {
+                            SetupStepView(shown, actions, false, null, clipboard, it)
+                        }
+                    }
+                }
+                waitForIdle()
+                val found = assertReachable()
+                assertTrue(found.containsAll(buttons), "$found")
+            }
+        }
+    }
+
+    @Test
+    fun `an address with a password in it isn't saved when Android ends the process`() {
+        val phone = Phone()
+        step = remote
+        runPhoneTest(phone) {
+            val phases = MutableStateFlow<QuickPhase>(QuickPhase.Searching)
+            setContent {
+                phone.Screen {
+                    PinOverlay(phases, { phases.value }, { false }) {
+                        SetupStepView(step, actions, false, null, clipboard, it)
+                    }
+                }
+            }
+            onNode(hasSetTextAction()).performTextReplacement("https://me:secret@example.com/store.git")
+            waitForIdle()
+            assertTrue("secret" !in phone.saved().toString(), phone.saved().toString())
+
+            onNode(hasSetTextAction()).performTextReplacement("git@example.com:store.git")
+            waitForIdle()
+            phone.restart(this) {}
+            onNode(hasSetTextAction() and hasText("git@example.com:store.git")).assertExists()
         }
     }
 }

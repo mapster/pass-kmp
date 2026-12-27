@@ -75,8 +75,16 @@ private suspend fun LazyListState.showRow(index: Int, count: Int) {
     }
 }
 
+/** One of the [HitList]. [after] is at the end of it. */
 @Composable
-private fun HitRow(hit: SearchHit, isSelected: Boolean, profileWidth: Dp, onClick: () -> Unit) {
+internal fun HitRow(
+    hit: SearchHit,
+    isSelected: Boolean,
+    profileWidth: Dp,
+    minHeight: Dp = 36.dp,
+    after: @Composable () -> Unit = {},
+    onClick: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val profile = hit.name.profile
     // The indices of the matches fit this too.
@@ -93,7 +101,7 @@ private fun HitRow(hit: SearchHit, isSelected: Boolean, profileWidth: Dp, onClic
             .focusProperties { canFocus = false }
             .pointerHoverIcon(PointerIcon.Hand)
             .selectable(isSelected, onClick = onClick)
-            .heightIn(min = 36.dp)
+            .heightIn(min = minHeight)
             .padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -113,6 +121,7 @@ private fun HitRow(hit: SearchHit, isSelected: Boolean, profileWidth: Dp, onClic
             style = style.copy(color = if (isSelected) colors.onSecondaryContainer else colors.onSurface),
             modifier = Modifier.weight(1f),
         )
+        after()
     }
 }
 

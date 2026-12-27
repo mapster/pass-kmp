@@ -2,6 +2,7 @@ package no.rosbach.pass.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -13,9 +14,11 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -37,6 +40,7 @@ import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.copy.SystemClipboard
 import no.rosbach.pass.app.setup.SetupStep
 import no.rosbach.pass.app.text.forDisplay
+import no.rosbach.pass.cardsim.ManualTap
 import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKeys
@@ -46,6 +50,7 @@ import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.CardSession
 import no.rosbach.pass.crypto.PassCrypto
+import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.crypto.keys.PublicKeyring
 import no.rosbach.pass.git.ssh.CardSshIdentity
 import no.rosbach.pass.gitsim.GitTestServer
@@ -60,6 +65,7 @@ import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -73,7 +79,8 @@ class AppScreenTest {
 
     private val scope = CoroutineScope(Dispatchers.Default)
     private val paths by lazy { AppPaths(directory.resolve("app")) }
-    private val reader = SimCardConnector(SoftwareOpenPgpCard(testKey))
+    private val simulated = SoftwareOpenPgpCard(testKey)
+    private var reader: CardConnector = SimCardConnector(simulated)
     private var server: GitTestServer? = null
     private lateinit var app: PassApp
     private var quits = 0
@@ -102,7 +109,11 @@ class AppScreenTest {
         }
     }
 
-    private fun ComposeUiTest.show() {
+    private val onDesktop: @Composable (@Composable () -> Unit) -> Unit = {
+        AppTheme { Box(Modifier.size(720.dp, 480.dp)) { it() } }
+    }
+
+    private fun ComposeUiTest.show(window: @Composable (@Composable () -> Unit) -> Unit = onDesktop) {
         app = PassApp(paths, reader, scope)
         val system = object : SystemClipboard {
             override fun put(text: CharArray, secret: Boolean) = Unit.ok()
@@ -122,9 +133,7 @@ class AppScreenTest {
                     MainModel(ready.store, ready.sync, browser, copier, app.settings, app.card, clipboard, scope)
                 }
             }
-            AppTheme {
-                Box(Modifier.size(720.dp, 480.dp)) { AppScreen(state, main, app.card, clipboard, scope) { quits++ } }
-            }
+            window { AppScreen(state, main, app.card, clipboard, scope) { quits++ } }
         }
     }
 
@@ -212,6 +221,67 @@ class AppScreenTest {
     }
 
     @Test
+    fun `on a phone, the setup asks for the key, and back stops that`() {
+        val server = serve()
+        val key = ManualTap()
+        reader = key
+        val phone = Phone()
+        runPhoneTest(phone) {
+            show { phone.Screen { it() } }
+            await { step is SetupStep.Card }
+            assertFalse(phone.canGoBack)
+            click("Use this YubiKey")
+            awaitText(HOLD)
+            phone.back()
+            await { (step as? SetupStep.Card)?.busy == false }
+            onNodeWithText(HOLD).assertDoesNotExist()
+            assertFalse(phone.canGoBack)
+
+            click("Use this YubiKey")
+            awaitText(HOLD)
+            key.hold(simulated)
+            await { step is SetupStep.Remote }
+            key.remove()
+            val url = "ssh://git@127.0.0.1:${server.remote.port}/srv/it's%20a%20store.git"
+            onNode(hasSetTextAction()).performTextReplacement(url)
+            click("Clone")
+            await { step is SetupStep.HostKey }
+            click("Trust")
+
+            // First the PIN, and then the key, which stays away for now.
+            await { app.card.prompt.value != null }
+            onNodeWithText("To log in to your git host").assertIsDisplayed()
+            phone.back()
+            await { (step as? SetupStep.Remote)?.busy == false }
+            click("Clone")
+            await { app.card.prompt.value != null }
+            enterPin()
+            awaitText(HOLD)
+            onNodeWithText("Cancel").performClick()
+            await { (step as? SetupStep.Remote)?.busy == false }
+
+            click("Clone")
+            await { app.card.prompt.value != null || app.card.wanted.value != null }
+            if (app.card.prompt.value != null) enterPin()
+            awaitText(HOLD)
+            key.hold(simulated)
+            await { step is SetupStep.TrustKeys }
+            assertTrue(phone.vibrations.isNotEmpty())
+            click("Trust these keys")
+            await { app.state.value is AppState.Ready }
+            awaitText("Details")
+        }
+    }
+
+    private fun ComposeUiTest.awaitText(text: String) =
+        await { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun ComposeUiTest.enterPin() {
+        for (digit in "123456") click("$digit")
+        click("OK")
+    }
+
+    @Test
     fun `an app that can't start says why, and can be quit`() {
         paths.settings.parent.createDirectories()
         paths.settings.writeText("damaged")
@@ -225,6 +295,7 @@ class AppScreenTest {
     }
 
     private companion object {
+        const val HOLD = "Hold your YubiKey to the back of the phone, or plug it in."
         val testKey = TestKeys.rsa()
         val PASSWORD_FIELD = SemanticsMatcher.keyIsDefined(SemanticsProperties.Password)
     }

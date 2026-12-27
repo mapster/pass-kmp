@@ -52,8 +52,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Instant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -79,6 +77,7 @@ import no.rosbach.pass.ui.components.CardWorking
 import no.rosbach.pass.ui.components.Hint
 import no.rosbach.pass.ui.components.HitList
 import no.rosbach.pass.ui.components.PinEntry
+import no.rosbach.pass.ui.components.PinField
 import no.rosbach.pass.ui.components.PinInput
 import no.rosbach.pass.ui.components.PinInputs
 import no.rosbach.pass.ui.components.PinSubject
@@ -86,6 +85,8 @@ import no.rosbach.pass.ui.components.ago
 import no.rosbach.pass.ui.components.counted
 import no.rosbach.pass.ui.components.now
 import no.rosbach.pass.ui.components.typed
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Instant
 
 /** Whether ⌘ is used where other systems have Ctrl. */
 internal val LocalIsMac = staticCompositionLocalOf { System.getProperty("os.name").orEmpty().startsWith("Mac") }
@@ -155,9 +156,11 @@ fun QuickPopup(model: QuickSearch, onClose: () -> Unit, focus: FocusRequester) {
                     }
                     is QuickPhase.WaitingForCard -> CardHint(phase.reason)
                     is QuickPhase.Pin -> if (pin != null) {
-                        PinEntry(pin, focus, phase.error?.message()) {
-                            phase.entry?.let { PinSubject(it.path.forDisplay()) }
-                        }
+                        PinEntry(
+                            input = pin,
+                            error = phase.error?.message(),
+                            subject = { phase.entry?.let { PinSubject(it.path.forDisplay()) } },
+                        ) { PinField(pin, focus) }
                     }
                     is QuickPhase.Tap -> Hint(tapMessage(phase.lastProblem))
                     is QuickPhase.Working -> CardWorking(phase.since)

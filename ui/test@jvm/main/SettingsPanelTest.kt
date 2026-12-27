@@ -314,6 +314,17 @@ class SettingsPanelTest {
     }
 
     @Test
+    fun `on a phone, there is nothing about the popup`() {
+        phone = PhoneRules(MutableStateFlow(true))
+        runComposeUiTest {
+            show()
+            onNodeWithText("Trusted keys").assertExists()
+            onNodeWithText("Popup").assertDoesNotExist()
+            onNodeWithText("Sway", substring = true).assertDoesNotExist()
+        }
+    }
+
+    @Test
     fun `on a phone without notifications, the settings say what that means for the PIN`() {
         var asked = 0
         val canShowPin = MutableStateFlow(false)

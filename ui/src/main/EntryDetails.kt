@@ -36,7 +36,6 @@ import no.rosbach.pass.app.text.ExactText
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.forExactDisplay
 import no.rosbach.pass.app.text.message
-import no.rosbach.pass.app.text.tapMessage
 import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.crypto.pin.Pin
@@ -45,7 +44,6 @@ import no.rosbach.pass.ui.components.CardHint
 import no.rosbach.pass.ui.components.CardWorking
 import no.rosbach.pass.ui.components.ErrorText
 import no.rosbach.pass.ui.components.ExactlyText
-import no.rosbach.pass.ui.components.Hint
 import no.rosbach.pass.ui.components.NoteText
 import no.rosbach.pass.ui.components.PinGuard
 import no.rosbach.pass.ui.components.RestingPlace
@@ -100,9 +98,9 @@ private fun SelectedEntry(
         UnlockedEntry(entry) { browser.copy(it) }
     } else when (val phase = state.phase) {
         is QuickPhase.WaitingForCard -> Waiting(browser) { CardHint(phase.reason) }
-        is QuickPhase.Tap -> Waiting(browser) { Hint(tapMessage(phase.lastProblem)) }
         is QuickPhase.Working -> Waiting(browser) { CardWorking(phase.since) }
-        is QuickPhase.Pin, is QuickPhase.Failed, QuickPhase.Searching -> {
+        // The first two show above this.
+        is QuickPhase.Pin, is QuickPhase.Tap, is QuickPhase.Failed, QuickPhase.Searching -> {
             if (phase is QuickPhase.Failed) ErrorText(phase.error.message())
             LockedEntry(
                 onUnlock = {

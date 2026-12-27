@@ -2,6 +2,7 @@ package no.rosbach.pass.ui.edit
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -33,12 +34,14 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.map
 import no.rosbach.pass.core.generator.CharacterClass
 import no.rosbach.pass.core.generator.GeneratorOptions
+import no.rosbach.pass.ui.components.Buttons
 import no.rosbach.pass.ui.components.ErrorText
 import no.rosbach.pass.ui.components.NoteText
 import no.rosbach.pass.ui.components.OnOneLine
 import no.rosbach.pass.ui.components.PinGuard
 import no.rosbach.pass.ui.components.PlainText
 import no.rosbach.pass.ui.components.exactStyle
+import no.rosbach.pass.ui.components.fingerHeight
 
 /** What the user is choosing in a [GeneratorPanel]. It starts as [saved]. */
 internal class GeneratorFields(saved: GeneratorOptions) {
@@ -81,7 +84,7 @@ internal fun GeneratorPanel(
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Buttons {
                 PlainText("Length")
                 NumberField(fields.length, "Length", guard)
                 // Up here, so that the password above can be seen as it changes, also in a small window.
@@ -106,10 +109,11 @@ internal fun GeneratorPanel(
 }
 
 @Composable
-private fun ClassRow(fields: GeneratorFields.ClassFields, guard: PinGuard) = Row(
+private fun ClassRow(fields: GeneratorFields.ClassFields, guard: PinGuard) = FlowRow(
     modifier = Modifier.heightIn(min = 56.dp),
     horizontalArrangement = Arrangement.spacedBy(8.dp),
-    verticalAlignment = Alignment.CenterVertically,
+    verticalArrangement = Arrangement.Center,
+    itemVerticalAlignment = Alignment.CenterVertically,
 ) {
     val label = when (fields.characterClass) {
         CharacterClass.LOWERCASE -> "Lower case"
@@ -120,6 +124,7 @@ private fun ClassRow(fields: GeneratorFields.ClassFields, guard: PinGuard) = Row
     Row(
         modifier = Modifier
             .width(150.dp)
+            .fingerHeight()
             .toggleable(fields.isUsed, role = Role.Checkbox, onValueChange = { fields.isUsed = it }),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,

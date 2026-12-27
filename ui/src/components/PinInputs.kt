@@ -41,5 +41,8 @@ internal fun Modifier.onEnter(action: () -> Unit): Modifier = onPreviewKeyEvent 
 internal fun KeyEvent.typed(): Char? =
     utf16CodePoint.toChar().takeIf { type == KeyEventType.Unknown && !it.isISOControl() && it != NO_CHAR }
 
+/** The digit that is on this key, or null. Unlike [typed], it goes by the key going down, on every system. */
+internal fun KeyEvent.digit(): Char? = utf16CodePoint.toChar().takeIf { it in '0'..'9' }
+
 /** What AWT gives when a key has no character. */
 private const val NO_CHAR = '\uFFFF'

@@ -61,6 +61,7 @@ class SettingsFileTest {
                 generator = GeneratorSettings(24, 1, 1, 1, 1, "!#$%&*+-=?@^_"),
                 popupHotkey = null,
                 pinUntilForgotten = null,
+                pinKeyboard = false,
             ),
             open().current.value,
         )
@@ -145,6 +146,7 @@ class SettingsFileTest {
         val expected = Settings(pinIdleMinutes = 5, trustedKeys = setOf(fingerprint), popupHotkey = "ctrl+f1")
         assertEquals(expected, open().current.value)
         assertEquals(null, open().current.value.pinUntilForgotten)
+        assertEquals(false, open().current.value.pinKeyboard)
     }
 
     @Test

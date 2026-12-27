@@ -46,7 +46,6 @@ import no.rosbach.pass.app.text.message
 import no.rosbach.pass.app.text.notShownMessage
 import no.rosbach.pass.app.text.renamedNote
 import no.rosbach.pass.app.text.renamedWarning
-import no.rosbach.pass.app.text.tapMessage
 import no.rosbach.pass.app.text.title
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.StoreIoFailure
@@ -55,10 +54,10 @@ import no.rosbach.pass.ui.components.CardHint
 import no.rosbach.pass.ui.components.CardWorking
 import no.rosbach.pass.ui.components.ErrorText
 import no.rosbach.pass.ui.components.ExactlyText
-import no.rosbach.pass.ui.components.Hint
 import no.rosbach.pass.ui.components.NoteText
 import no.rosbach.pass.ui.components.PinGuard
 import no.rosbach.pass.ui.components.RestingPlace
+import no.rosbach.pass.ui.components.RowOrLines
 import no.rosbach.pass.ui.components.ScrollArea
 import no.rosbach.pass.ui.components.ago
 import no.rosbach.pass.ui.components.now
@@ -88,7 +87,7 @@ internal fun ConflictScreen(resolver: ConflictResolver, guard: PinGuard) {
             })
             HorizontalDivider()
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        RowOrLines(Arrangement.spacedBy(12.dp)) {
             Button(
                 onClick = {
                     guard.rest(place)
@@ -118,23 +117,21 @@ private fun ConflictChoice(
     )
     if (conflict.files.size > 1) NoteText("One device has a folder with the name of this file, so they are one choice.")
     if (conflict in state.changed) ErrorText("This was changed again. Choose once more.")
-    Row(Modifier.fillMaxWidth().selectableGroup(), Arrangement.spacedBy(12.dp)) {
-        for (side in ConflictSide.entries) {
-            Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
-                Side(conflict, side, now, state.choices[conflict] == side, !state.isResolving) {
-                    resolver.choose(conflict, side)
-                }
-                if (conflict.files.size > 1) for (file in conflict.files) {
-                    if (!file.version(side).deleted) ExactlyText(file.path.forDisplay(), Modifier.padding(start = 12.dp))
-                }
-                if (conflict.encryptedIn(side).isNotEmpty()) TextButton(
-                    onClick = { onShow(side) },
-                    // Which one, for who can't see where it is.
-                    modifier = Modifier.semantics { contentDescription = "Show ${side.label} of $title" },
-                    enabled = !state.isResolving,
-                ) { Text("Show") }
-                for (file in conflict.files) state.texts[file]?.let { FileText(it, side) }
+    BesideOrBelow(ConflictSide.entries, Modifier.selectableGroup()) { side, modifier ->
+        Column(modifier, Arrangement.spacedBy(4.dp)) {
+            Side(conflict, side, now, state.choices[conflict] == side, !state.isResolving) {
+                resolver.choose(conflict, side)
             }
+            if (conflict.files.size > 1) for (file in conflict.files) {
+                if (!file.version(side).deleted) ExactlyText(file.path.forDisplay(), Modifier.padding(start = 12.dp))
+            }
+            if (conflict.encryptedIn(side).isNotEmpty()) TextButton(
+                onClick = { onShow(side) },
+                // Which one, for who can't see where it is.
+                modifier = Modifier.semantics { contentDescription = "Show ${side.label} of $title" },
+                enabled = !state.isResolving,
+            ) { Text("Show") }
+            for (file in conflict.files) state.texts[file]?.let { FileText(it, side) }
         }
     }
     state.choices[conflict]?.let { chosen ->
@@ -146,10 +143,9 @@ private fun ConflictChoice(
         shown != null && shown.conflict == conflict -> Version(shown, resolver)
         state.working == conflict -> when (val phase = state.phase) {
             is QuickPhase.WaitingForCard -> Going(resolver) { CardHint(phase.reason) }
-            is QuickPhase.Tap -> Going(resolver) { Hint(tapMessage(phase.lastProblem)) }
             is QuickPhase.Working -> Going(resolver) { CardWorking(phase.since) }
             is QuickPhase.Failed -> ErrorText(phase.error.message())
-            is QuickPhase.Pin, QuickPhase.Searching -> {}
+            is QuickPhase.Pin, is QuickPhase.Tap, QuickPhase.Searching -> {}
         }
     }
 }
@@ -213,7 +209,7 @@ private fun Version(shown: ShownVersion, resolver: ConflictResolver) = Column(
     modifier = Modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(8.dp),
 ) {
-    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+    RowOrLines(Arrangement.SpaceBetween) {
         NoteText("From ${if (shown.side == ConflictSide.LOCAL) "this device" else "the other device"}:")
         OutlinedButton(resolver::hide) { Text("Hide this version") }
     }
@@ -241,3 +237,12 @@ private val ConflictSide.label: String
     }
 
 private val PADDING = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+
+/** Side by side as wide as each other, or below each other when it [is narrow][LocalIsNarrow]. */
+@Composable
+private fun <T> BesideOrBelow(items: List<T>, modifier: Modifier, content: @Composable (T, Modifier) -> Unit) =
+    if (LocalIsNarrow.current) Column(modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+        for (item in items) content(item, Modifier.fillMaxWidth())
+    } else Row(modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+        for (item in items) content(item, Modifier.weight(1f))
+    }

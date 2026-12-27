@@ -51,6 +51,7 @@ import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.crypto.Fingerprint
 import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.git.ssh.CardSshIdentity
+import no.rosbach.pass.ui.LocalDevice
 import no.rosbach.pass.ui.StartAtLogin
 import no.rosbach.pass.ui.components.Buttons
 import no.rosbach.pass.ui.components.ErrorText
@@ -60,6 +61,7 @@ import no.rosbach.pass.ui.components.PinGuard
 import no.rosbach.pass.ui.components.PlainText
 import no.rosbach.pass.ui.components.PublicKey
 import no.rosbach.pass.ui.components.ScrollArea
+import no.rosbach.pass.ui.components.fingerHeight
 import no.rosbach.pass.ui.components.onEnter
 
 /** For [hotkey] and [startAtLogin], see `AppScreen`. */
@@ -108,15 +110,18 @@ internal fun SettingsPanel(
         "Warn about a key", "days before it expires", settings.expiryWarningDays, Settings.EXPIRY_WARNING_DAYS, guard,
     ) { model.save { old -> old.copy(expiryWarningDays = it) } }
 
-    HorizontalDivider()
-    Title("Popup")
-    if (hotkey != null) {
-        HotkeySetting(settings.hotkey(hotkey.default), hotkey, guard) {
-            model.save { old -> old.copy(popupHotkey = it) }
+    // A phone has none.
+    if (phone == null) {
+        HorizontalDivider()
+        Title("Popup")
+        if (hotkey != null) {
+            HotkeySetting(settings.hotkey(hotkey.default), hotkey, guard) {
+                model.save { old -> old.copy(popupHotkey = it) }
+            }
+        } else {
+            NoteText("To open it with a key, add this to Sway's config:")
+            ExactlyText("bindsym \$mod+p exec passkmp --quick")
         }
-    } else {
-        NoteText("To open it with a key, add this to Sway's config:")
-        ExactlyText("bindsym \$mod+p exec passkmp --quick")
     }
 
     if (startAtLogin != null) {
@@ -164,7 +169,7 @@ internal fun SettingsPanel(
 @Composable
 private fun UseConnectedCard(model: MainModel, guard: PinGuard) {
     val isSyncing by model.isSyncing.collectAsState()
-    NoteText("Connect it first.")
+    if (!LocalDevice.current.hasTap) NoteText("Connect it first.")
     OutlinedButton(
         onClick = {
             guard.rest()
@@ -191,7 +196,9 @@ private fun LabelledSwitch(
     enabled: Boolean = true,
     onChange: (Boolean) -> Unit,
 ) = Row(
-    modifier = Modifier.toggleable(value = isOn, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+    modifier = Modifier
+        .fingerHeight()
+        .toggleable(value = isOn, enabled = enabled, role = Role.Switch, onValueChange = onChange),
     horizontalArrangement = Arrangement.spacedBy(8.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {

@@ -3,7 +3,9 @@ package no.rosbach.pass.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -27,6 +29,8 @@ import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.ClipboardBusy
+import no.rosbach.pass.ui.LocalDevice
+import no.rosbach.pass.ui.main.LocalIsNarrow
 
 /** Read aloud when it appears. */
 @Composable
@@ -64,12 +68,25 @@ internal fun ExactlyText(text: String, modifier: Modifier = Modifier, maxLines: 
 internal fun exactStyle(): TextStyle = MaterialTheme.typography.bodyMedium
     .copy(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr)
 
+/** On a phone, high enough for a finger. Material sees to that itself for its buttons. */
+@Composable
+internal fun Modifier.fingerHeight(): Modifier = if (LocalDevice.current.isPhone) heightIn(min = 48.dp) else this
+
 /** Buttons side by side, or below each other when there is no room for that. */
 @Composable
 internal fun Buttons(content: @Composable () -> Unit) = FlowRow(
     horizontalArrangement = Arrangement.spacedBy(8.dp),
     itemVerticalAlignment = Alignment.CenterVertically,
 ) { content() }
+
+/** A row, or as many lines as it takes when it [is narrow][LocalIsNarrow]. */
+@Composable
+internal fun RowOrLines(arrangement: Arrangement.Horizontal, content: @Composable () -> Unit) =
+    if (LocalIsNarrow.current) FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = arrangement,
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) { content() } else Row(Modifier.fillMaxWidth(), arrangement, Alignment.CenterVertically) { content() }
 
 /** The [line] to add at a git host. It stays on the clipboard, since the user takes a while to get there. */
 @Composable

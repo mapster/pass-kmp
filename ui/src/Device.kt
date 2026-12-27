@@ -1,0 +1,27 @@
+package no.rosbach.pass.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.staticCompositionLocalOf
+
+/**
+ * What differs between a computer and a phone. With [hasPinPad], the PIN is typed on a pad on the screen, unless the
+ * user wants the keyboard. With [hasTap], the user brings the card when it is asked for. [back] has the system's own
+ * way to go back do that here while it is enabled.
+ */
+class Device(
+    val hasPinPad: Boolean,
+    val hasTap: Boolean,
+    val back: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { _, _ -> },
+) {
+    /**
+     * Whether it is used with the fingers, and shows one thing at a time when it is narrow. The windows of a computer
+     * keep their layout at every width, as tiling window managers make them narrower than they ask for.
+     */
+    internal val isPhone: Boolean get() = hasTap
+}
+
+/** A computer, unless something else is said. */
+val LocalDevice: ProvidableCompositionLocal<Device> = staticCompositionLocalOf {
+    Device(hasPinPad = false, hasTap = false)
+}

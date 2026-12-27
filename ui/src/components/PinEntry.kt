@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicSecureTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.placeCursorAtEnd
@@ -40,6 +41,7 @@ import androidx.compose.ui.semantics.requestFocus
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setText
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,8 +50,8 @@ import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinPurpose
 
 /**
- * Asks for the PIN of the card, and answers [prompt] with it on Enter. It takes the focus when it appears, and is
- * emptied when it goes away. Esc is for whoever shows it.
+ * Asks for the PIN of the card in a field, and answers [prompt] with it on Enter. It takes the focus when it appears,
+ * and is emptied when it goes away. Esc is for whoever shows it.
  *
  * ## String exposure
  *
@@ -57,16 +59,21 @@ import no.rosbach.pass.crypto.pin.PinPurpose
  * in `String`s and buffers that can't be wiped: one for every change of the text, and those of the undo history. They
  * are let go of as soon as the PIN is sent or the field goes away, and stay in memory until they are collected. The
  * same goes for the key events, and for what an input method or an accessibility service puts in the field, or tries to
- * put in the search field of the popup before this one has the focus.
+ * put in the search field of the popup before this one has the focus. None of this goes for a [PinPad].
  */
 @Composable
 fun PinEntry(prompt: PinPrompt) {
-    PinEntry(remember(prompt) { PinInput(prompt) }, remember { FocusRequester() })
+    val input = remember(prompt) { PinInput(prompt) }
+    val focus = remember { FocusRequester() }
+    PinEntry(input) { PinField(input, focus) }
 }
 
 /** The PIN that is being typed for [prompt]. */
 internal class PinInput(val prompt: PinPrompt) {
     val text = TextFieldState()
+
+    /** What is typed on a pad, which takes the place of the field. */
+    val digits = TypedDigits()
 
     /** Whether the field has the focus, and so gets what is typed. */
     var isFocused by mutableStateOf(false)
@@ -77,39 +84,34 @@ internal class PinInput(val prompt: PinPrompt) {
         placeCursorAtEnd()
     }
 
-    /** Answers the prompt and empties the field. An empty field is no answer, so that does nothing. */
+    /** Answers the prompt with what is typed, which is gone here then. Nothing is no answer, so that does nothing. */
     fun submit() {
         val typed = text.text
-        val pin = Pin(CharArray(typed.length) { typed[it] })
+        val pin = if (digits.count > 0) digits.take() else Pin(CharArray(typed.length) { typed[it] })
         clear()
         if (pin.chars.isNotEmpty()) prompt.submit(pin)
     }
 
     /** Also forgets what undoing would bring back. */
     fun clear() {
+        digits.clear()
         text.clearText()
         text.undoState.clearHistory()
     }
 }
 
 /**
- * As the other one, with [focus] on the field. [error] is why the last PIN didn't do, and shows above it in place of
- * the attempts that are left. [subject] says what the PIN is for.
+ * Asks for the PIN, which [typing] has the user type. [error] is why the last one didn't do, and shows above it in
+ * place of the attempts that are left. [subject] says what the PIN is for.
  */
 @Composable
 internal fun PinEntry(
     input: PinInput,
-    focus: FocusRequester,
     error: String? = null,
     subject: @Composable () -> Unit = {},
+    typing: @Composable () -> Unit,
 ) = key(input) {
-    DisposableEffect(input) {
-        focus.requestFocus()
-        onDispose {
-            input.isFocused = false
-            input.clear()
-        }
-    }
+    DisposableEffect(input) { onDispose(input::clear) }
     Column(
         modifier = Modifier.padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -132,7 +134,7 @@ internal fun PinEntry(
             style = MaterialTheme.typography.titleMedium,
         )
         subject()
-        PinField(input, focus)
+        typing()
         val left = input.prompt.request.lastKnownRetriesLeft
         if (error == null && left != null && left < ALL_ATTEMPTS) {
             Text(
@@ -149,9 +151,14 @@ internal fun PinEntry(
     }
 }
 
+/** For a keyboard, also that on the screen of a phone. It takes the [focus]. */
 @Composable
-private fun PinField(input: PinInput, focus: FocusRequester) {
+internal fun PinField(input: PinInput, focus: FocusRequester) {
     val colors = MaterialTheme.colorScheme
+    DisposableEffect(input) {
+        focus.requestFocus()
+        onDispose { input.isFocused = false }
+    }
     BasicSecureTextField(
         state = input.text,
         modifier = Modifier
@@ -172,6 +179,8 @@ private fun PinField(input: PinInput, focus: FocusRequester) {
             },
         textStyle = MaterialTheme.typography.titleLarge.copy(color = colors.onSurface, letterSpacing = 4.sp),
         cursorBrush = SolidColor(colors.primary),
+        // A keyboard on the screen should neither learn nor correct it.
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
         onKeyboardAction = { input.submit() },
         decorator = { field ->
             Box(
@@ -193,7 +202,7 @@ private fun PinInput.type(typed: AnnotatedString, replace: Boolean): Boolean {
     return true
 }
 
-private const val DOT = "•"
+internal const val DOT = "•"
 
 /** How many attempts a card gives. With all of them left there is nothing to say. */
 private const val ALL_ATTEMPTS = 3

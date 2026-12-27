@@ -6,8 +6,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -39,9 +42,14 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
+import no.rosbach.pass.ui.Device
+import no.rosbach.pass.ui.LocalDevice
+import kotlin.time.Instant
 
 /**
  * A place for the focus where typing does nothing. Tab goes past it, but goes on from there. It is for when a PIN may
@@ -132,6 +140,10 @@ internal class PinGuard(private val phase: () -> QuickPhase) {
  *
  * Keys only reach the screen while something in it has the focus. So when what has it goes away, or can't be used any
  * more, the focus goes to a [RestingPlace].
+ *
+ * On a [Device] with a pad, that takes the place of the field, unless the user has chosen the [keyboard]. Without that,
+ * the choice is only remembered here. On one with a tap, the [TapOverlay] shows in the same place while the card is
+ * waited for, and then until it is read, which [cardSince] tells: since when it is in use.
  */
 @Composable
 internal fun PinOverlay(
@@ -139,14 +151,21 @@ internal fun PinOverlay(
     phase: () -> QuickPhase,
     onBack: () -> Boolean,
     subject: String? = null,
+    keyboard: PinKeyboard? = null,
+    cardSince: StateFlow<Instant?> = NOT_IN_USE,
     content: @Composable (PinGuard) -> Unit,
 ) {
+    val device = LocalDevice.current
     val guard = remember(phases) { PinGuard(phase) }
     val pins = remember(phases) { PinInputs { (phase() as? QuickPhase.Pin)?.prompt } }
     LaunchedEffect(pins) { phases.collect { pins.follow() } }
     val current by phases.collectAsState(phase())
     val shown = current as? QuickPhase.Pin
     val pin = pins.current?.takeIf { it.prompt === shown?.prompt }
+    val tap = if (device.hasTap) tapStep(phases, cardSince) else null
+    var isKeyboardChosen by remember { mutableStateOf(false) }
+    val typing = keyboard ?: PinKeyboard(isKeyboardChosen) { isKeyboardChosen = it }
+    val hasPad = device.hasPinPad && !typing.isChosen
 
     val field = remember { FocusRequester() }
     val cancel = remember { FocusRequester() }
@@ -159,14 +178,26 @@ internal fun PinOverlay(
                 guard.restAgain()
             }
         }
+        // Also closes the keyboard of the phone, if a text field had it.
+        DisposableEffect(guard, hasPad) {
+            if (hasPad) guard.whole.takeFocus()
+            onDispose {}
+        }
     }
 
     fun onPinKey(event: KeyEvent, pin: PinInput): Boolean {
         when (event.key) {
             Key.Enter, Key.NumPadEnter -> if (isCancelFocused) return false else pin.submit()
-            Key.Tab -> (if (isCancelFocused) field else cancel).requestFocus()
+            Key.Tab ->
+                if (!isCancelFocused) cancel.requestFocus()
+                else if (hasPad) guard.whole.takeFocus() else field.requestFocus()
+            Key.Backspace if hasPad -> pin.digits.delete()
             // For the field or the button, but for nothing under them before those have the focus.
-            else -> return !pin.isFocused && !isCancelFocused
+            else -> {
+                if (!hasPad) return !pin.isFocused && !isCancelFocused
+                if (isCancelFocused) return false
+                event.digit()?.let(pin.digits::type)
+            }
         }
         return true
     }
@@ -180,12 +211,13 @@ internal fun PinOverlay(
             // What is typed.
             guard.takesTyping || pin?.isFocused == true -> false
             else -> {
-                if (!isCancelFocused) event.typed()?.let { pin?.type(it) }
+                if (!isCancelFocused && !hasPad) event.typed()?.let { pin?.type(it) }
                 true
             }
         }
     }
 
+    val isCovered = pin != null || tap != null
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -193,49 +225,70 @@ internal fun PinOverlay(
             .onFocusChanged { hasFocus = it.hasFocus }
             .then(guard.whole.modifier),
     ) {
-        Box(Modifier.fillMaxSize().then(if (pin == null) Modifier else Modifier.clearAndSetSemantics {})) {
-            content(guard)
-        }
-        if (pin != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.5f))
-                    // Keeps the mouse from what is under it.
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) for (change in awaitPointerEvent().changes) change.consume()
-                        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(if (isCovered) Modifier.clearAndSetSemantics {} else Modifier)
+                .safeDrawingPadding(),
+        ) { content(guard) }
+        if (pin != null) Above {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                PinEntry(
+                    input = pin,
+                    error = shown?.error?.message(),
+                    subject = {
+                        val entry = shown?.entry
+                        if (entry != null) PinSubject(entry.path.forDisplay()) else subject?.let { PinSubject(it) }
                     },
-                contentAlignment = Alignment.Center,
-            ) {
-                Surface(
-                    modifier = Modifier.padding(24.dp).widthIn(max = 480.dp),
-                    shape = MaterialTheme.shapes.large,
-                    tonalElevation = 6.dp,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        PinEntry(pin, field, shown?.error?.message()) {
-                            val entry = shown?.entry
-                            if (entry != null) PinSubject(entry.path.forDisplay()) else subject?.let { PinSubject(it) }
-                        }
-                        TextButton(
-                            onClick = { val _ = onBack() },
-                            modifier = Modifier
-                                .padding(bottom = 12.dp)
-                                .focusRequester(cancel)
-                                .onFocusChanged { isCancelFocused = it.isFocused },
-                        ) { Text("Cancel") }
-                    }
+                ) { if (hasPad) PinPad(pin.digits, pin::submit) else PinField(pin, field) }
+                if (device.hasPinPad) {
+                    TextButton(
+                        onClick = {
+                            pin.clear()
+                            typing.choose(hasPad)
+                        },
+                    ) { Text(if (hasPad) "Use the keyboard" else "Use the PIN pad") }
                 }
+                CancelButton(
+                    onBack,
+                    Modifier.focusRequester(cancel).onFocusChanged { isCancelFocused = it.isFocused },
+                )
             }
-        }
+        } else if (tap != null) Above { TapOverlay(tap, onBack) }
     }
     // After the content, which may take the focus itself.
     LaunchedEffect(hasFocus) {
         if (!hasFocus) guard.restAgain()
     }
 }
+
+@Composable
+internal fun CancelButton(onBack: () -> Boolean, modifier: Modifier = Modifier) = TextButton(
+    onClick = { val _ = onBack() },
+    modifier = Modifier.padding(bottom = 12.dp).then(modifier),
+) { Text("Cancel") }
+
+/** A card over everything else, which can't be used under it. It scrolls when there isn't room for all of it. */
+@Composable
+private fun Above(content: @Composable () -> Unit) = Box(
+    modifier = Modifier
+        .fillMaxSize()
+        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.5f))
+        // Keeps the mouse and fingers from what is under it. Being there is enough: if it consumed what they do, a
+        // finger that moves a little would press no button.
+        .pointerInput(Unit) {}
+        .safeDrawingPadding(),
+    contentAlignment = Alignment.Center,
+) {
+    val isPhone = LocalDevice.current.isPhone
+    Surface(
+        modifier = Modifier.padding(if (isPhone) 12.dp else 24.dp).widthIn(max = 480.dp),
+        shape = MaterialTheme.shapes.large,
+        tonalElevation = 6.dp,
+    ) { Box(if (isPhone) Modifier.verticalScroll(rememberScrollState()) else Modifier) { content() } }
+}
+
+private val NOT_IN_USE: StateFlow<Instant?> = MutableStateFlow(null)
 
 /** What the PIN is for. */
 @Composable
