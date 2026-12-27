@@ -60,8 +60,13 @@ class PassDecryptor(
             else -> return UnsupportedMessage("AEAD encrypted data").err()
         }
 
+        var unused: List<PGPPublicKeyEncryptedData>? = recipients
         return session.withUnlockedCard(recipients.map { it.keyId }.toSet(), PinPurpose.DECRYPT) { card, info ->
-            decryptWith(card, info, recipients)
+            // Reading one uses up its data, so when this runs again, it starts from the message.
+            val fresh = unused ?: parse(ciphertext).ifError { return@withUnlockedCard it.err() }
+                .filterIsInstance<PGPPublicKeyEncryptedData>()
+            unused = null
+            decryptWith(card, info, fresh)
         }.ifError { return it.err() }
     }
 

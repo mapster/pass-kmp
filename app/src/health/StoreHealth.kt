@@ -89,7 +89,7 @@ class StoreHealth(
 
     init {
         scope.launch {
-            merge(card.prompt, copier.waitingFor, card.busySince, card.pinCached).collect { update() }
+            merge(card.prompt, card.wanted, copier.waitingFor, card.busySince, card.pinCached).collect { update() }
         }
     }
 
@@ -140,7 +140,7 @@ class StoreHealth(
     fun repair(names: List<EntryName>): Unit = synchronized(lock) {
         val unprotected = scan?.unprotected.orEmpty().toSet()
         val found = names.distinct().filter { it in unprotected }
-        if (scanning != null || repair != null || found.isEmpty() || tasks.promptElsewhere() != null) return
+        if (scanning != null || repair != null || found.isEmpty() || tasks.isAskedElsewhere) return
         open(Repair(found, 0, RepairPhase.Closed))
     }
 
@@ -156,7 +156,7 @@ class StoreHealth(
         repair = next
         update()
         // Otherwise the user opens it when the other PIN prompt is gone.
-        if (tasks.promptElsewhere() == null) tasks.start(Opening(next.name))
+        if (!tasks.isAskedElsewhere) tasks.start(Opening(next.name))
     }
 
     private inner class Opening(override val entry: EntryName) : EntryTask {

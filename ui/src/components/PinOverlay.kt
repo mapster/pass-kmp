@@ -104,7 +104,7 @@ internal class PinGuard(private val phase: () -> QuickPhase) {
     val takesTyping: Boolean
         get() = when (phase()) {
             QuickPhase.Searching, is QuickPhase.Failed -> true
-            is QuickPhase.Pin, is QuickPhase.WaitingForCard, is QuickPhase.Working -> false
+            is QuickPhase.Pin, is QuickPhase.WaitingForCard, is QuickPhase.Tap, is QuickPhase.Working -> false
         }
 
     /** Undoes what the user types in a field while that isn't for it, also when it comes from an input method. */

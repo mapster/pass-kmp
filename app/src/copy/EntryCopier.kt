@@ -68,7 +68,10 @@ class EntryCopier(
     /** How many times [stopCopies] was called. Guarded by [putting]. */
     private var stops = 0
 
-    /** Why [copy] or [open] can't use the card yet, or null when it isn't waiting for one. */
+    /**
+     * Why [copy] or [open] can't use the card yet, or null when it isn't waiting for one. Always null when the user
+     * brings the card when it is asked for: then it is [CardAccess.wanted].
+     */
     val waitingFor: StateFlow<CardIoError?> = mutableWaitingFor.asStateFlow()
 
     /**
@@ -80,6 +83,8 @@ class EntryCopier(
      * removed or that another program holds, and also one that has no OpenPGP application or gives a strange answer,
      * since another YubiKey may do. A smart-card service that isn't running is an error at once. So is a card that goes
      * missing after the user was asked for the PIN, rather than asking for it again.
+     *
+     * When the user brings the card when it is asked for, it isn't looked for first, and the session waits for it.
      *
      * A second call waits for the first one to end. After cancelling and joining a call, nothing more is copied by it.
      * After [stopCopies], nothing is either, and the result is [PinEntryCancelled].
@@ -145,6 +150,8 @@ class EntryCopier(
     /** Runs [use], and once more when it turns out that there was no card. */
     private suspend fun <T> whenCardIsThere(use: suspend () -> Outcome<T, CopyError>): Outcome<T, CopyError> =
         copying.withLock {
+            // The session asks for the PIN, and then for the card.
+            if (card.hasTap) return use()
             try {
                 if (card.isPinCached()) {
                     val outcome = use()

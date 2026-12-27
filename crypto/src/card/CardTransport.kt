@@ -24,4 +24,19 @@ interface CardTransport : AutoCloseable {
 /** Opens a [CardTransport] to the connected card. */
 fun interface CardConnector {
     fun open(): Outcome<CardTransport, CardUnavailable>
+
+    /** How the user brings the card, or null when it is just there or not, as with a reader. */
+    val tap: CardTap? get() = null
+}
+
+/**
+ * A card that is held to the phone, or plugged in, when it is asked for. [await] is called before each
+ * [open][CardConnector.open] that the user waits for.
+ */
+interface CardTap {
+    /**
+     * Returns when [CardConnector.open] is worth trying (again): at once if a card is there, but not for one that is
+     * known to be gone. It is cancelled when nobody wants the card any more.
+     */
+    suspend fun await()
 }

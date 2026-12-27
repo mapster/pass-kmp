@@ -31,6 +31,12 @@ interface PinProvider {
      */
     fun mayUseFor(serial: String): Boolean = true
 
+    /**
+     * Whether the PIN from the latest [requestPin] was remembered from earlier, and not just given by the user. So it
+     * is one that may have been sent already.
+     */
+    fun isRemembered(): Boolean = false
+
     /** Called only after the card with [serial] accepted [pin] (status word 9000). The caller still owns [pin]. */
     fun pinAccepted(pin: Pin, serial: String) {}
 

@@ -99,6 +99,9 @@ class CachingPinProvider(
         return delegate.mayUseFor(serial)
     }
 
+    override fun isRemembered(): Boolean =
+        synchronized(lock) { requestedSerial != null } || delegate.isRemembered()
+
     override fun pinAccepted(pin: Pin, serial: String) {
         lockedReportingExpiry {
             // Drops a PIN that expired while it was in use, which keeps it from being cached again.

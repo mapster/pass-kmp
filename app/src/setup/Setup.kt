@@ -122,11 +122,12 @@ class Setup private constructor(private val context: Context) {
 
     /**
      * From [SetupStep.Card], or from [SetupStep.Remote] to use another card than before: chooses the connected card.
-     * Needs no PIN, and forgets the cached one when it is another card. When it fails, the card is the same as before.
+     * It waits for one if the user brings it when it is asked for, see [CardAccess.wanted]. Needs no PIN, and forgets
+     * the cached one when it is another card. When it fails, the card is the same as before.
      */
     suspend fun readCard() = work<SetupStep>({ it is SetupStep.Card || it is SetupStep.Remote }) { from ->
         mutableStep.value = from.with(busy = true, error = null)
-        val identity = CardSshIdentity.read(context.card.session)
+        val identity = CardSshIdentity.read(context.card.session, awaitTap = true)
             .ifError { return@work from.with(busy = false, error = it) }
         // Not cancellable, or the step could show the key of the old card when the new one is saved.
         withContext(NonCancellable) {

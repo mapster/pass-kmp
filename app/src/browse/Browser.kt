@@ -121,7 +121,7 @@ class Browser(
 
     init {
         scope.launch {
-            merge(card.prompt, copier.waitingFor, card.busySince, card.pinCached).collect { update() }
+            merge(card.prompt, card.wanted, copier.waitingFor, card.busySince, card.pinCached).collect { update() }
         }
         scope.launch {
             // Sorted by name, since the user looks for them by eye here.
@@ -229,7 +229,7 @@ class Browser(
         tasks.failed(Copy(name, copy.field), ClipboardBusy)
     }
 
-    private fun canStart() = tasks.isIdle && tasks.promptElsewhere() == null
+    private fun canStart() = tasks.isIdle && !tasks.isAskedElsewhere
 
     private inner class Unlock(override val entry: EntryName) : EntryTask {
         override suspend fun run() = copier.open(entry) { opened ->

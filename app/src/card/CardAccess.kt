@@ -2,16 +2,19 @@ package no.rosbach.pass.app.card
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.CardIoError
 import no.rosbach.pass.crypto.CardSession
+import no.rosbach.pass.crypto.CardWanted
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.crypto.pin.CachingPinProvider
 import no.rosbach.pass.crypto.pin.Pin
@@ -50,7 +53,7 @@ class CardAccess(
     private val cache = CachingPinProvider(pins, settings.value.pinPolicy(), clock = clock) {
         val _ = lockCard()
     }
-    private val observed = ObservedCardConnector(connector, clock, onClosed = ::checkPin)
+    private val observed = ObservedCardConnector(connector, clock, onTap = ::beforeTap, onClosed = ::checkPin)
 
     /** Also guards that [pinCached] follows [cache]: whoever writes it last has read the cache last. */
     private val pinCheck = Any()
@@ -67,6 +70,22 @@ class CardAccess(
     /** Whether the card can be used without asking for the PIN. Updated after each use of the card. */
     val pinCached: StateFlow<Boolean> = cached.asStateFlow()
 
+    /** Whether the user brings the card when it is asked for, see [CardConnector.tap]. */
+    internal val hasTap: Boolean get() = observed.tap != null
+
+    /** That a card is waited for after the PIN, and why the last try didn't do. Null when none is. */
+    val wanted: StateFlow<CardWanted?> get() = session.wanted
+
+    /** Whom the card was waited for last, or null when that was for something else than an entry, such as a sync. */
+    @Volatile
+    internal var wantedFor: PromptSource? = null
+        private set
+
+    private val mutableUses = MutableStateFlow(0)
+
+    /** How many times the user has used the card for an entry, and it worked. Follows once the card is free again. */
+    internal val uses: StateFlow<Int> = mutableUses.asStateFlow()
+
     init {
         scope.launch {
             settings.collectLatest {
@@ -79,6 +98,17 @@ class CardAccess(
         }
     }
 
+    private suspend fun beforeTap() {
+        wantedFor = currentCoroutineContext()[PromptSource]
+        // It got its PIN before that, and would only find out now.
+        if (prompts.isStopped()) session.stopWaiting()
+    }
+
+    /** Ends what waits for a tap, whatever it is for, as if the user had cancelled its PIN prompt. */
+    internal fun stopWaiting() = session.stopWaiting()
+
+    internal fun used() = mutableUses.update { it + 1 }
+
     /**
      * Whether an OpenPGP card is connected. Asks for nothing. Waits while the [session] is in use, also when it is the
      * user who is being waited for.
@@ -87,7 +117,7 @@ class CardAccess(
 
     /**
      * Forgets the PIN. The cached one is wiped before this returns, and one that is being entered or used now won't be
-     * cached. A prompt that is showing stays.
+     * cached. A prompt that is showing stays. What waits for a tap ends without one, since it has the PIN already.
      *
      * The card is locked afterwards, in [scope], once the [session] is free. That is best effort, as there may be no
      * card. The returned job ends when that is over, whether or not the card was locked. Wait for it with a time limit,
@@ -97,14 +127,18 @@ class CardAccess(
     fun clearPin(): Job {
         cache.clear()
         checkPin()
+        session.stopWaiting()
         return lockCard()
     }
 
     /**
-     * Answers a PIN prompt that shows with no. What began before this, and has [begin] in its context, can't ask for
-     * the PIN any more. To forget one, too, call [clearPin] after this.
+     * Answers a PIN prompt that shows with no, and ends what waits for a tap. What began before this, and has
+     * [begin] in its context, can't ask for either any more. To forget one, too, call [clearPin] after this.
      */
-    fun stopAsking() = prompts.stop()
+    fun stopAsking() {
+        prompts.stop()
+        session.stopWaiting()
+    }
 
     /** For the coroutine context of something that begins now, and may ask for the PIN, see [stopAsking]. */
     internal fun begin(): CoroutineContext = prompts.begin()
@@ -117,6 +151,7 @@ class CardAccess(
     fun clearPinAtEnd(): Job {
         cache.clear()
         checkPin()
+        session.stopWaiting()
         return scope.launch {
             // One that is going on may be about to unlock it.
             session.awaitFree()

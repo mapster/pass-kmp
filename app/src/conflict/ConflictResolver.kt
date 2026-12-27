@@ -94,7 +94,7 @@ class ConflictResolver(
     init {
         follow()
         scope.launch {
-            merge(card.prompt, copier.waitingFor, card.busySince, card.pinCached).collect { update() }
+            merge(card.prompt, card.wanted, copier.waitingFor, card.busySince, card.pinCached).collect { update() }
         }
         val found = store.sync?.state?.map { it.conflicts }?.distinctUntilChanged()
         if (found != null) scope.launch { found.collect { follow() } }
@@ -168,11 +168,12 @@ class ConflictResolver(
 
     /**
      * Decrypts the entries that [side] has in [conflict], and shows them in place of what was shown. It waits for the
-     * card, and asks for the PIN, as unlocking an entry does. While something else asks for the PIN, it does nothing.
+     * card, and asks for the PIN, as unlocking an entry does. While something else asks for the PIN or the
+     * card, it does nothing.
      */
     fun show(conflict: Conflict, side: ConflictSide): Unit = synchronized(lock) {
         val current = find(conflict) ?: return
-        if (tasks.promptElsewhere() != null || current.encryptedIn(side).isEmpty()) return
+        if (tasks.isAskedElsewhere || current.encryptedIn(side).isEmpty()) return
         hide()
         val task = Showing(current, side)
         running = task

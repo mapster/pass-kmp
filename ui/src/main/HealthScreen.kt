@@ -40,6 +40,7 @@ import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
 import no.rosbach.pass.app.text.question
 import no.rosbach.pass.app.text.renewHint
+import no.rosbach.pass.app.text.tapMessage
 import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.IntegrityScan
 import no.rosbach.pass.ui.components.Buttons
@@ -47,6 +48,7 @@ import no.rosbach.pass.ui.components.CardHint
 import no.rosbach.pass.ui.components.CardWorking
 import no.rosbach.pass.ui.components.ErrorText
 import no.rosbach.pass.ui.components.ExactlyText
+import no.rosbach.pass.ui.components.Hint
 import no.rosbach.pass.ui.components.NoteText
 import no.rosbach.pass.ui.components.PinGuard
 import no.rosbach.pass.ui.components.PlainText
@@ -218,6 +220,7 @@ private fun RepairedEntry(repair: Repair, state: HealthState, health: StoreHealt
         RepairPhase.Saving -> Status("Saving…")
         RepairPhase.Closed -> when (val opening = state.phase) {
             is QuickPhase.WaitingForCard -> Opening(health) { CardHint(opening.reason) }
+            is QuickPhase.Tap -> Opening(health) { Hint(tapMessage(opening.lastProblem)) }
             is QuickPhase.Working -> Opening(health) { CardWorking(opening.since) }
             is QuickPhase.Pin, is QuickPhase.Failed, QuickPhase.Searching -> {
                 if (opening is QuickPhase.Failed) ErrorText(opening.error.message())

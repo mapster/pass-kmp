@@ -15,6 +15,7 @@ import no.rosbach.pass.core.errors.PinBlocked
 import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.errors.PinTooLong
 import no.rosbach.pass.core.errors.WrongPin
+import no.rosbach.pass.crypto.CardWanted
 import no.rosbach.pass.crypto.pin.PinPurpose
 import no.rosbach.pass.crypto.pin.PinRequest
 
@@ -41,6 +42,9 @@ internal interface EntryTask {
  * One that has failed never starts again without the user, who may have copied something else since. It no longer asks
  * for another PIN then, and only the error is left.
  *
+ * When the user brings the card when it is asked for, the PIN always comes first, and is kept until the card has done
+ * what it should. [phase] then says that the card is waited for, also when that is for something else in the app.
+ *
  * The tasks run in [scope]. Everything else here is only called while holding [lock]. [onChange] is called with it held
  * when [phase] may have changed, and must call [followCard] before it reads that. Call it, too, when something changes
  * in [card] or [copier].
@@ -55,6 +59,9 @@ internal class EntryTasks(
     /** One that was replaced in [running] changes nothing any more. */
     private class Running(val task: EntryTask) {
         lateinit var job: Job
+
+        /** What it runs in the context of, which tells whether it is this that waits for a tap. */
+        lateinit var source: PromptSource
 
         /** What its PIN comes from, or null while none is needed. */
         var prompt: PinPrompt? = null
@@ -80,12 +87,14 @@ internal class EntryTasks(
             val asked = running?.prompt?.takeUnless { it.isAnswered }
             val failure = failure
             val elsewhere = promptElsewhere()
+            val wanted = wantedCard()
             return when {
                 // Before one from elsewhere, so that the field isn't replaced under the user's fingers.
                 asked != null -> QuickPhase.Pin(asked, running.task.entry)
                 failure?.retry?.isAnswered == false ->
                     QuickPhase.Pin(failure.retry, failure.task.entry, failure.error)
                 elsewhere != null -> QuickPhase.Pin(elsewhere, elsewhere.entry)
+                wanted != null -> QuickPhase.Tap(card.wantedFor?.findEntry?.invoke(), wanted.lastProblem)
                 running != null -> copier.waitingFor.value?.let(QuickPhase::WaitingForCard)
                     ?: QuickPhase.Working(card.busySince.value)
                 failure != null -> QuickPhase.Failed(failure.error)
@@ -96,6 +105,19 @@ internal class EntryTasks(
     /** A prompt that something else in the app waits for, such as a sync. */
     fun promptElsewhere(): PinPrompt? =
         card.prompt.value?.takeUnless { it.isAnswered || it === running?.prompt }
+
+    /** What waits for a tap, here or elsewhere, unless that is a task that was stopped and is about to end. */
+    private fun wantedCard(): CardWanted? = card.wanted.value?.takeUnless { card.wantedFor?.isOver == true }
+
+    /** Whether something else in the app waits for a tap. */
+    private fun isTapElsewhere(): Boolean {
+        if (wantedCard() == null) return false
+        val own = running?.source
+        return own == null || card.wantedFor !== own
+    }
+
+    /** Whether something else in the app waits for the user, for the PIN or a tap. That shows, so nothing can start. */
+    val isAskedElsewhere: Boolean get() = promptElsewhere() != null || isTapElsewhere()
 
     fun isRunning(task: EntryTask): Boolean = running?.task === task
 
@@ -108,8 +130,8 @@ internal class EntryTasks(
     private fun start(task: EntryTask, prompt: PinPrompt?) {
         val run = Running(task)
         run.prompt = prompt
-        val source = PromptSource { request -> promptFor(run, request) }
-        run.job = scope.launch(source, CoroutineStart.LAZY) { run(run) }
+        run.source = PromptSource(task::entry) { request -> promptFor(run, request) }
+        run.job = scope.launch(run.source, CoroutineStart.LAZY) { run(run) }
         running = run
         failure = null
         onChange()
@@ -128,6 +150,7 @@ internal class EntryTasks(
             if (error != null) failed(run.task, error) else onChange()
             if (outcome is Outcome.Ok) run.task.onSuccess()
         }
+        if (outcome is Outcome.Ok) card.used()
     }
 
     /** Shows that [task] failed. */
@@ -199,6 +222,7 @@ internal class EntryTasks(
     fun stop() {
         val stopped = running ?: return
         running = null
+        stopped.source.isOver = true
         stopped.prompt?.discard()
         stopped.job.cancel()
         onChange()
@@ -214,15 +238,18 @@ internal class EntryTasks(
 
     /**
      * Stops what is going on and returns true, or returns false when there is nothing to stop. That is a PIN prompt,
-     * whoever it is for, a task, or an error that is showing. [shown] is the [phase] that the user sees.
+     * whoever it is for, something that waits for a tap, a task, or an error that is showing. [shown] is the [phase]
+     * that the user sees.
      */
     fun back(shown: QuickPhase): Boolean {
         val elsewhere = promptElsewhere()
-        if (elsewhere == null && running == null && failure == null) return false
+        val isTapElsewhere = isTapElsewhere()
+        if (elsewhere == null && !isTapElsewhere && running == null && failure == null) return false
         stop()
         forgetFailure()
         // Only when it is the one that shows, and not behind a prompt of ours.
         if ((shown as? QuickPhase.Pin)?.prompt === elsewhere) elsewhere?.cancel()
+        if (shown is QuickPhase.Tap && isTapElsewhere) card.stopWaiting()
         onChange()
         return true
     }

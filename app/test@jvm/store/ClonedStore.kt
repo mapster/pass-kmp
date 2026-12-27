@@ -12,6 +12,7 @@ import kotlinx.coroutines.withTimeout
 import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.cardsim.ManualTap
 import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKey
@@ -57,16 +58,17 @@ class SettableClock : Clock {
 
 /**
  * A clone of a store with encrypted entries, from a real SSH server, for the tests of what changes it. The PIN is
- * remembered from the start, and entered whenever it is asked for, which [prompts] counts.
+ * remembered from the start, and entered whenever it is asked for, which [prompts] counts. With a [phone], the card is
+ * held to that at first, and [reader] isn't used.
  */
-class ClonedStore(private val directory: Path) : AutoCloseable {
+class ClonedStore(private val directory: Path, private val phone: ManualTap? = null) : AutoCloseable {
     val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     val clock = SettableClock()
     val paths = AppPaths(directory)
     val settings = SettingsFile.open(paths).throwIfError()
     private val knownHosts = KnownHosts(paths.knownHosts)
     val reader = SimCardConnector(SoftwareOpenPgpCard(testKey))
-    val card = CardAccess(reader, settings.current, scope, clock)
+    val card = CardAccess(phone ?: reader, settings.current, scope, clock)
     val prompts = AtomicInteger()
 
     /** Whether the PIN is entered whenever it is asked for. */
@@ -95,6 +97,7 @@ class ClonedStore(private val directory: Path) : AutoCloseable {
 
     /** Clones a store with [entries], for [recipients], who are trusted, and opens it. */
     suspend fun start(vararg entries: Pair<String, String>, recipients: List<TestKey> = listOf(testKey)) {
+        phone?.hold(checkNotNull(reader.card))
         val identity = CardSshIdentity.read(card.session).throwIfError()
         settings.update { settings ->
             settings.copy(cardIdentity = identity.toLine(), trustedKeys = recipients.map { it.recipient }.toSet())

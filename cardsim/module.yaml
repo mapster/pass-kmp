@@ -6,6 +6,7 @@ dependencies:
   - //crypto
   - $libs.bouncycastle.pgp
   - $libs.bouncycastle.prov
+  - $libs.kotlinx.coroutines.core
 
 settings:
   android:

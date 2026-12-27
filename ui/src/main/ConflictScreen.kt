@@ -46,6 +46,7 @@ import no.rosbach.pass.app.text.message
 import no.rosbach.pass.app.text.notShownMessage
 import no.rosbach.pass.app.text.renamedNote
 import no.rosbach.pass.app.text.renamedWarning
+import no.rosbach.pass.app.text.tapMessage
 import no.rosbach.pass.app.text.title
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.StoreIoFailure
@@ -54,6 +55,7 @@ import no.rosbach.pass.ui.components.CardHint
 import no.rosbach.pass.ui.components.CardWorking
 import no.rosbach.pass.ui.components.ErrorText
 import no.rosbach.pass.ui.components.ExactlyText
+import no.rosbach.pass.ui.components.Hint
 import no.rosbach.pass.ui.components.NoteText
 import no.rosbach.pass.ui.components.PinGuard
 import no.rosbach.pass.ui.components.RestingPlace
@@ -144,6 +146,7 @@ private fun ConflictChoice(
         shown != null && shown.conflict == conflict -> Version(shown, resolver)
         state.working == conflict -> when (val phase = state.phase) {
             is QuickPhase.WaitingForCard -> Going(resolver) { CardHint(phase.reason) }
+            is QuickPhase.Tap -> Going(resolver) { Hint(tapMessage(phase.lastProblem)) }
             is QuickPhase.Working -> Going(resolver) { CardWorking(phase.since) }
             is QuickPhase.Failed -> ErrorText(phase.error.message())
             is QuickPhase.Pin, QuickPhase.Searching -> {}

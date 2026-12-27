@@ -5,6 +5,7 @@ import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.map
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.card.CardConnector
+import no.rosbach.pass.crypto.card.CardTap
 import no.rosbach.pass.crypto.card.CardTransport
 import no.rosbach.pass.crypto.card.OpenPgpCard
 
@@ -19,6 +20,8 @@ class SerialGuard(
     private val serial: String,
     private val refuse: () -> Nothing,
 ) : CardConnector {
+    override val tap: CardTap? get() = connector.tap
+
     override fun open(): Outcome<CardTransport, CardUnavailable> = connector.open().map { transport ->
         var accepted = false
         try {

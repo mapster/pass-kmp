@@ -43,9 +43,9 @@ data class CardSshIdentity(val fingerprint: Fingerprint, val publicKey: SshPubli
             return CardSshIdentity(Fingerprint(fingerprint), publicKey)
         }
 
-        /** Reads the identity from the card, which needs no PIN. */
-        suspend fun read(session: CardSession): Outcome<CardSshIdentity, SshIdentityError> =
-            session.withCard(::readFrom).ifError { return it.err() }
+        /** Reads the identity from the card, which needs no PIN. For [awaitTap], see [CardSession.withCard]. */
+        suspend fun read(session: CardSession, awaitTap: Boolean = false): Outcome<CardSshIdentity, SshIdentityError> =
+            session.withCard(awaitTap, ::readFrom).ifError { return it.err() }
 
         private fun readFrom(card: OpenPgpCard, info: CardInfo): Outcome<CardSshIdentity, SshIdentityError> {
             val fingerprint = info.authenticationFingerprint ?: return NoAuthenticationKey.err()

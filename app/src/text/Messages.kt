@@ -18,6 +18,7 @@ import no.rosbach.pass.core.errors.CardFailure
 import no.rosbach.pass.core.errors.CardIoError
 import no.rosbach.pass.core.errors.CardStatusError
 import no.rosbach.pass.core.errors.CardUnavailable
+import no.rosbach.pass.core.errors.CardUnavailableReason
 import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.core.errors.CloneError
 import no.rosbach.pass.core.errors.CloneTargetNotEmpty
@@ -210,6 +211,19 @@ fun CardIoError.message(): String = when (this) {
         "The YubiKey refused the request (status ${"%04X".format(statusWord)}). Connect it again, or use another."
     is MalformedCardData -> "The YubiKey gave an answer that can't be understood. Connect it again, or use another."
 }
+
+/** For a phone that waits for the card. [lastProblem] is why the last try didn't do, or null when there was none. */
+fun tapMessage(lastProblem: CardIoError?): String = when ((lastProblem as? CardUnavailable)?.reason) {
+    CardUnavailableReason.REMOVED -> "The YubiKey was gone too soon. Hold it a little longer."
+    CardUnavailableReason.NOT_OPENPGP -> "That isn't a YubiKey with your keys. Try the right one."
+    // The others end the request, and are told as its error.
+    null, CardUnavailableReason.NO_CARD, CardUnavailableReason.NO_READER, CardUnavailableReason.NO_SERVICE,
+    CardUnavailableReason.HELD_BY_OTHER_PROCESS,
+    -> "Hold your YubiKey to the back of the phone, or plug it in."
+}
+
+/** For a phone, while the card works. */
+const val READING_CARD: String = "Reading the YubiKey. Keep it there."
 
 fun SshIdentityError.message(): String = when (this) {
     is CardIoError -> message()

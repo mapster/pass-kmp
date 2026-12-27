@@ -97,6 +97,22 @@ class MessagesTest {
         errors(text).filterIsInstance<ImportKeyError>().map { it.message() }
 
     @Test
+    fun `a phone asks for the tap, and says why the last one didn't do`() {
+        val hold = "Hold your YubiKey to the back of the phone, or plug it in."
+        assertEquals(hold, tapMessage(null))
+        assertEquals(hold, tapMessage(CardUnavailable(CardUnavailableReason.NO_CARD)))
+        assertEquals(
+            "The YubiKey was gone too soon. Hold it a little longer.",
+            tapMessage(CardUnavailable(CardUnavailableReason.REMOVED)),
+        )
+        assertEquals(
+            "That isn't a YubiKey with your keys. Try the right one.",
+            tapMessage(CardUnavailable(CardUnavailableReason.NOT_OPENPGP)),
+        )
+        assertEquals("Reading the YubiKey. Keep it there.", READING_CARD)
+    }
+
+    @Test
     fun `a failed import is about the file that was chosen, and not about the store`() {
         val errors: List<ImportKeyError> =
             listOf(AppFileUnusable("/tmp/key.asc", "it has a secret key"), RecipientNotFound("a@example.invalid"))

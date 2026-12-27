@@ -92,7 +92,8 @@ class StoreSync(
      * but not after an attempt that failed or ended in a conflict, or it would do so again each time.
      *
      * Does nothing while another sync runs. When the PIN expires before the server wants it, this ends without a trace,
-     * and the next call tries again. Any other error is in the state, as for a sync that the user asked for.
+     * and the next call tries again. So it does when the card is gone by then, if the user brings that when it is asked
+     * for, as this never asks. Any other error is in the state, as for a sync that the user asked for.
      *
      * Whether or not it syncs, this first tries again to finish what was interrupted, which needs neither card nor PIN.
      * Afterwards this also tidies the clone, which [now] and the others leave to it, since someone waits for them.
@@ -250,9 +251,9 @@ class StoreSync(
     }
 
     /**
-     * Uses the authentication key of the connected card from now on, and syncs. When there is no card, or it has no key
-     * that can be used, nothing changes. When it is the sync that fails, the card stays chosen, also if the server
-     * doesn't accept it: the user may have to add its key there first.
+     * Uses the authentication key of the connected card from now on, or of the one that the user brings, and syncs.
+     * When there is no card, or it has no key that can be used, nothing changes. When it is the sync that fails, the
+     * card stays chosen, also if the server doesn't accept it: the user may have to add its key there first.
      *
      * When it is another card than before, the cached PIN is forgotten, and the sync asks for one. The new card would
      * count the old card's PIN as a failed attempt.
@@ -261,7 +262,7 @@ class StoreSync(
         val sync = syncable().ifError { return it.err() }
         val begun = begun()
         return syncing.withLock {
-            val identity = CardSshIdentity.read(card.session).ifError { return it.err() }
+            val identity = CardSshIdentity.read(card.session, awaitTap = true).ifError { return it.err() }
             withContext(Dispatchers.IO) { chooseCard(identity, settings, card) }.ifError { return it.err() }
             sync(begun) { sync.sync() }
         }

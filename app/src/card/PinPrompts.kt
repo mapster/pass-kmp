@@ -74,8 +74,16 @@ class PinPrompt internal constructor(
 /**
  * In the coroutine context of a use of the card, this gives the prompt for its PIN. The prompt may have been shown, and
  * even answered, before the card is ready. Any other use of the card has another context, so it can't get that PIN.
+ * [findEntry] gives the entry that the use is for, as for a [PinPrompt].
  */
-internal class PromptSource(val prompt: (PinRequest) -> PinPrompt) : AbstractCoroutineContextElement(PromptSource) {
+internal class PromptSource(
+    val findEntry: () -> EntryName? = { null },
+    val prompt: (PinRequest) -> PinPrompt,
+) : AbstractCoroutineContextElement(PromptSource) {
+    /** Set when nobody wants the use any more. It can take a moment to end. */
+    @Volatile
+    var isOver: Boolean = false
+
     companion object : CoroutineContext.Key<PromptSource>
 }
 
@@ -109,6 +117,12 @@ class PinPrompts : PinProvider {
             prompt.value
         }
         shown?.cancel()
+    }
+
+    /** Whether [stop] was called since the caller began. False when it isn't known when that was. */
+    internal suspend fun isStopped(): Boolean {
+        val begun = currentCoroutineContext()[BegunAt] ?: return false
+        return synchronized(lock) { begun.stops != stops }
     }
 
     override suspend fun requestPin(request: PinRequest): Pin? {

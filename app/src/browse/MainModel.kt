@@ -146,6 +146,11 @@ class MainModel(
             // It is outdated when there is another sync, such as one in the background.
             syncState?.map { it.running }?.distinctUntilChanged()?.collect { if (it) mutableSyncError.value = null }
         }
+        if (card.hasTap) {
+            // The key is at the phone now, and may be gone when the next sync is due. With a reader, it stays there.
+            val before = card.uses.value
+            scope.launch { card.uses.collect { if (it != before) sync.inBackground() } }
+        }
         scope.launch {
             editor.state.map { it?.draftNumber }.distinctUntilChanged().collect {
                 synchronized(draftErrors) {

@@ -88,7 +88,7 @@ class QuickSearch(
 
     init {
         scope.launch {
-            merge(card.prompt, copier.waitingFor, card.busySince, card.pinCached, store.keyWarnings)
+            merge(card.prompt, card.wanted, copier.waitingFor, card.busySince, card.pinCached, store.keyWarnings)
                 .collect { change { it } }
         }
         scope.launch {
@@ -174,7 +174,7 @@ class QuickSearch(
     }
 
     /** Whether the user can choose from the list, or sees an error in its place. */
-    private fun isListShowing() = copies.isIdle && copies.promptElsewhere() == null
+    private fun isListShowing() = copies.isIdle && !copies.isAskedElsewhere
 
     /**
      * Copies [field] of the selected entry, also when a sync has just deleted that, which is an error then. While the
@@ -368,6 +368,12 @@ sealed interface QuickPhase {
      * is for something else in the app, which is a sync.
      */
     data class Pin(val prompt: PinPrompt, val entry: EntryName? = null, val error: CopyError? = null) : QuickPhase
+
+    /**
+     * The PIN is known, and the user is to bring the card, which only a phone asks for. [lastProblem] is why the last
+     * try didn't do, or null when there was none. [entry] is as in [Pin].
+     */
+    data class Tap(val entry: EntryName?, val lastProblem: CardIoError?) : QuickPhase
 
     /** [since] is when the card was last connected to, or null when it isn't in use now. */
     data class Working(val since: Instant?) : QuickPhase

@@ -7,6 +7,7 @@ import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.map
 import no.rosbach.pass.crypto.card.CardConnector
+import no.rosbach.pass.crypto.card.CardTap
 import no.rosbach.pass.crypto.card.CardTransport
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Clock
@@ -14,17 +15,30 @@ import kotlin.time.Instant
 
 /**
  * Opens cards with [delegate] and tells when one is in use. Connections must come one at a time, as they do from a
- * `CardSession`. [onClosed] is called after each connection is closed, on the thread that closed it.
+ * `CardSession`. [onClosed] is called after each connection is closed, on the thread that closed it. [onTap] is called
+ * before each wait for a tap, in the coroutine that waits.
  */
 class ObservedCardConnector(
     private val delegate: CardConnector,
     private val clock: Clock,
+    private val onTap: suspend () -> Unit = {},
     private val onClosed: () -> Unit = {},
 ) : CardConnector {
     private val since = MutableStateFlow<Instant?>(null)
 
     /** When the open connection was made, or null when there is none. */
     val busySince: StateFlow<Instant?> = since.asStateFlow()
+
+    override val tap: CardTap?
+        get() {
+            val tap = delegate.tap ?: return null
+            return object : CardTap {
+                override suspend fun await() {
+                    onTap()
+                    tap.await()
+                }
+            }
+        }
 
     override fun open(): Outcome<CardTransport, CardUnavailable> = delegate.open().map { transport ->
         since.value = clock.now()

@@ -65,6 +65,7 @@ import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.mayBeOldMessage
 import no.rosbach.pass.app.text.message
+import no.rosbach.pass.app.text.tapMessage
 import no.rosbach.pass.core.errors.CopyError
 import no.rosbach.pass.core.errors.FieldMissing
 import no.rosbach.pass.core.errors.OpenError
@@ -158,6 +159,7 @@ fun QuickPopup(model: QuickSearch, onClose: () -> Unit, focus: FocusRequester) {
                             phase.entry?.let { PinSubject(it.path.forDisplay()) }
                         }
                     }
+                    is QuickPhase.Tap -> Hint(tapMessage(phase.lastProblem))
                     is QuickPhase.Working -> CardWorking(phase.since)
                     is QuickPhase.Failed -> CopyFailed(phase.error)
                 }
