@@ -97,6 +97,10 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
   the app was installed, in a process of its own. It finds things by the texts that the user sees. One that ends the
   app needs `isOutside`, and finds nothing of the app in its memory. So does one about the app in the background, as
   Android never takes the process of a self-test for that.
+- What a phone does otherwise than a computer is in `LocalDevice` of `ui`: the PIN pad, the request for the key, going
+  back, and one thing at a time below 720 dp. The desktop has the wide layout at every width. Test a changed screen with
+  `runPhoneTest` and `assertReachable`, also with large letters.
+- `rememberSaveable` is written to the disk by Android: nothing secret in it, nor the name of an entry.
 - The simulated key of `androidTestApp` isn't at the phone until something holds it there. A self-test does so with
   `tapKey(…)`, which waits until the app asks for it, and `move(…)`, which can also take it away too soon.
 - Self-tests share one git server, so one that pushes must change an entry that no other reads. Android's clipboard
