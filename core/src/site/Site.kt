@@ -14,7 +14,9 @@ import java.text.Normalizer
  * part was meant, and never decodes anything, as another program could do that differently. Also no host are:
  *
  * - an IPv4 address in another notation than `192.0.2.1`, such as `127.1` or `0x7f.0.0.1`, and any IPv6 address;
- * - a name with letters that stand for others, such as full-width ones, or that aren't visible. Case is the exception;
+ * - a name with letters that stand for others, such as full-width ones. Case is the exception;
+ * - a name with what Unicode has for formatting, such as a zero-width joiner or a soft hyphen. Other marks that can't
+ *   be seen, such as a variation selector, make it another host;
  * - an `xn--` label that isn't what its letters give, such as one that has only ASCII in it.
  *
  * So nothing is found for a few hosts that do exist, but never something for the wrong one. A letter that only looks

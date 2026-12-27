@@ -129,7 +129,7 @@ class PublicSuffixesTest {
         for (host in listOf("com", "example.com", "a.b.test.ck", "www.ck", "alice.github.io", "食狮.中国")) {
             assertTrue(ALL.isListed(host), host)
         }
-        for (host in listOf("nas.lan", "a.example.example", "localhost", "192.0.2.1", "example.com:443", "")) {
+        for (host in listOf("nas.lan", "a.example.example", "localhost", "192.0.2.1", "example.com:443", "", "ck")) {
             assertFalse(ALL.isListed(host), host)
         }
     }

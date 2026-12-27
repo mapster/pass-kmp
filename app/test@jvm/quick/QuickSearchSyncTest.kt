@@ -19,6 +19,7 @@ import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.EntryField
 import no.rosbach.pass.app.copy.FakeClipboard
 import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.fill.Associations
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
 import no.rosbach.pass.cardsim.SimCardConnector
@@ -101,7 +102,8 @@ class QuickSearchSyncTest {
         val store = StoreSession.open(paths, settings, card, knownHosts).throwIfError().also { open += it }
         val usage = UsageFile(paths)
         val copier = EntryCopier(store, card, SecretClipboard(FakeClipboard(), settings.current, scope), usage, scope)
-        model = QuickSearch(store, StoreSync(store, card, settings, knownHosts), copier, card, usage, settings, scope)
+        val sync = StoreSync(store, card, settings, knownHosts, Associations(paths))
+        model = QuickSearch(store, sync, copier, card, usage, settings, scope)
     }
 
     private fun commit(vararg names: String) {

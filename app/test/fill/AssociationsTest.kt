@@ -204,6 +204,49 @@ class AssociationsTest {
     }
 
     @Test
+    fun `a rename and a deletion while the file can't be read are made after that`() {
+        val before = open()
+        before.add(website, mail)
+        before.add(website, shop)
+        val content = paths.associations.readText()
+        paths.associations.deleteExisting()
+        paths.associations.createDirectories()
+
+        val associations = open()
+        associations.renamed(mail, name("work/mail"))
+        associations.forget(shop)
+        assertNotNull(associations.problem)
+        assertEquals(emptyList(), associations.of(website))
+        assertNotNull(associations.problem)
+
+        paths.associations.deleteExisting()
+        paths.associations.writeText(content)
+        assertEquals(listOf(name("work/mail")), associations.of(website))
+        assertNull(associations.problem)
+        assertEquals(listOf(name("work/mail")), open().of(website))
+        // Only once: another entry can have the old name by now.
+        associations.add(website, shop)
+        assertEquals(listOf(shop, name("work/mail")), associations.of(website))
+    }
+
+    @Test
+    fun `a deletion that can't be written is written later, and is a problem until then`() {
+        val associations = open()
+        associations.add(website, mail)
+        associations.add(website, shop)
+        paths.associations.deleteExisting()
+        paths.associations.createDirectories()
+        associations.forget(mail)
+        assertEquals(listOf(shop), associations.of(website))
+        assertNotNull(associations.problem)
+
+        paths.associations.deleteExisting()
+        assertEquals(listOf(shop), associations.of(website))
+        assertNull(associations.problem)
+        assertEquals(listOf(shop), open().of(website))
+    }
+
+    @Test
     fun `choices made at the same time are all kept`() {
         val associations = open()
 

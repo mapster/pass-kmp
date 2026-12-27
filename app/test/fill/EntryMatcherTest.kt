@@ -16,7 +16,9 @@ import kotlin.test.assertEquals
 
 class EntryMatcherTest {
     private val matcher = EntryMatcher(
-        PublicSuffixes.parse(sequenceOf("com", "org", "io", "uk", "co.uk", "github.io", "bank", "*.ck", "!www.ck")),
+        PublicSuffixes.parse(
+            sequenceOf("com", "org", "io", "uk", "co.uk", "github.io", "bank", "kim", "md", "*.ck", "!www.ck"),
+        ),
     )
     private val browser = AppId("com.example.browser", "a".repeat(64))
     private val app = AppId("com.example.android", "b".repeat(64))
@@ -81,9 +83,45 @@ class EntryMatcherTest {
     }
 
     @Test
-    fun `an entry is only for one site`() {
-        // That of its name, when it is one. The folder is something else then, such as an employer.
-        assertEquals(emptyList(), match(website("example.com"), "example.com/a.github.io", "a/example.com/other.org"))
+    fun `a name in a folder that is a site may be a login there or a site, so both are guesses`() {
+        for (name in listOf("jane.kim", "notes.md", "other.org", "192.0.2.1")) {
+            for (folder in listOf("example.com", "nas.lan", "192.0.2.7")) {
+                val entry = "personal/$folder/$name"
+                for (host in listOf(folder, name)) {
+                    assertEquals(listOf(entry to GUESS), match(website(host), entry), "$entry at $host")
+                    assertEquals(
+                        listOf(entry to REMEMBERED), match(website(host), entry, remembered = names(entry)), entry,
+                    )
+                }
+            }
+        }
+        val printer = "personal/nas.lan/printer.lan"
+        for (host in listOf("nas.lan", "printer.lan")) {
+            assertEquals(listOf(printer to GUESS), match(website(host), printer), host)
+        }
+        // Also for the hosts under both, and the others of their domains.
+        val jane = "personal/www.example.com/jane.kim"
+        for (host in listOf("a.www.example.com", "login.example.com", "www.jane.kim")) {
+            assertEquals(listOf(jane to GUESS), match(website(host), jane), host)
+        }
+    }
+
+    @Test
+    fun `below a folder that looks like a site, no name is certain`() {
+        val names = listOf(
+            "personal/example.com/accounts/jane.kim", "personal/example.com/jane.kim/old",
+            "personal/example.com/a/b/jane.kim", "personal/example.com:8443/jane.kim",
+            "personal/a@example.com/jane.kim",
+        )
+        for (name in names) assertEquals(listOf(name to GUESS), match(website("jane.kim"), name), name)
+        assertEquals(emptyList(), match(website("example.com"), names.first()))
+        // A folder without a dot says nothing.
+        assertEquals(listOf("a/shops/example.com" to SITE), match(website("example.com"), "a/shops/example.com"))
+    }
+
+    @Test
+    fun `a name in the profile is only for its own site`() {
+        assertEquals(emptyList(), match(website("example.com"), "example.com/a.github.io"))
         assertEquals(listOf("example.com/other.org" to SITE), match(website("other.org"), "example.com/other.org"))
         // A login with a dot isn't a site, nor is one that is a top-level domain.
         for (login in listOf("alice.smith", "bank", "alice@example.org", "com")) {
@@ -146,6 +184,20 @@ class EntryMatcherTest {
                 remembered = names("other/thing"),
                 profile = "personal",
             ) { if (it == used || it.leaf == "busy") 2.0 else if (it.path == "work/example.com") 9.0 else 0.0 },
+        )
+    }
+
+    @Test
+    fun `the entry that was chosen last is first, whatever else speaks for the others`() {
+        val chosen = names("work/thing", "a/login.example.com", "personal/www.example.com")
+        assertEquals(
+            chosen.map { it.path to REMEMBERED } + ("personal/example.com" to SITE),
+            match(
+                website("www.example.com"),
+                "personal/example.com", "personal/www.example.com", "a/login.example.com", "work/thing",
+                remembered = chosen,
+                profile = "personal",
+            ) { if (it.path == "a/login.example.com") 0.0 else 5.0 },
         )
     }
 

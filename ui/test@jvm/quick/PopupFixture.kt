@@ -22,6 +22,7 @@ import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.copy.SystemClipboard
+import no.rosbach.pass.app.fill.Associations
 import no.rosbach.pass.app.quick.QuickSearch
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
@@ -139,7 +140,7 @@ internal class PopupFixture(
         val secrets = SecretClipboard(system, settings.current, scope, needsHandOver = needsHandOver)
             .also { clipboardModel = it }
         val copier = EntryCopier(store, card, secrets, usage, scope)
-        val sync = StoreSync(store, card, settings, knownHosts)
+        val sync = StoreSync(store, card, settings, knownHosts, Associations(paths))
         model = QuickSearch(store, sync, copier, card, usage, settings, scope)
         main = MainModel(store, sync, Browser(store, sync, copier, card, scope), copier, settings, card, secrets, scope)
         val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) { model.copied.collect { copied += it.entry.path } }

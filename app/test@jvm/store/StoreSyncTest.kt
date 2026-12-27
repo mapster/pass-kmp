@@ -13,6 +13,7 @@ import kotlinx.coroutines.withTimeout
 import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.fill.Associations
 import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKeys
@@ -158,7 +159,7 @@ class StoreSyncTest {
             .throwIfError().close()
         prepare()
         store = StoreSession.open(paths, settings, card, knownHosts, clock).throwIfError().also { open += it }
-        sync = StoreSync(store, card, settings, knownHosts)
+        sync = StoreSync(store, card, settings, knownHosts, Associations(paths))
         assertTrue(card.pinCached.value)
         prompts.set(0)
         cardUses.set(0)

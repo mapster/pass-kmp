@@ -31,7 +31,10 @@ class PublicSuffixes private constructor(
         return if (labels.size > suffix) labels.takeLast(suffix + 1).joinToString(".") else null
     }
 
-    /** Whether the list says where the public suffix of [host] is. A public suffix itself is listed too. */
+    /**
+     * Whether the list says where the public suffix of [host] is. A public suffix itself is listed too, unless there is
+     * only a wildcard under it: `ck` isn't, with the rule `*.ck`.
+     */
     fun isListed(host: String): Boolean = labelsOf(host)?.let(::listedSuffix) != null
 
     private fun labelsOf(host: String): List<String>? =

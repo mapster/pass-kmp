@@ -13,6 +13,7 @@ import no.rosbach.pass.app.AppPaths
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.UsageFile
 import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.fill.Associations
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.quick.QuickSearch
 import no.rosbach.pass.app.store.StoreSession
@@ -82,7 +83,8 @@ class EntryCopierTapTest {
         val store = StoreSession.open(paths, settings, card, hosts).throwIfError()
         val usage = UsageFile(paths)
         copier = EntryCopier(store, card, SecretClipboard(system, settings.current, scope), usage, scope)
-        search = QuickSearch(store, StoreSync(store, card, settings, hosts), copier, card, usage, settings, scope)
+        val sync = StoreSync(store, card, settings, hosts, Associations(paths))
+        search = QuickSearch(store, sync, copier, card, usage, settings, scope)
     }
 
     @AfterTest

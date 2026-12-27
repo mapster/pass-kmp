@@ -23,6 +23,7 @@ import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.FakeClipboard
 import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.fill.Associations
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.store.KeyWarning
 import no.rosbach.pass.app.store.SettableClock
@@ -135,7 +136,7 @@ class MainModelTest {
         this.store = store
         val clipboard = SecretClipboard(clipboard, settings.current, scope)
         val copier = EntryCopier(store, card, clipboard, UsageFile(paths), scope)
-        val sync = StoreSync(store, card, settings, knownHosts)
+        val sync = StoreSync(store, card, settings, knownHosts, Associations(paths))
         val browser = Browser(store, sync, copier, card, scope)
         model = MainModel(store, sync, browser, copier, settings, card, clipboard, modelScope)
     }

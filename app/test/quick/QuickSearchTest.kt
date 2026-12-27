@@ -25,6 +25,7 @@ import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.EntryField
 import no.rosbach.pass.app.copy.FakeClipboard
 import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.fill.Associations
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
 import no.rosbach.pass.cardsim.SimCardConnector
@@ -162,7 +163,7 @@ class QuickSearchTest {
     private fun newModel(): QuickSearch {
         val clipboard = SecretClipboard(system, settings.current, scope, clock)
         val copier = EntryCopier(store, card, clipboard, usage, scope)
-        val sync = StoreSync(store, card, settings, KnownHosts(paths.knownHosts))
+        val sync = StoreSync(store, card, settings, KnownHosts(paths.knownHosts), Associations(paths))
         return QuickSearch(store, sync, copier, card, usage, settings, scope).also { model ->
             scope.launch {
                 model.copied.collect {

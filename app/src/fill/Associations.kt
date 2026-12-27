@@ -29,7 +29,8 @@ import java.io.IOException
  * - a site that an app claims to show by all three.
  *
  * Losing this only means that the user is asked again. So a damaged file gives nothing, [problem] tells about it, and
- * the next choice starts over. A file that can't be read just now is never replaced.
+ * the next choice starts over. A file that can't be read just now is never replaced. A rename or a deletion that can't
+ * be saved is saved with the next call that can, unless the app ends before that.
  */
 class Associations(paths: AppPaths) {
     private val file = PrivateFile(paths.associations)
@@ -37,7 +38,13 @@ class Associations(paths: AppPaths) {
     /** The latest choice first. Null until the file has been read, which is tried again each time. */
     private var chosen: Map<Asker, List<EntryName>>? = null
 
-    /** What was wrong with the file when it was last used, or null. */
+    /** Renames and deletions that aren't in [chosen] yet, as the file couldn't be read. In the order they were made. */
+    private val waiting = mutableListOf<(List<EntryName>) -> List<EntryName>>()
+
+    /** Whether [chosen] has a rename or a deletion that the file doesn't have. */
+    private var isUnsaved = false
+
+    /** What is wrong with the file, as of the last call here, or null. */
     @Volatile
     var problem: AppFileUnusable? = null
         private set
@@ -65,7 +72,7 @@ class Associations(paths: AppPaths) {
 
     /**
      * [entry] was deleted, or the user doesn't want it to be filled in without a question any more. If that can't be
-     * saved, it is so until the app ends, and [problem] says why.
+     * saved yet, it is so all the same, and [problem] says why until it is saved.
      */
     @Synchronized
     fun forget(entry: EntryName): Unit = change { entries -> entries - entry }
@@ -76,20 +83,32 @@ class Associations(paths: AppPaths) {
         change { entries -> (entries - to).map { if (it == from) to else it } }
 
     private fun change(change: (List<EntryName>) -> List<EntryName>) {
-        // When it can't be read, `problem` says so.
-        val before = load().ifError { return }
-        val after = before.mapValues { [_, entries] -> change(entries) }.filterValues { it.isNotEmpty() }
-        if (after == before) return
-        chosen = after
-        val _ = save(after)
+        waiting += change
+        // When it can't be read, `problem` says so, and the next one that can makes the change.
+        val _ = load()
     }
 
+    /** What is chosen, with all renames and deletions. Tries to save those that aren't yet. */
     private fun load(): Outcome<Map<Asker, List<EntryName>>, AppFileUnusable> {
-        chosen?.let { return it.ok() }
+        val before = chosen ?: read().ifError { return it.err() }
+        val after = waiting.fold(before) { choices, change ->
+            choices.mapValues { [_, entries] -> change(entries) }.filterValues { it.isNotEmpty() }
+        }
+        waiting.clear()
+        chosen = after
+        if (after != before) isUnsaved = true
+        if (isUnsaved) {
+            // When it can't be saved, `problem` says so.
+            val _ = save(after)
+        }
+        return after.ok()
+    }
+
+    private fun read(): Outcome<Map<Asker, List<EntryName>>, AppFileUnusable> {
         val content = io { file.read() }.ifError { return it.err() }
         val parsed = if (content == null) emptyMap() else parse(content)
         problem = if (parsed == null) unusable("not valid choices") else null
-        return parsed.orEmpty().also { chosen = it }.ok()
+        return parsed.orEmpty().ok()
     }
 
     private fun save(choices: Map<Asker, List<EntryName>>): Outcome<Unit, AppFileUnusable> {
@@ -98,6 +117,7 @@ class Associations(paths: AppPaths) {
         }
         io { file.write(JSON.encodeToString(stored).encodeToByteArray()) }.ifError { return it.err() }
         problem = null
+        isUnsaved = false
         return Unit.ok()
     }
 

@@ -24,6 +24,7 @@ import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.copy.SystemClipboard
+import no.rosbach.pass.app.fill.Associations
 import no.rosbach.pass.app.quick.QuickSearch
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
@@ -118,7 +119,7 @@ internal class EditFixture(
 
     private suspend fun open() {
         store = StoreSession.open(paths, settings, card, knownHosts).throwIfError()
-        sync = StoreSync(store, card, settings, knownHosts)
+        sync = StoreSync(store, card, settings, knownHosts, Associations(paths))
         val system = object : SystemClipboard {
             override fun put(text: CharArray, secret: Boolean) = Unit.ok().also { clipboard = text.concatToString() }
             override fun clearOwn() = Unit.ok().also { clipboard = null }

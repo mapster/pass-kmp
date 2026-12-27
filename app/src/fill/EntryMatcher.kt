@@ -39,15 +39,20 @@ class FillMatch(val entry: EntryName, val why: Why) {
 /**
  * Finds the entries for a site or an app, by nothing but their names. It never opens one, as that needs the key.
  *
- * An entry is for **one** host: that of its own name, or else that of the folder it is in, as in
- * `personal/example.com/alice`. The name goes first when both are hosts, so `example.com/github.com` isn't offered at
- * `example.com`. A name only counts as a host by itself when [suffixes] knows its end, or it is an address. So
- * `alice.smith` and `bank` in the folder `example.com` are logins there.
+ * An entry is for the host that it is named after, or else for that of the folder it is in, as in
+ * `personal/example.com/alice`. Many last names and file endings are top-level domains, so nobody can tell whether
+ * `jane.kim` or `notes.md` in the folder `example.com` is a login there or a site. Such an entry may be for either, and
+ * is a [guess][FillMatch.Why.GUESS] for both. Below a folder that looks like a site, no other name is certain either.
+ *
+ * It is a login there for certain when it has no dot, as `bank`, or when [suffixes] knows the end of the folder and not
+ * that of the name, as `alice.smith`. The folder at the top is a profile: `example.com/github.com` is only for
+ * `github.com`, and `example.com/wifi` is no more than a guess for `example.com`.
  */
 class EntryMatcher(private val suffixes: PublicSuffixes) {
     /**
-     * Those of [names] that are for [target], best first: the [remembered] ones, then those in [activeProfile], then
-     * those for exactly the same host, then by [Why][FillMatch.Why], then by [score], the highest first.
+     * Those of [names] that are for [target], best first: the [remembered] ones in their order, then those in
+     * [activeProfile], then those for exactly the same host, then by [Why][FillMatch.Why], and only then by [score],
+     * the highest first. So how much an entry is used never puts it before one that fits better.
      *
      * [remembered] must be what [Associations.of] gives for the same [target]. Those that aren't in [names] are gone,
      * and left out. A [FillTarget.Website] is believed, so make one only for a browser in [Browsers]. For the other
@@ -65,15 +70,16 @@ class EntryMatcher(private val suffixes: PublicSuffixes) {
             is FillTarget.Claimed -> Wanted(target.host, registrable(target.host), isCertain = false)
             is FillTarget.App -> Wanted(host = null, domainOf(target.id), isCertain = false)
         }
-        val chosen = remembered.toSet()
+        val chosen = remembered.distinct().withIndex().associate { [i, name] -> name to i }
         return names.mapNotNull { name ->
-            val site = siteOf(name)
-            val why = if (name in chosen) FillMatch.Why.REMEMBERED else site?.let { why(it, wanted) }
+            val sites = sitesOf(name)
+            val why = if (name in chosen) FillMatch.Why.REMEMBERED else sites.mapNotNull { why(it, wanted) }.minOrNull()
             if (why == null) return@mapNotNull null
             Candidate(
                 FillMatch(name, why),
+                position = chosen[name] ?: Int.MAX_VALUE,
                 isInProfile = activeProfile != null && name.profile == activeProfile,
-                isExact = site != null && site.host == wanted.host,
+                isExact = sites.any { it.host == wanted.host },
                 score(name),
             )
         }.sortedWith(BEST_FIRST).map { it.match }
@@ -85,7 +91,14 @@ class EntryMatcher(private val suffixes: PublicSuffixes) {
     /** The host that an entry is named after. It isn't certain when the name may be meant otherwise. */
     private class EntrySite(val host: String, val isCertain: Boolean)
 
-    private class Candidate(val match: FillMatch, val isInProfile: Boolean, val isExact: Boolean, val score: Double)
+    /** With its [position] among the remembered ones, or the highest number. */
+    private class Candidate(
+        val match: FillMatch,
+        val position: Int,
+        val isInProfile: Boolean,
+        val isExact: Boolean,
+        val score: Double,
+    )
 
     private fun why(site: EntrySite, wanted: Wanted): FillMatch.Why? {
         val why = when {
@@ -97,21 +110,28 @@ class EntryMatcher(private val suffixes: PublicSuffixes) {
         return if (site.isCertain && wanted.isCertain) why else FillMatch.Why.GUESS
     }
 
-    private fun siteOf(name: EntryName): EntrySite? {
+    /** The hosts that [name] may be for. A certain one is the only one. */
+    private fun sitesOf(name: EntryName): List<EntrySite> {
         val segments = name.segments
         val own = normalizedHost(segments.last())
         val folder = segments.getOrNull(segments.size - 2)?.let(::normalizedHost)
-        // The folder at the top is a profile, which may be named after an employer or a family.
-        val isFolderCertain = segments.size > 2
+        // Without the profile, which may be named after an employer or a family, and says nothing about its entries.
+        val folders = segments.drop(1).dropLast(1)
+        // Below what looks like a site, any name may be a login or a file, as `jane.kim` and `notes.md`.
+        val isOwnCertain = folders.none { '.' in it }
+        val isFolderCertain = folders.isNotEmpty() && folders.dropLast(1).none { '.' in it }
+
+        val hasOwnDot = own != null && '.' in own
+        val hasFolderDot = folder != null && '.' in folder
         return when {
-            own != null && isSite(own) -> EntrySite(own, isCertain = true)
-            folder != null && isSite(folder) -> EntrySite(folder, isFolderCertain)
-            // Names in a network at home, such as `nas.lan`.
-            own != null && '.' in own -> EntrySite(own, isCertain = true)
-            folder != null && '.' in folder -> EntrySite(folder, isFolderCertain)
+            hasOwnDot && hasFolderDot && isSite(folder) && !isSite(own) -> listOf(EntrySite(folder, isFolderCertain))
+            hasOwnDot && hasFolderDot && folders.isNotEmpty() ->
+                listOf(EntrySite(own, isCertain = false), EntrySite(folder, isCertain = false))
+            hasOwnDot -> listOf(EntrySite(own, isOwnCertain))
+            hasFolderDot -> listOf(EntrySite(folder, isFolderCertain))
             // Any word can be the name of a computer, and in a strange network it is easy to be `wifi` or `bank`.
-            own != null -> EntrySite(own, isCertain = false)
-            else -> null
+            own != null -> listOf(EntrySite(own, isCertain = false))
+            else -> emptyList()
         }
     }
 
@@ -126,7 +146,7 @@ class EntryMatcher(private val suffixes: PublicSuffixes) {
 
     private companion object {
         val BEST_FIRST: Comparator<Candidate> =
-            compareByDescending<Candidate> { it.match.why == FillMatch.Why.REMEMBERED }
+            compareBy<Candidate> { it.position }
                 .thenByDescending { it.isInProfile }
                 .thenByDescending { it.isExact }
                 .thenBy { it.match.why }

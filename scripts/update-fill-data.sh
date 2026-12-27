@@ -144,5 +144,9 @@ def main():
     sys.exit(1 if differs and not write else 0)
 
 
-main()
+try:
+    main()
+except Exception as error:
+    # Not Python's own 1, which would say that there are differences.
+    fail(f"The lists can't be used: {type(error).__name__}: {error}")
 PYTHON

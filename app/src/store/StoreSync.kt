@@ -65,7 +65,7 @@ class StoreSync(
     private val card: CardAccess,
     private val settings: SettingsFile,
     private val knownHosts: KnownHosts,
-    private val associations: Associations? = null,
+    private val associations: Associations,
 ) {
     private val mutableChangeNote = MutableStateFlow(store.repository?.unfinished?.takeIf { it.isChange }?.why)
 
@@ -180,13 +180,13 @@ class StoreSync(
     /** Renames an entry, as [change]. What was remembered for it follows, also when the files can't yet. */
     internal suspend fun move(from: EntryName, to: EntryName): Outcome<Unit, MoveEntryError> = change { passwords ->
         // Before the entries are listed again, so that nobody finds the new name without what belongs to it.
-        passwords.move(from, to).also { if (it.isRecorded()) associations?.renamed(from, to) }
+        passwords.move(from, to).also { if (it.isRecorded()) associations.renamed(from, to) }
     }
 
     /** Deletes an entry if it is [version], as [change], with what was remembered for it. */
     internal suspend fun delete(name: EntryName, version: EntryVersion): Outcome<Unit, DeleteEntryError> =
         change { passwords ->
-            passwords.delete(name, version).also { if (it.isRecorded()) associations?.forget(name) }
+            passwords.delete(name, version).also { if (it.isRecorded()) associations.forget(name) }
         }
 
     /** Tries again to finish a change or a sync that couldn't be. Does nothing when there is none. */

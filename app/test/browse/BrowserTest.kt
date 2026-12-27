@@ -22,6 +22,7 @@ import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.EntryField
 import no.rosbach.pass.app.copy.FakeClipboard
 import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.fill.Associations
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
@@ -132,7 +133,8 @@ class BrowserTest {
         store = StoreSession.open(paths, settings, card, knownHosts, clock).throwIfError()
         val clipboard = SecretClipboard(system, settings.current, scope, clock)
         val copier = EntryCopier(store, card, clipboard, UsageFile(paths, clock), scope)
-        browser = Browser(store, StoreSync(store, card, settings, knownHosts), copier, card, scope, clock)
+        val sync = StoreSync(store, card, settings, knownHosts, Associations(paths))
+        browser = Browser(store, sync, copier, card, scope, clock)
         settle { state.hits.size == 3 }
     }
 
