@@ -36,7 +36,10 @@ val selfTests: List<SelfTestFunction> = listOf(
         TestPhone::`swiping the notification away forgets the PIN`, isOutside = true, asksForNotifications = true,
     ),
     SelfTestFunction(TestPhone::`the app hears that its notification is blocked`),
-    SelfTestFunction(TestPhone::`a key that expires soon is told about in a notification`),
+    SelfTestFunction(TestPhone::`the settings say when restricted battery use hides the PIN`, isOutside = true),
+    SelfTestFunction(
+        TestPhone::`a key that expires soon is told about once notifications are allowed`, asksForNotifications = true,
+    ),
     SelfTestFunction(TestPhone::`leaving the app locks the entry and turning the phone does not`),
     SelfTestFunction(TestPhone::`a text from elsewhere stays on the clipboard while the app can see it`),
     SelfTestFunction(

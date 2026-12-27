@@ -7,8 +7,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import no.rosbach.pass.app.Deadline
 import no.rosbach.pass.app.Settings
-import no.rosbach.pass.app.delayEvenAsleep
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.ClipboardBusy
@@ -18,6 +18,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlin.time.TimeSource
 
 /** The clipboard of the system. Implemented for each platform. Can be used from several threads. */
 interface SystemClipboard {
@@ -39,8 +40,9 @@ interface SystemClipboard {
  * it was a secret. What another program has copied since is left alone, where the system lets the app see
  * that, see [SystemClipboard.clearOwn]. Can be used from several threads.
  *
- * The time is up when either the clock or the running time of the computer says so. The clock counts the time that the
- * computer slept, and is looked at every second. A clock that is set back doesn't keep the text for longer.
+ * The time is up when either the [clock] or the [timeSource] says so, or the time that the computer has been awake for.
+ * The clock counts the time that the computer slept, and is looked at every second. A clock that is set back doesn't
+ * keep the text for longer: only the time asleep is lost, unless the [timeSource] counts it. See [clearIfDue].
  *
  * The clearing runs in [scope]. When that is cancelled, only [clearNow] and [close] clear.
  *
@@ -53,6 +55,7 @@ class SecretClipboard(
     private val scope: CoroutineScope,
     private val clock: Clock = Clock.System,
     private val needsHandOver: Boolean = false,
+    private val timeSource: TimeSource = TimeSource.Monotonic,
 ) : AutoCloseable {
     private val mutableClearsAt = MutableStateFlow<Instant?>(null)
 
@@ -67,6 +70,9 @@ class SecretClipboard(
     val isHandedOver: StateFlow<Boolean> = mutableIsHandedOver.asStateFlow()
 
     private var timer: Job? = null
+
+    /** That of [timer]. */
+    private var deadline: Deadline? = null
 
     /**
      * Copies [text], which the caller wipes afterwards. The time until it is cleared is read from the settings now, and
@@ -121,18 +127,26 @@ class SecretClipboard(
         stopTimer()
     }
 
+    /** Clears what should have been cleared already, for when the computer wakes up. */
+    @Synchronized
+    fun clearIfDue() {
+        if (deadline?.hasCome() == true) clearNow()
+    }
+
     private fun stopTimer() {
         timer?.cancel()
         timer = null
+        deadline = null
         mutableClearsAt.value = null
     }
 
     private fun clearAfter(time: Duration) {
         timer?.cancel()
-        val end = clock.now() + time
-        mutableClearsAt.value = end
+        val deadline = Deadline(clock, timeSource, time)
+        this.deadline = deadline
+        mutableClearsAt.value = deadline.end
         timer = scope.launch {
-            clock.delayEvenAsleep(time)
+            deadline.await()
             timeIsUp(coroutineContext.job)
         }
     }

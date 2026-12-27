@@ -23,10 +23,12 @@ import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.git.ssh.KnownHosts
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /**
  * The running app. Only one may exist for the same [paths]. It starts in the background, in a child of [scope], and
- * [state] says how that goes. [phone] is null on a computer.
+ * [state] says how that goes. [phone] is null on a computer. The PIN's limit also goes by the
+ * [timeSource], see [CardAccess].
  */
 class PassApp(
     val paths: AppPaths,
@@ -34,6 +36,7 @@ class PassApp(
     scope: CoroutineScope,
     private val clock: Clock = Clock.System,
     phone: PhoneRules? = null,
+    timeSource: TimeSource = TimeSource.Monotonic,
 ) : AutoCloseable {
     private val starting = scope.child()
 
@@ -43,7 +46,7 @@ class PassApp(
     /** The defaults until the settings have been read. */
     private val cardSettings = MutableStateFlow(Settings())
 
-    val card: CardAccess = CardAccess(connector, cardSettings, cardScope, clock, phone)
+    val card: CardAccess = CardAccess(connector, cardSettings, cardScope, clock, phone, timeSource)
 
     @Volatile
     private var settingsFile: SettingsFile? = null

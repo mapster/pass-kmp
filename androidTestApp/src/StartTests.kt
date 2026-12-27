@@ -1,6 +1,7 @@
 package no.rosbach.pass.test
 
 import android.content.ClipboardManager
+import android.os.Process
 import no.rosbach.pass.app.AppPaths
 import kotlin.io.path.createParentDirectories
 import kotlin.io.path.deleteExisting
@@ -134,7 +135,9 @@ fun TestPhone.`a failure is logged without its message`() {
         val _ = run("logcat -c")
         open(FailingActivity.intent(application, kind))
         waitUntil("the failure is logged ($kind)") { "FailingActivity" in failures() }
-        // It may write more until then.
+        // It may write more. After the second failure in a row, Android keeps the process while it asks the user.
+        Thread.sleep(2000)
+        process("${application.packageName}:failing")?.let(Process::killProcess)
         waitUntil("the process has ended") { process("${application.packageName}:failing") == null }
         val log = failures()
         check("IllegalStateException" in log) { "$kind: the log doesn't say what failed:\n$log" }

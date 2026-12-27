@@ -23,6 +23,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlin.time.TestTimeSource
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SecretClipboardTest {
@@ -160,6 +161,40 @@ class SecretClipboardTest {
         pass(1.seconds)
 
         assertNull(system.text)
+    }
+
+    @Test
+    fun `time that only the running time counts clears it too, though the clock was set back`() {
+        val runningTime = TestTimeSource()
+        val clipboard = SecretClipboard(system, settings, scope, clock, timeSource = runningTime)
+        val _ = clipboard.copy("one".toCharArray(), secret = true).throwIfError()
+        clockOffset = -(10.minutes)
+        runningTime += 44.seconds
+        clipboard.clearIfDue()
+        pass(1.seconds)
+        assertEquals("one", system.text)
+
+        runningTime += 1.seconds
+        pass(1.seconds)
+
+        assertNull(system.text)
+        assertNull(clipboard.clearsAt.value)
+    }
+
+    @Test
+    fun `what is overdue is cleared as soon as someone looks, by either time`() {
+        val runningTime = TestTimeSource()
+        val clipboard = SecretClipboard(system, settings, scope, clock, timeSource = runningTime)
+        clipboard.clearIfDue()
+        for (jump in listOf({ clockOffset += 45.seconds }, { runningTime += 45.seconds })) {
+            val _ = clipboard.copy("one".toCharArray(), secret = true).throwIfError()
+            clipboard.clearIfDue()
+            assertEquals("one", system.text)
+            jump()
+            clipboard.clearIfDue()
+            assertNull(system.text)
+            assertNull(clipboard.clearsAt.value)
+        }
     }
 
     @Test

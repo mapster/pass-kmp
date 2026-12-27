@@ -1,19 +1,25 @@
 package no.rosbach.pass.phone
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED
 import android.app.NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.provider.Settings
+import no.rosbach.pass.app.HiddenBy
 import no.rosbach.pass.app.KeepAliveNotice
+import no.rosbach.pass.app.hiddenBy
 import no.rosbach.pass.app.notices.Notice
+import no.rosbach.pass.app.notices.NoticeKind
 
 /**
  * The notifications: the one of [KeepAliveService], and what the app tells by itself. None has a secret or the name of
@@ -21,6 +27,7 @@ import no.rosbach.pass.app.notices.Notice
  */
 internal class PhoneNotices(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
+    private val activities = context.getSystemService(ActivityManager::class.java)
 
     init {
         val keepAlive = NotificationChannel(KEEP_ALIVE, "PIN and passwords", NotificationManager.IMPORTANCE_LOW).apply {
@@ -32,20 +39,39 @@ internal class PhoneNotices(private val context: Context) {
         manager.createNotificationChannels(listOf(keepAlive, store))
     }
 
-    /** Whether the user can see that of [KeepAliveService]. They can block all of ours, or only that. */
-    fun isKeepAliveAllowed(): Boolean {
-        val importance = manager.getNotificationChannel(KEEP_ALIVE)?.importance
+    /** What keeps the user from seeing that of [KeepAliveService], or null when they can. */
+    fun keepAliveHiddenBy(): HiddenBy? = hiddenBy(canShow(KEEP_ALIVE), activities.isBackgroundRestricted)
+
+    /** Whether the user can see what [show] shows. */
+    fun canShowNews(): Boolean = canShow(STORE)
+
+    /** They can block all of ours, or only some. */
+    private fun canShow(channel: String): Boolean {
+        val importance = manager.getNotificationChannel(channel)?.importance
         return manager.areNotificationsEnabled() && importance != NotificationManager.IMPORTANCE_NONE
     }
 
-    /** Opens where the user can allow that. Android hides a single kind among others, so its own page is opened. */
-    fun openSettings() {
+    /** Opens where the user can change that, or the settings of the phone when it has no such place. */
+    fun openSettings(by: HiddenBy) {
+        val intent = when (by) {
+            HiddenBy.NOTIFICATIONS -> notificationSettings()
+            HiddenBy.BATTERY -> Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null),
+            )
+        }
+        try {
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: ActivityNotFoundException) {
+            context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    /** Android hides a single kind among others, so its own page is opened. */
+    private fun notificationSettings(): Intent {
         val intent =
             if (!manager.areNotificationsEnabled()) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
             else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, KEEP_ALIVE)
-        context.startActivity(
-            intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        return intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
     }
 
     /** Calls [look] on the main thread when the user blocks or allows some, for as long as the process lives. */
@@ -98,6 +124,9 @@ internal class PhoneNotices(private val context: Context) {
             .setLocalOnly(true)
             .build(),
     )
+
+    /** Takes away that of this [kind], if it is still there. */
+    fun remove(kind: NoticeKind) = manager.cancel(kind.name, STORE_ID)
 
     /** Opens the app as it is, as the launcher does. */
     private fun opening(): PendingIntent {

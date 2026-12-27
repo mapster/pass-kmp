@@ -32,6 +32,9 @@ import kotlin.reflect.KClass
 /** What a notification is about. A new one takes the place of the last one of its kind. */
 enum class NoticeKind { COPIED, KEY, SYNC }
 
+/** What a phone does with its notifications: shows [new] ones, and takes away those that aren't true any more. */
+data class PhoneNews(val new: List<Notice>, val gone: Set<NoticeKind>)
+
 /** A notification, in plain text that can be shown as it is. One that [isBrief] goes away by itself. */
 data class Notice(val kind: NoticeKind, val title: String, val body: String, val isBrief: Boolean = false)
 
@@ -92,11 +95,21 @@ class Notices(private val appName: String = "passkmp") {
 
     /**
      * For a phone, which tells by itself only of keys that expire or have expired, and of a conflict, each as the
-     * functions above do. The app says the rest when it is open.
+     * functions above do. The app says the rest when it is open. Unless it [canShow] them, there is nothing new, and it
+     * is told later. What is gone can be told about again when it comes back, as nobody sees the first one any more.
      */
-    fun forPhone(sync: SyncState?, warnings: List<KeyWarning>): List<Notice> {
+    fun forPhone(sync: SyncState?, warnings: List<KeyWarning>, canShow: Boolean): PhoneNews {
         val expiring = warnings.filter { it is KeyWarning.Expired || it is KeyWarning.ExpiresSoon }
-        return listOfNotNull(forKeys(expiring), sync?.copy(lastError = null)?.let(::forSync))
+        val conflict = sync?.takeIf { it.conflicts.isNotEmpty() }?.copy(lastError = null)
+        if (expiring.isEmpty()) hasToldOfKeys = false
+        if (conflict == null) toldOfSync.clear()
+        return PhoneNews(
+            new = if (canShow) listOfNotNull(forKeys(expiring), conflict?.let(::forSync)) else emptyList(),
+            gone = setOfNotNull(
+                NoticeKind.KEY.takeIf { expiring.isEmpty() },
+                NoticeKind.SYNC.takeIf { conflict == null },
+            ),
+        )
     }
 
     /** For a sync that the user asked for in the tray. There is always something to tell. */

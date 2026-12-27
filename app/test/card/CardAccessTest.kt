@@ -46,6 +46,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlin.time.TestTimeSource
 
 /**
  * [CardAccess] runs its own jobs in virtual time, which only moves when a test moves it. `runTest` would run ahead of
@@ -510,6 +511,37 @@ class CardAccessTest {
         pass(15.minutes + 30.seconds)
         assertFalse(phone.pinCached.value)
     }
+
+    @Test
+    fun `time asleep counts, also when the clock is set back, and an overdue PIN goes as soon as someone looks`() =
+        runBlocking {
+            var clockOffset = Duration.ZERO
+            val moved = object : Clock {
+                override fun now(): Instant = clock.now() + clockOffset
+            }
+            val runningTime = TestTimeSource()
+            val phone = CardAccess(connector, settings, scope, moved, timeSource = runningTime)
+            val sleeps = listOf(
+                { clockOffset += 15.minutes },
+                { runningTime += 15.minutes; clockOffset -= 2.hours },
+            )
+            for (sleep in sleeps) {
+                val use = async(Dispatchers.Default) {
+                    phone.session.withUnlockedCard(emptySet(), PinPurpose.DECRYPT) { _, _ -> }
+                }
+                waitUntil { phone.prompt.value != null }
+                assertNotNull(phone.prompt.value).submit(Pin("123456".toCharArray()))
+                assertEquals(Unit.ok(), use.await())
+                phone.forgetIfDue()
+                assertTrue(phone.pinCached.value)
+
+                sleep()
+                phone.forgetIfDue()
+
+                assertFalse(phone.pinCached.value)
+                finish(phone.clearPin())
+            }
+        }
 
     @Test
     fun `busySince is null again after an error`() = runBlocking {

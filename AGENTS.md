@@ -105,7 +105,8 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
   with JVM tests. yubikit logs whole commands, with the PIN, so no app may have a slf4j provider.
 - What would be lost if Android ended the app is in `KeepAlive`, and `KeepAliveControl` (both in `app`) decides when the
   service runs and what its notification says. The PIN is only remembered without a limit while that notification shows
-  it. No notification, intent or channel has a secret or the name of an entry.
+  it. Time limits on secrets also go by `TimeWithSleep`, as the usual running time stands still while the phone sleeps,
+  and `PhoneApp.catchUp` does what is overdue. No notification, intent or channel has a secret or the name of an entry.
 - `PhoneApp.hideSecrets` is for when the *main* activity is left. The end of another activity of ours isn't that.
 - What nobody catches is logged by `withoutMessage()`, also on Android. Start work only in coroutines, not in threads of
   your own, as Android logs those with the message.

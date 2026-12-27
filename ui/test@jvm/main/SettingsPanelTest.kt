@@ -24,6 +24,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import no.rosbach.pass.app.HiddenBy
 import no.rosbach.pass.app.Hotkey
 import no.rosbach.pass.app.HotkeyAnswer
 import no.rosbach.pass.app.HotkeyStatus
@@ -316,7 +317,10 @@ class SettingsPanelTest {
     fun `on a phone without notifications, the settings say what that means for the PIN`() {
         var asked = 0
         val canShowPin = MutableStateFlow(false)
-        phone = PhoneRules(canShowPin) { asked++ }
+        phone = PhoneRules(canShowPin) { by ->
+            assertEquals(HiddenBy.NOTIFICATIONS, by)
+            asked++
+        }
         runComposeUiTest {
             show()
             onNodeWithText(ALLOW).performScrollTo().assertIsDisplayed()
@@ -328,6 +332,20 @@ class SettingsPanelTest {
             waitForIdle()
             onNodeWithText(ALLOW).assertDoesNotExist()
             field("Forget the PIN after").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `on a phone with restricted battery use, the settings say that this is missing for the PIN`() {
+        var asked: HiddenBy? = null
+        phone = PhoneRules(MutableStateFlow(false), MutableStateFlow(HiddenBy.BATTERY)) { asked = it }
+        runComposeUiTest {
+            show()
+            onNodeWithText(ALLOW).assertDoesNotExist()
+            onNodeWithText(UNRESTRICT).performScrollTo().assertIsDisplayed()
+            field("Forget the PIN after").performScrollTo().assertIsDisplayed()
+            onNodeWithText("Open app settings").performScrollTo().performClick()
+            assertEquals(HiddenBy.BATTERY, asked)
         }
     }
 
@@ -355,6 +373,8 @@ class SettingsPanelTest {
 
     private companion object {
         const val ALLOW = "Allow notifications to have the PIN remembered until you swipe it away."
+        const val UNRESTRICT =
+            "Allow background usage of the battery to have the PIN remembered until you swipe it away."
         const val CLEARS_ALL = "In the background, that also clears what you have copied elsewhere since."
         const val LOGIN_LINE = "exec passkmp --background"
         const val HOTKEY = "Hotkey for the popup"

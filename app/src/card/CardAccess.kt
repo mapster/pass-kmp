@@ -29,6 +29,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlin.time.TimeSource
 
 /**
  * The card, with one PIN cache, for everything in the app. Everything must go through this one [session], which lets
@@ -37,7 +38,8 @@ import kotlin.time.Instant
  * An accepted PIN is kept until the user hasn't used it for [Settings.pinIdleMinutes]; background use doesn't count. A
  * job in [scope] looks for an expired one every 30 seconds, so it is wiped within that time also when nobody asks for
  * it. The card is then locked as by [clearPin], once for each PIN that expired. With a [phone], which is null on a
- * computer, the PIN can be kept until it is forgotten, see [PhoneRules].
+ * computer, the PIN can be kept until it is forgotten, see [PhoneRules]. The idle time is over when either the clock or
+ * the time source says so. Only a time source that counts the time asleep still does when the clock is set back.
  */
 class CardAccess(
     connector: CardConnector,
@@ -45,6 +47,7 @@ class CardAccess(
     private val scope: CoroutineScope,
     clock: Clock = Clock.System,
     val phone: PhoneRules? = null,
+    timeSource: TimeSource = TimeSource.Monotonic,
 ) {
     private val prompts = PinPrompts()
 
@@ -56,7 +59,7 @@ class CardAccess(
             isUnlocked = true
         }
     }
-    private val cache = CachingPinProvider(pins, settings.value.idleTimeout(), clock = clock) {
+    private val cache = CachingPinProvider(pins, settings.value.idleTimeout(), timeSource, clock) {
         val _ = lockCard()
     }
     private val observed = ObservedCardConnector(connector, clock, onTap = ::beforeTap, onClosed = ::checkPin)
@@ -184,6 +187,11 @@ class CardAccess(
     /** Locks the card once the [session] is free. Doesn't wait, so it can be called within a session. */
     private fun lockCard(): Job = scope.launch {
         val _ = session.withCard { card, _ -> if (card.lock() is Outcome.Ok) isUnlocked = false }
+    }
+
+    /** Wipes the PIN if it has been idle for too long, for when the computer wakes up. */
+    fun forgetIfDue() {
+        checkPin()
     }
 
     /** Whether the PIN is cached at this moment, where [pinCached] can miss for a while that it has expired. */

@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.view.Surface
 import no.rosbach.pass.app.AppPaths
+import no.rosbach.pass.app.HiddenBy
 import no.rosbach.pass.core.throwIfError
 import java.io.File
 import kotlin.io.path.createParentDirectories
@@ -140,7 +141,7 @@ fun TestPhone.`the app hears that its notification is blocked`() {
     waitUntil("the notification is there") { notices() == listOf(PIN_NOTICE) }
     val canShowPin = checkNotNull(application.phone.app.card.phone).canShowPin
     check(canShowPin.value)
-    application.phone.app.card.phone?.onAllow()
+    application.phone.app.card.phone?.onAllow(HiddenBy.NOTIFICATIONS)
     screen.waitFor("PIN and passwords")
     screen.screenshot("notification-settings")
     screen.tap("Show notifications")
@@ -154,11 +155,41 @@ fun TestPhone.`the app hears that its notification is blocked`() {
     screen.scrollTo("Allow notifications to have the PIN remembered until you swipe it away.")
 }
 
-/** The encryption subkey of the test key expires in less than a year. */
-fun TestPhone.`a key that expires soon is told about in a notification`() {
+/** The encryption subkey of the test key expires in less than a year. The app knows that before it may tell. */
+fun TestPhone.`a key that expires soon is told about once notifications are allowed`() {
     writeSettings("""{"expiryWarningDays":365}""")
     setUp()
+    screen.tap("Allow")
     waitUntil("it is told about") { notices().toSet() == setOf(PIN_NOTICE, "Check the keys of the store") }
+}
+
+/** "Restricted" in Android's settings for the battery use of the app. */
+fun TestPhone.`the settings say when restricted battery use hides the PIN`() {
+    val missing = "Allow background usage of the battery to have the PIN remembered until you swipe it away."
+    setUp()
+    waitUntil("the notification is there") { notices() == listOf(PIN_NOTICE) }
+    fun allow(mode: String) {
+        leave()
+        // Only once Android has stopped the activity, the app looks again when it is back.
+        Thread.sleep(3000)
+        val _ = run("cmd appops set ${application.packageName} RUN_ANY_IN_BACKGROUND $mode")
+        openApp()
+    }
+    try {
+        allow("ignore")
+        screen.waitFor("Search")
+        screen.hideKeyboard()
+        screen.tap("Settings")
+        screen.scrollTo(missing)
+        screen.screenshot("restricted")
+        screen.scrollTo("Open app settings")
+        screen.tap("Open app settings")
+        screen.isGone("Search")
+        screen.screenshot("restricted-settings")
+    } finally {
+        allow("allow")
+    }
+    screen.isGone(missing)
 }
 
 fun TestPhone.`a draft is still there after five minutes in the background`() {

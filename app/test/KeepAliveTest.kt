@@ -30,6 +30,7 @@ import no.rosbach.pass.cardsim.TestKeys
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinPurpose
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -60,16 +61,20 @@ class KeepAliveTest {
 
     /** Whether Android lets the service start. */
     private var isStartAllowed = true
+    private var startFailure: Exception? = null
     private var starts = 0
+    private val failures = mutableListOf<Exception>()
     private val control: KeepAliveControl = KeepAliveControl(
         needs = flow { emitAll(needs()) },
         scope = scope,
         start = {
             starts++
+            startFailure?.let { throw it }
             isStartAllowed
         },
         forgetPin = { forgetPin() },
         clearClipboard = clipboard::clearNow,
+        onFailure = failures::add,
     )
     private val card = CardAccess(
         SimCardConnector(SoftwareOpenPgpCard(testKey)), settings, scope, clock, PhoneRules(control.canShowPin),
@@ -83,10 +88,12 @@ class KeepAliveTest {
     /** As Android's, which only comes when the main thread is free. */
     private inner class Service(private val canShow: Boolean = true) : KeepAliveRunner {
         val shown = mutableListOf<KeepAliveNotice>()
+        var failure: Exception? = null
         var hasEnded = false
 
         override fun show(notice: KeepAliveNotice): Boolean {
             check(!hasEnded)
+            failure?.let { throw it }
             shown += notice
             return canShow
         }
@@ -144,7 +151,7 @@ class KeepAliveTest {
 
     /** With the app in front, and notifications allowed. */
     private fun open() {
-        control.onAllowed(true)
+        control.onHidden(null)
         control.onFront(true)
         settle()
     }
@@ -176,7 +183,7 @@ class KeepAliveTest {
         for (unsaved in listOf(false, true)) assertEquals(COPY, notice(false, now, unsaved))
         assertEquals(DRAFT, notice(false, null, true))
         assertEquals("YubiKey PIN remembered" to "Swipe away to forget it.", PIN.title to PIN.text)
-        assertEquals("Password copied" to "Cleared from the clipboard soon.", COPY.title to COPY.text)
+        assertEquals("Copied" to "Cleared from the clipboard soon.", COPY.title to COPY.text)
         assertEquals("Unsaved password" to "Open pass to save it.", DRAFT.title to DRAFT.text)
     }
 
@@ -221,7 +228,7 @@ class KeepAliveTest {
 
     @Test
     fun `the service starts once, only while the app is in front, and ends when nothing needs it`() {
-        control.onAllowed(true)
+        control.onHidden(null)
         copy()
         assertEquals(0, starts)
         control.onFront(true)
@@ -314,7 +321,7 @@ class KeepAliveTest {
 
     @Test
     fun `a PIN that is accepted with no screen in front is forgotten after the idle time`() {
-        control.onAllowed(true)
+        control.onHidden(null)
         unlock()
         assertEquals(0, starts)
         pass(15.minutes + 30.seconds)
@@ -362,18 +369,18 @@ class KeepAliveTest {
         unlock()
         val service = startService()
         pass(10.minutes)
-        control.onAllowed(false)
+        control.onHidden(HiddenBy.NOTIFICATIONS)
         assertRemembered(true)
         assertFalse(control.canShowPin.value)
 
-        control.onAllowed(true)
+        control.onHidden(null)
         settle()
         // Android took it away.
         assertEquals(listOf(PIN, PIN), service.shown)
         pass(1.hours)
         assertRemembered(true)
 
-        control.onAllowed(false)
+        control.onHidden(HiddenBy.NOTIFICATIONS)
         assertRemembered(false)
         assertTrue(service.hasEnded)
     }
@@ -438,6 +445,96 @@ class KeepAliveTest {
         assertRemembered(true)
         assertEquals(listOf(PIN, PIN), service.shown)
         assertTrue(control.canShowPin.value)
+    }
+
+    @Test
+    fun `when the start fails in an unexpected way, the PIN counts as hidden, and what comes next is followed`() {
+        startFailure = SecurityException("not expected")
+        open()
+        unlock()
+        assertFalse(control.canShowPin.value)
+        assertTrue(failures.isNotEmpty() && failures.all { it === startFailure })
+        pass(15.minutes + 30.seconds)
+        assertRemembered(false)
+
+        startFailure = null
+        val before = starts
+        copy()
+        assertEquals(before + 1, starts)
+        val service = startService()
+        assertEquals(listOf(COPY), service.shown)
+        unlock()
+        assertTrue(control.canShowPin.value)
+    }
+
+    @Test
+    fun `when showing the PIN fails in an unexpected way, it counts as hidden, and what comes next is followed`() {
+        open()
+        copy()
+        val service = startService()
+        service.failure = SecurityException("not expected")
+
+        unlock()
+        assertFalse(control.canShowPin.value)
+        assertEquals(listOf<Exception?>(service.failure), failures)
+        assertTrue(service.hasEnded, "it doesn't say what is true")
+
+        // The app comes to the front.
+        control.onFront(true)
+        assertEquals(listOf(PIN), startService().shown)
+        assertTrue(control.canShowPin.value)
+    }
+
+    @Test
+    fun `being cancelled is no failure, and leaves the PIN hidden`() {
+        startFailure = CancellationException()
+        open()
+        unlock()
+        assertEquals(emptyList(), failures)
+        assertFalse(control.canShowPin.value)
+        control.onHidden(null)
+        assertFalse(control.canShowPin.value, "nobody follows what is needed any more")
+        pass(15.minutes + 30.seconds)
+        assertRemembered(false)
+        assertFalse(control.canShowPin.value)
+    }
+
+    @Test
+    fun `blocked notifications and restricted battery use hide the PIN`() {
+        assertNull(hiddenBy(canNotify = true, isRestricted = false))
+        assertEquals(HiddenBy.BATTERY, hiddenBy(canNotify = true, isRestricted = true))
+        assertEquals(HiddenBy.NOTIFICATIONS, hiddenBy(canNotify = false, isRestricted = false))
+        assertEquals(HiddenBy.NOTIFICATIONS, hiddenBy(canNotify = false, isRestricted = true))
+
+        open()
+        unlock()
+        val _ = startService()
+        control.onHidden(HiddenBy.BATTERY)
+        assertEquals(HiddenBy.BATTERY, control.hiddenBy.value)
+        assertRemembered(true)
+        pass(15.minutes + 30.seconds)
+        assertRemembered(false)
+    }
+
+    @Test
+    fun `the user is only asked about notifications for a PIN that they want remembered until they forget it`() {
+        var isHidden: Boolean? = null
+        val _ = scope.launch { isPinHidden(card, settings).collect { isHidden = it } }
+        control.onHidden(HiddenBy.NOTIFICATIONS)
+        settle()
+        assertEquals(false, isHidden)
+        unlock()
+        assertEquals(true, isHidden)
+        settings.value = Settings(pinUntilForgotten = false)
+        settle()
+        assertEquals(false, isHidden, "they chose a time")
+        settings.value = Settings(pinUntilForgotten = true)
+        settle()
+        assertEquals(true, isHidden)
+        control.onHidden(null)
+        control.onFront(true)
+        val _ = startService()
+        assertEquals(false, isHidden)
     }
 
     private companion object {

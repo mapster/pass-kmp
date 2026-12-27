@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import no.rosbach.pass.app.HiddenBy
 import no.rosbach.pass.app.Hotkey
 import no.rosbach.pass.app.HotkeyAnswer
 import no.rosbach.pass.app.HotkeyStatus
@@ -79,8 +80,14 @@ internal fun SettingsPanel(
         Title("PIN")
         UntilForgottenSwitch(isUntilForgotten) { model.save { old -> old.copy(pinUntilForgotten = it) } }
         if (isUntilForgotten && !canShowPin) {
-            NoteText("Allow notifications to have the PIN remembered until you swipe it away.")
-            OutlinedButton(phone.onAllow) { Text("Allow notifications") }
+            // Without a setting in the way, Android refused, and notifications are what it takes.
+            val by = phone.hiddenBy.collectAsState().value ?: HiddenBy.NOTIFICATIONS
+            val [note, button] = when (by) {
+                HiddenBy.NOTIFICATIONS -> "Allow notifications" to "Allow notifications"
+                HiddenBy.BATTERY -> "Allow background usage of the battery" to "Open app settings"
+            }
+            NoteText("$note to have the PIN remembered until you swipe it away.")
+            OutlinedButton({ phone.onAllow(by) }) { Text(button) }
         }
         HorizontalDivider()
     }

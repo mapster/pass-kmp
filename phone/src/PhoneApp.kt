@@ -1,7 +1,10 @@
 package no.rosbach.pass.phone
 
 import android.app.ActivityManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.util.Log
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -15,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.transformLatest
@@ -33,6 +37,7 @@ import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.cancelAtEnd
 import no.rosbach.pass.app.closeAtEnd
 import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.isPinHidden
 import no.rosbach.pass.app.keepAlive
 import no.rosbach.pass.app.notices.Notices
 import no.rosbach.pass.app.store.StoreSession
@@ -68,11 +73,13 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
         start = { KeepAliveService.start(context) },
         forgetPin = { forgetPin() },
         clearClipboard = { secrets.value?.clearNow() },
+        onFailure = { e -> logFailure("The app can't stay in the background", e) },
     )
 
     val app: PassApp = PassApp(
         AppPaths(context.noBackupFilesDir.toPath().resolve("passkmp")), connector, appScope,
-        phone = PhoneRules(keepAlive.canShowPin, onAllow = notices::openSettings),
+        phone = PhoneRules(keepAlive.canShowPin, keepAlive.hiddenBy, onAllow = notices::openSettings),
+        timeSource = TimeWithSleep,
     )
 
     private val activities = context.getSystemService(ActivityManager::class.java)
@@ -111,15 +118,13 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
     private var visibleMains = 0
     private var visibleScreens = 0
 
-    /**
-     * Whether the PIN is remembered and the user could be asked to let a notification show that. Not while the card is
-     * in use or waited for, since a question on the screen takes a key at the phone away from the app.
-     */
+    /** Whether the user can see what [tellAbout] tells. */
+    private val canShowNews = MutableStateFlow(false)
+
+    /** Whether to ask the user for notifications now, see [isPinHidden]. */
     internal val isPinHidden: Flow<Boolean>
-        get() = combine(
-            state, app.card.pinCached, keepAlive.canShowPin, app.card.busySince, app.card.wanted,
-        ) { state, isCached, canShow, busySince, wanted ->
-            state is AppState.Ready && isCached && !canShow && busySince == null && wanted == null
+        get() = state.flatMapLatest {
+            if (it is AppState.Ready) isPinHidden(app.card, app.settings.current) else flowOf(false)
         }
 
     private val quitting = Quitting(
@@ -151,6 +156,12 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
         val _ = ui.launch { app.state.collect(::follow) }
         notices.onBlocking(::lookAtNotifications)
         val _ = ui.launch { lookAtNotifications() }
+        val waking = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = catchUp()
+        }
+        val _ = context.registerReceiver(
+            waking, IntentFilter(Intent.ACTION_SCREEN_ON), Context.RECEIVER_NOT_EXPORTED,
+        )
     }
 
     /** What must not be lost now. It says nothing before the settings have been read. */
@@ -162,18 +173,29 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
         app.card.clearPin()
     }
 
-    /** Whether the user lets the app show that the PIN is remembered. Android doesn't always tell of a change. */
-    internal fun lookAtNotifications() = keepAlive.onAllowed(notices.isKeepAliveAllowed())
+    /** What the user lets the app show. Android doesn't always tell of a change, and never of the battery use. */
+    internal fun lookAtNotifications() {
+        keepAlive.onHidden(notices.keepAliveHiddenBy())
+        canShowNews.value = notices.canShowNews()
+    }
+
+    /** Does at once what should have been done while the phone slept, and looks at what was changed meanwhile. */
+    private fun catchUp() {
+        lookAtNotifications()
+        app.card.forgetIfDue()
+        secrets.value?.clearIfDue()
+    }
 
     /** That one of our activities can be seen, with those that are over another app. */
     internal fun onVisible() {
         visibleScreens++
-        lookAtNotifications()
+        catchUp()
         keepAlive.onFront(true)
     }
 
     internal fun onInvisible() {
         visibleScreens--
+        lookAtNotifications()
         keepAlive.onFront(visibleScreens > 0)
     }
 
@@ -196,17 +218,20 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
         mutableMain.value?.hideSecrets()
     }
 
-    /** Has Android tell what the app tells by itself, as long as it runs. */
+    /** Has Android tell what the app tells by itself, as long as it runs, and takes away what isn't true any more. */
     private suspend fun tellAbout(store: StoreSession) {
         val told = Notices(appName = "pass")
-        combine(store.sync?.state ?: flowOf(null), store.keyWarnings, told::forPhone)
-            .collect { news -> for (notice in news) notices.show(notice) }
+        combine(store.sync?.state ?: flowOf(null), store.keyWarnings, canShowNews, told::forPhone).collect { news ->
+            for (kind in news.gone) notices.remove(kind)
+            for (notice in news.new) notices.show(notice)
+        }
     }
 
     private suspend fun follow(next: AppState) {
         if (next is AppState.SettingUp || next is AppState.Ready) {
             val secrets = secrets.value
-                ?: SecretClipboard(clipboard, app.settings.current, scope).also { mutableSecrets.value = it }
+                ?: SecretClipboard(clipboard, app.settings.current, scope, timeSource = TimeWithSleep)
+                    .also { mutableSecrets.value = it }
             if (next is AppState.Ready) {
                 mutableMain.value = StoreModels.create(next, app, secrets, scope).main
                 val _ = scope.launch { tellAbout(next.store) }

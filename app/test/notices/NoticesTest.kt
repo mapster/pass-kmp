@@ -170,7 +170,7 @@ class NoticesTest {
     @Test
     fun `a phone tells only about keys that expire, and a conflict`() {
         fun told(sync: SyncState?, vararg warnings: KeyWarning) =
-            Notices("pass").forPhone(sync, warnings.toList()).map { it.kind }
+            Notices("pass").forPhone(sync, warnings.toList(), canShow = true).new.map { it.kind }
 
         assertEquals(emptyList(), told(null))
         assertEquals(emptyList(), told(synced, untrusted, revoked, KeyWarning.NotFound("test@example.invalid")))
@@ -184,10 +184,42 @@ class NoticesTest {
     @Test
     fun `a phone tells about each once, and about the next conflict, by the name of the app there`() {
         val notices = Notices("pass")
-        val conflict = notices.forPhone(conflicted, listOf(soon)).last()
+        fun told(sync: SyncState?, vararg warnings: KeyWarning) =
+            notices.forPhone(sync, warnings.toList(), canShow = true).new
+        val conflict = told(conflicted, soon).last()
         assertContains(conflict.body, "Open pass to see more.")
-        assertEquals(emptyList(), notices.forPhone(conflicted.copy(lastError = unknownHost), listOf(expired)))
-        assertEquals(emptyList(), notices.forPhone(synced, listOf(expired)))
-        assertEquals(listOf(conflict), notices.forPhone(conflicted, emptyList()))
+        assertEquals(emptyList(), told(conflicted.copy(lastError = unknownHost), expired))
+        assertEquals(emptyList(), told(synced, expired))
+        assertEquals(listOf(conflict), told(conflicted, expired))
+    }
+
+    @Test
+    fun `a phone keeps what it can't show until it can`() {
+        val notices = Notices("pass")
+        fun told(sync: SyncState?, canShow: Boolean) = notices.forPhone(sync, listOf(soon), canShow).new.map { it.kind }
+        assertEquals(emptyList(), told(conflicted, canShow = false))
+        assertEquals(emptyList(), told(conflicted, canShow = false))
+        assertEquals(listOf(NoticeKind.KEY, NoticeKind.SYNC), told(conflicted, canShow = true))
+        assertEquals(emptyList(), told(conflicted, canShow = false))
+        assertEquals(emptyList(), told(conflicted, canShow = true), "it was told about")
+
+        // That one is settled unseen, and there is another one by the time that it can be shown.
+        assertEquals(emptyList(), told(synced, canShow = false))
+        assertEquals(listOf(NoticeKind.SYNC), told(conflicted, canShow = true))
+    }
+
+    @Test
+    fun `a phone takes away what isn't true any more, and tells of the next one`() {
+        val notices = Notices("pass")
+        fun gone(sync: SyncState?, vararg warnings: KeyWarning) =
+            notices.forPhone(sync, warnings.toList(), canShow = true).gone
+        assertEquals(emptySet(), gone(conflicted, soon))
+        assertEquals(emptySet(), gone(conflicted.copy(running = true, lastError = unknownHost), soon, expired))
+        assertEquals(setOf(NoticeKind.SYNC), gone(synced, expired))
+        // The phone never tells about this one.
+        assertEquals(setOf(NoticeKind.KEY), gone(conflicted, untrusted))
+        assertEquals(setOf(NoticeKind.KEY, NoticeKind.SYNC), gone(null))
+        val next = notices.forPhone(conflicted, listOf(expired), canShow = true).new
+        assertEquals(listOf(NoticeKind.KEY, NoticeKind.SYNC), next.map { it.kind })
     }
 }
