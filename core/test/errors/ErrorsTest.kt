@@ -17,6 +17,7 @@ class ErrorsTest {
             CardUnavailableReason.NOT_OPENPGP to "The connected card has no OpenPGP application.",
             CardUnavailableReason.REMOVED to "The YubiKey was removed during the operation. Try again.",
             CardUnavailableReason.NOT_ANSWERING to "The YubiKey doesn't answer. Pull it out and plug it in again.",
+            CardUnavailableReason.TRYING_AGAIN to "The YubiKey didn't answer. Trying again.",
             CardUnavailableReason.SHORT_COMMANDS_ONLY to "This phone's NFC can't do this. Plug the YubiKey in.",
         )
         assertEquals(CardUnavailableReason.entries.toSet(), expected.keys)

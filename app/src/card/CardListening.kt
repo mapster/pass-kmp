@@ -135,6 +135,7 @@ class PluggedKeys<K : Any>(
         private fun failed() {
             if (!isStillThere()) return
             val pause = PAUSES.getOrNull(failures++) ?: return slot.notAnswering(key)
+            slot.tryingAgain(key)
             retry = scope.launch {
                 delay(pause)
                 if (isStillThere()) offer()

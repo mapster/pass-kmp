@@ -310,6 +310,9 @@ enum class CardUnavailableReason(val userMessage: String) {
     /** A key that is still in the USB port of a phone, but has failed a few times in a row. */
     NOT_ANSWERING("The YubiKey doesn't answer. Pull it out and plug it in again."),
 
+    /** A key that is still in the USB port of a phone, but has failed. The app tries it again by itself. */
+    TRYING_AGAIN("The YubiKey didn't answer. Trying again."),
+
     /** A phone whose NFC can't carry commands of more than 255 bytes, as those for decrypting are. */
     SHORT_COMMANDS_ONLY("This phone's NFC can't do this. Plug the YubiKey in."),
 }

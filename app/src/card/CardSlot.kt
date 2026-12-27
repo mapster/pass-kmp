@@ -41,35 +41,41 @@ class CardSlot : CardConnector, CardTap {
      * [id], or until a connect or a command says that it is gone.
      */
     fun arrived(id: Any, connect: () -> Outcome<CardTransport, CardUnavailable>) {
-        setSilent(id, false)
+        setSilent(id, null)
         val arrival = Arrival(id, connect)
         arrivals.update { all -> all.filter { it.id != id } + arrival }
     }
 
     /** What has the card open already isn't told. */
     fun removed(id: Any) {
-        setSilent(id, false)
+        setSilent(id, null)
         takeOut(id)
     }
 
     /** For a card that is still there, but that isn't worth trying. It is a [trouble] until [removed] or [arrived]. */
-    fun notAnswering(id: Any) {
+    fun notAnswering(id: Any) = keepOut(id, CardUnavailableReason.NOT_ANSWERING)
+
+    /** As [notAnswering], for one that is going to be tried again, by whoever calls this. */
+    fun tryingAgain(id: Any) = keepOut(id, CardUnavailableReason.TRYING_AGAIN)
+
+    private fun keepOut(id: Any, why: CardUnavailableReason) {
         takeOut(id)
-        setSilent(id, true)
+        setSilent(id, why)
     }
 
     private fun takeOut(id: Any) = arrivals.update { all -> all.filter { it.id != id } }
 
-    /** The cards that are [notAnswering]. Also guards that [trouble] follows them. */
-    private val silent = mutableSetOf<Any>()
+    /** The cards that are [notAnswering] or [tryingAgain]. Also guards that [trouble] follows them. */
+    private val silent = mutableMapOf<Any, CardUnavailableReason>()
     private val mutableTrouble = MutableStateFlow<CardUnavailable?>(null)
 
     override val trouble: StateFlow<CardUnavailable?> = mutableTrouble.asStateFlow()
 
-    private fun setSilent(id: Any, isSilent: Boolean) = synchronized(silent) {
-        val _ = if (isSilent) silent.add(id) else silent.remove(id)
-        mutableTrouble.value =
-            if (silent.isEmpty()) null else CardUnavailable(CardUnavailableReason.NOT_ANSWERING)
+    /** [why] is null for one that isn't. What the user has to do something about comes first. */
+    private fun setSilent(id: Any, why: CardUnavailableReason?) = synchronized(silent) {
+        val _ = if (why != null) silent.put(id, why) else silent.remove(id)
+        val worst = silent.values.minByOrNull { if (it == CardUnavailableReason.NOT_ANSWERING) 0 else 1 }
+        mutableTrouble.value = worst?.let(::CardUnavailable)
     }
 
     override suspend fun await() {
@@ -113,6 +119,7 @@ internal fun CardUnavailable.isGone(): Boolean = when (reason) {
     CardUnavailableReason.HELD_BY_OTHER_PROCESS,
     CardUnavailableReason.NOT_OPENPGP,
     CardUnavailableReason.NOT_ANSWERING,
+    CardUnavailableReason.TRYING_AGAIN,
     CardUnavailableReason.SHORT_COMMANDS_ONLY,
     -> false
 }

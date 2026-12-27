@@ -221,7 +221,7 @@ class EntryCopier(
             CardUnavailableReason.HELD_BY_OTHER_PROCESS,
             CardUnavailableReason.NOT_OPENPGP,
             CardUnavailableReason.REMOVED,
-            CardUnavailableReason.NOT_ANSWERING,
+            CardUnavailableReason.NOT_ANSWERING, CardUnavailableReason.TRYING_AGAIN,
             -> true
             CardUnavailableReason.NO_SERVICE, CardUnavailableReason.SHORT_COMMANDS_ONLY -> false
         }

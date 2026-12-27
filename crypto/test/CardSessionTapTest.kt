@@ -27,6 +27,7 @@ import no.rosbach.pass.core.errors.CardUnavailableReason.NO_READER
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_SERVICE
 import no.rosbach.pass.core.errors.CardUnavailableReason.REMOVED
 import no.rosbach.pass.core.errors.CardUnavailableReason.SHORT_COMMANDS_ONLY
+import no.rosbach.pass.core.errors.CardUnavailableReason.TRYING_AGAIN
 import no.rosbach.pass.core.errors.IntegrityCheckFailed
 import no.rosbach.pass.core.errors.PinBlocked
 import no.rosbach.pass.core.errors.PinEntryCancelled
@@ -281,7 +282,7 @@ class CardSessionTapTest {
             cache.clear()
             val outcome = use(session = CardSession(connector, cache)).await()
             val expected = when (reason) {
-                REMOVED, NO_CARD, NOT_OPENPGP, NOT_ANSWERING -> "0000ABCD".ok().ok()
+                REMOVED, NO_CARD, NOT_OPENPGP, NOT_ANSWERING, TRYING_AGAIN -> "0000ABCD".ok().ok()
                 NO_SERVICE, NO_READER, HELD_BY_OTHER_PROCESS, SHORT_COMMANDS_ONLY -> CardUnavailable(reason).err()
             }
             assertEquals(expected, outcome, reason.name)
@@ -310,6 +311,25 @@ class CardSessionTapTest {
         delay(50)
         assertNull(session.wanted.value)
     }
+
+    @Test
+    fun `a card that was gone too soon is told about, also while another one is plugged in that doesn't answer`() =
+        runBlocking {
+            trouble.value = CardUnavailable(NOT_ANSWERING)
+            val use = use()
+            untilWanted(NOT_ANSWERING)
+            removeInBlock()
+            phone.hold(card)
+            untilWanted(REMOVED)
+            // It says so until something happens to the other one.
+            delay(50)
+            assertEquals(REMOVED, (session.wanted.value?.lastProblem as? CardUnavailable)?.reason)
+            trouble.value = CardUnavailable(TRYING_AGAIN)
+            untilWanted(TRYING_AGAIN)
+
+            phone.hold(card)
+            val _ = use.await().throwIfError()
+        }
 
     // A wrong PIN.
 

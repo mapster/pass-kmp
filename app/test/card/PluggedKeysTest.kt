@@ -13,6 +13,7 @@ import no.rosbach.pass.core.errors.CardUnavailableReason.NOT_ANSWERING
 import no.rosbach.pass.core.errors.CardUnavailableReason.NOT_OPENPGP
 import no.rosbach.pass.core.errors.CardUnavailableReason.NO_CARD
 import no.rosbach.pass.core.errors.CardUnavailableReason.REMOVED
+import no.rosbach.pass.core.errors.CardUnavailableReason.TRYING_AGAIN
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.card.CardTransport
@@ -176,11 +177,12 @@ class PluggedKeysTest {
     private fun failForGood() {
         for (pause in listOf(500.milliseconds, 1.seconds, 2.seconds)) {
             use()
-            assertNull(slot.trouble.value)
+            assertEquals(CardUnavailable(TRYING_AGAIN), slot.trouble.value)
             pass(pause - 1.milliseconds)
             assertFalse(isReady())
             pass(1.milliseconds)
             assertTrue(isReady())
+            assertNull(slot.trouble.value)
         }
         use()
     }

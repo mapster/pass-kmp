@@ -64,8 +64,8 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
 
     /**
      * That a card is waited for, and why the last try didn't do. It stays until a try has found an OpenPGP card, so it
-     * doesn't change while the wrong thing is tried again. While there is a [CardTap.trouble], it is that instead. Null
-     * when none is waited for, as always without a tap.
+     * doesn't change while the wrong thing is tried again. A [CardTap.trouble] takes its place, but not one that was
+     * there before that try, which was with another card then. Null when none is waited for, as always without a tap.
      */
     val wanted: StateFlow<CardWanted?> = mutableWanted.asStateFlow()
 
@@ -157,9 +157,11 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
     ): Outcome<R, AwaitCardError> {
         val before = stops.value
         var problem: CardUnavailable? = null
+        var trouble: CardUnavailable? = null
         try {
             while (true) {
-                if (tap != null && !awaitTap(tap, problem, before)) return PinEntryCancelled.err()
+                if (tap != null && !awaitTap(tap, problem, trouble, before)) return PinEntryCancelled.err()
+                trouble = tap?.trouble?.value
                 val attempt = withContext(Dispatchers.IO) { openAndRun(block) }
                 problem = attempt.lost
                 if (tap == null || problem == null) return attempt.outcome
@@ -190,9 +192,11 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
         val tap = connector.tap
         val before = stops.value
         var problem: CardUnavailable? = null
+        var trouble: CardUnavailable? = null
         try {
             while (true) {
-                if (tap != null && !awaitTap(tap, problem, before)) return PinEntryCancelled.err()
+                if (tap != null && !awaitTap(tap, problem, trouble, before)) return PinEntryCancelled.err()
+                trouble = tap?.trouble?.value
                 val attempt = withContext(Dispatchers.IO) { unlockAndRun(use, block) } ?: return null
                 problem = attempt.lost
                 if (tap == null || problem == null) return attempt.outcome
@@ -203,11 +207,16 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
     }
 
     /**
-     * Waits for the user to bring the card, after [problem] if there was one. False when [stopWaiting] was called since
-     * there were [before] stops. A card that is there already is only [wanted] after a problem. The caller resets
-     * [wanted].
+     * Waits for the user to bring the card, after [problem] if there was one, and while there was the [trouble] with
+     * another card. False when [stopWaiting] was called since there were [before] stops. A card that is there already
+     * is only [wanted] after a problem. The caller resets [wanted].
      */
-    private suspend fun awaitTap(tap: CardTap, problem: CardUnavailable?, before: Int): Boolean =
+    private suspend fun awaitTap(
+        tap: CardTap,
+        problem: CardUnavailable?,
+        trouble: CardUnavailable?,
+        before: Int,
+    ): Boolean =
         coroutineScope {
             val waiting = launch(start = CoroutineStart.UNDISPATCHED) {
                 // What didn't do may still be there, such as a key without OpenPGP that is plugged in.
@@ -217,9 +226,10 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
             val telling = if (waiting.isCompleted) null else launch(start = CoroutineStart.UNDISPATCHED) {
                 // What went wrong before a trouble says nothing any more after it.
                 var last = problem
-                tap.trouble.collect { trouble ->
-                    if (trouble != null) last = null
-                    mutableWanted.value = CardWanted(trouble ?: last)
+                tap.trouble.collect { now ->
+                    val isOld = last != null && now == trouble
+                    if (now != null && !isOld) last = null
+                    mutableWanted.value = CardWanted(if (isOld) last else now ?: last)
                 }
             }
             val stopping = launch(start = CoroutineStart.UNDISPATCHED) {
@@ -355,7 +365,7 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
 /** Whether the user can put it right by holding the card to the phone (again), or a better one. */
 private fun CardUnavailableReason.mayTapHelp(): Boolean = when (this) {
     CardUnavailableReason.REMOVED, CardUnavailableReason.NO_CARD, CardUnavailableReason.NOT_OPENPGP,
-    CardUnavailableReason.NOT_ANSWERING,
+    CardUnavailableReason.NOT_ANSWERING, CardUnavailableReason.TRYING_AGAIN,
     -> true
     CardUnavailableReason.NO_SERVICE,
     CardUnavailableReason.NO_READER,
