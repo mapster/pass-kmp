@@ -12,9 +12,11 @@ import java.io.File
 
 /** Has a simulated card with the key of the test server, when scripts/android-selftest.sh has put that on the phone. */
 class TestApplication : PhoneApplication() {
-    /** Off for a run that takes screenshots, which are black otherwise. */
-    @Volatile
-    override var isScreenSecret: Boolean = true
+    /** Where [Screen.screenshot] puts them. It is only there in a run that takes some. */
+    val screenshots: File get() = serverFile("screenshots")
+
+    /** Not in a run that takes screenshots, which are black otherwise. */
+    override val isScreenSecret: Boolean get() = !screenshots.isDirectory
 
     override fun createConnector(): CardConnector {
         val key = serverFile("key.asc")

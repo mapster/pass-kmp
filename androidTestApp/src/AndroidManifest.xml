@@ -47,5 +47,10 @@
     <instrumentation
             android:name="no.rosbach.pass.test.SelfTest"
             android:targetPackage="no.rosbach.pass.test"/>
+    <!-- In another process than the app, for tests that end that. -->
+    <instrumentation
+            android:name="no.rosbach.pass.test.OutsideSelfTest"
+            android:targetPackage="no.rosbach.pass.test"
+            android:targetProcesses="no.rosbach.pass.test:outside"/>
 
 </manifest>

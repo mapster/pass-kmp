@@ -1,5 +1,11 @@
 package no.rosbach.pass.test
 
+import android.content.ClipboardManager
+import no.rosbach.pass.app.AppPaths
+import kotlin.io.path.createParentDirectories
+import kotlin.io.path.deleteExisting
+import kotlin.io.path.writeText
+
 /** From the first start until the setup asks for the address of the store. */
 private fun TestPhone.setUpUntilAddress() {
     openApp()
@@ -73,12 +79,62 @@ fun TestPhone.`nothing of ours is offered to autofill`() {
     tapUnoffered("New entry")
 }
 
+/** From the settings. Waits until the process is gone, and looks whether it stays so. */
+private fun TestPhone.quit() {
+    screen.scrollTo("Quit")
+    screen.tap("Quit")
+    waitUntil("the app has ended") { process() == null }
+    Thread.sleep(2000)
+    check(process() == null) { "The app was started again" }
+    screen.isGone("Quit")
+}
+
+fun TestPhone.`Quit ends the app with the PIN and what was copied`() {
+    setUp()
+    screen.tap("example.com")
+    screen.tap("Unlock")
+    screen.waitFor("alice")
+    screen.tap("Copy")
+    waitUntil("it is copied") { hasCopy() }
+    screen.tap("Settings")
+    screen.scrollTo("The PIN is remembered.")
+
+    quit()
+
+    // Android only tells an app that is in front.
+    open<FormActivity>()
+    screen.tap("A password")
+    waitUntil("the clipboard is empty") { !hasCopy() }
+    openApp()
+    screen.tap("example.com")
+    screen.tap("Unlock")
+    screen.waitFor("YubiKey PIN")
+    screen.type(TestPhone.PIN)
+    screen.enter()
+    screen.waitFor("alice")
+}
+
+private fun TestPhone.hasCopy(): Boolean =
+    application.getSystemService(ClipboardManager::class.java).hasPrimaryClip()
+
+fun TestPhone.`a start that failed is tried again after Quit`() {
+    val settings = AppPaths(application.noBackupFilesDir.toPath().resolve("passkmp")).settings
+    settings.createParentDirectories().writeText("{")
+    openApp()
+    quit()
+    settings.deleteExisting()
+    openApp()
+    screen.waitFor("Use this YubiKey")
+}
+
 /** See `logFailuresWithoutMessages` in `phone`. In another process, which it ends. */
 fun TestPhone.`a failure is logged without its message`() {
     for (kind in FailingActivity.Kind.entries) {
         val _ = run("logcat -c")
         open(FailingActivity.intent(application, kind))
         waitUntil("the failure is logged ($kind)") { "FailingActivity" in failures() }
+        // It may write more until then.
+        waitUntil("the process has ended") { process("${application.packageName}:failing") == null }
         val log = failures()
         check("IllegalStateException" in log) { "$kind: the log doesn't say what failed:\n$log" }
         check(FailingActivity.MESSAGE !in run("logcat -d")) { "$kind: the log has the message:\n$log" }

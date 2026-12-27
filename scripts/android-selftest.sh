@@ -5,9 +5,10 @@
 #
 # Usage: scripts/android-selftest.sh [--list | <name>...]
 #
-# A name may be a part of one, such as "autofill". Ends with 0 when all pass, else with 1 after showing why, and what
-# the app logged. ANDROID_SESSION_TIMEOUT is the limit for all of them, see android-session.sh, which says what else is
-# needed.
+# A name may be a part of one, such as "autofill". Ends with 0 when all pass, and with 1 when one fails, after showing
+# why, and what the app logged. When the session fails or takes too long, it ends as android-session.sh does, with 125
+# or 124, and after a signal with 128 and its number. ANDROID_SESSION_TIMEOUT is the limit for all of them, see
+# android-session.sh, which says what else is needed.
 #
 # SELFTEST_VARIANT=release      tests the release build, signed with a key that is made for it and deleted. It also
 #                               builds the release of androidApp, and checks what is in it. Needs build-tools in the
@@ -99,19 +100,24 @@ quoted() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
 phone uninstall "$app" > /dev/null 2>&1 || true
 phone install "$SELFTEST_DIR/app.apk" > /dev/null
 
-# Gives the value of $1 in the answer of a run with the other arguments.
+# Runs the instrumentation $1 with the other arguments.
 run_app() {
-    local key="$1"
+    local class="$1"
     shift
-    phone shell "am instrument -w $* $app/$app.SelfTest" > "$SELFTEST_DIR/answer" 2>&1 || true
+    phone shell "am instrument -w $* $app/$app.$class" > "$SELFTEST_DIR/answer" 2>&1 || true
+}
+# Gives the value of $1 in the answer of the last run.
+answer() {
     # It may have several lines. A code comes after it.
-    awk -v start="INSTRUMENTATION_RESULT: $key=" '
+    awk -v start="INSTRUMENTATION_RESULT: $1=" '
         index($0, start) == 1 { on = 1; $0 = substr($0, length(start) + 1) }
         /^INSTRUMENTATION_/ { on = 0 }
         on' "$SELFTEST_DIR/answer"
 }
 
-mapfile -t all < <(run_app tests -e list 1)
+run_app SelfTest -e list 1
+mapfile -t all < <(answer tests)
+outside="$(answer outside)"
 [[ ${#all[@]} -gt 0 ]] || fail "The app doesn't list its tests: $(cat "$SELFTEST_DIR/answer")"
 if [[ "${1:-}" == --list ]]; then
     printf '%s\n' "${all[@]}"
@@ -153,11 +159,15 @@ arguments=()
 failed=0
 for name in "${tests[@]}"; do
     # As after it was installed.
-    phone shell "pm clear $app; settings delete secure autofill_service; mkdir -p $files; logcat -c" > /dev/null
+    phone shell "pm clear $app && settings delete secure autofill_service && mkdir -p $files &&
+        logcat -c" > /dev/null ||
+        fail "The app can't be put back to how it was installed, for '$name'"
     phone push -q "$SELFTEST_DIR/server/key.asc" "$SELFTEST_DIR/server/url" "$files/" > /dev/null
     begin=$SECONDS
-    result="$(run_app result "${arguments[@]}" -e test "$(quoted "$name")")"
-    if [[ "$result" == PASSED ]]; then
+    class=SelfTest
+    if grep -qxF -- "$name" <<< "$outside"; then class=OutsideSelfTest; fi
+    run_app "$class" "${arguments[@]}" -e test "$(quoted "$name")"
+    if [[ "$(answer result)" == PASSED ]]; then
         echo "PASSED  $name ($((SECONDS - begin)) s)"
     else
         failed=$((failed + 1))

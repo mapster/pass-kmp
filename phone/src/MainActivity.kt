@@ -12,12 +12,15 @@ import no.rosbach.pass.ui.AppTheme
 
 /** The window of the app. What it shows is in [PhoneApp], and outlives it. */
 class MainActivity : ProtectedActivity() {
+    private val phone get() = (application as PhoneApplication).phone
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val phone = (application as PhoneApplication).phone
+        phone.onScreenOpened()
         setContent {
             AppTheme {
+                if (phone.isQuitting.collectAsState().value) return@AppTheme
                 Box(Modifier.safeDrawingPadding()) {
                     AppScreen(
                         app = phone.state.collectAsState().value,
@@ -25,10 +28,17 @@ class MainActivity : ProtectedActivity() {
                         card = phone.app.card,
                         clipboard = phone.secrets.collectAsState().value,
                         scope = phone.scope,
-                        onQuit = ::finishAndRemoveTask,
+                        isQuitWanted = phone.isQuitWanted.collectAsState().value,
+                        onStay = phone::stay,
+                        onQuit = phone::quit,
                     )
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        phone.onScreenClosed(forGood = isFinishing)
+        super.onDestroy()
     }
 }

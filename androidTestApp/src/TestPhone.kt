@@ -12,9 +12,10 @@ import no.rosbach.pass.phone.MainActivity
 class TestPhone(private val instrumentation: Instrumentation, takesScreenshots: Boolean) {
     val application = instrumentation.targetContext.applicationContext as TestApplication
 
-    val screen = Screen(instrumentation.uiAutomation, takesScreenshots.takeIf { it }?.let {
-        application.serverFile("screenshots")
-    })
+    val screen = Screen(
+        instrumentation.uiAutomation,
+        application.screenshots.takeIf { takesScreenshots }?.also { check(it.isDirectory || it.mkdirs()) },
+    )
 
     /** The address of the store on the test server. */
     val storeUrl: String get() = application.serverFile("url").readText()
@@ -24,6 +25,10 @@ class TestPhone(private val instrumentation: Instrumentation, takesScreenshots: 
         val output = instrumentation.uiAutomation.executeShellCommand(command)
         return ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes().decodeToString() }
     }
+
+    /** The number of the process [name] of the app, by default that with its screens, or null when there is none. */
+    fun process(name: String = application.packageName): Int? =
+        run("pidof $name").trim().ifEmpty { return null }.substringBefore(' ').toInt()
 
     /** Opens the app, as from the launcher. */
     fun openApp() = open<MainActivity>()

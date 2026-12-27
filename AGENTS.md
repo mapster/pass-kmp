@@ -93,7 +93,8 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
   phone, the owner's virtual one, or `adb kill-server`. Always `adb -s "$ANDROID_SERIAL"`. Never open Chrome or another
   app that asks to accept terms.
 - To add a self-test, write a function of `TestPhone`, and name it in the list in `SelfTests.kt`. Each starts as after
-  the app was installed, in a process of its own. It finds things by the texts that the user sees.
+  the app was installed, in a process of its own. It finds things by the texts that the user sees. One that ends the
+  app needs `isOutside`, and finds nothing of the app in its memory.
 - Every activity of ours is a `ProtectedActivity`: no screenshots, and no autofill in our own fields. For Compose,
   `importantForAutofill` alone does nothing. Nothing in the manifests is exported but the launcher activity and the
   autofill service.

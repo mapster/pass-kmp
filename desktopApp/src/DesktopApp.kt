@@ -28,7 +28,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
@@ -52,8 +51,12 @@ import no.rosbach.pass.app.Hotkey
 import no.rosbach.pass.app.HotkeyAnswer
 import no.rosbach.pass.app.HotkeyStatus
 import no.rosbach.pass.app.PassApp
+import no.rosbach.pass.app.Quitting
+import no.rosbach.pass.app.QuittingApp
 import no.rosbach.pass.app.StoreModels
 import no.rosbach.pass.app.browse.MainModel
+import no.rosbach.pass.app.cancelAtEnd
+import no.rosbach.pass.app.closeAtEnd
 import no.rosbach.pass.app.copy.Copied
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.SecretClipboard
@@ -176,8 +179,20 @@ class DesktopApp(
     /** Whether the main window failed when it was to ask that, and hasn't worked since. */
     private var hasFailedToAsk = false
 
-    /** Waits for a change to the store that the user has said yes to, and then quits. */
-    private var quittingLater: Job? = null
+    private val quitting = Quitting(
+        ui,
+        object : QuittingApp {
+            override val main get() = this@DesktopApp.main
+            override val isMainOpen get() = this@DesktopApp.isMainOpen
+            override val canAsk get() = isMainOpen || !hasFailedToAsk
+            override var isQuitWanted by this@DesktopApp::isQuitWanted
+            override fun openMain() = this@DesktopApp.openMain()
+            override fun onQuit() {
+                isQuitting = true
+                this@DesktopApp.onQuit()
+            }
+        },
+    )
 
     /** Whether the popup was asked for before it was known whether there is a store. */
     private var isPopupWanted = false
@@ -430,53 +445,19 @@ class DesktopApp(
     }
 
     /**
-     * As the user chooses it: ends the app, but when that would lose a draft, the main window asks first. If it can't
-     * be shown, the second time ends the app. Returns whether the app goes on for now, also when that is only until a
-     * change has been made, see [quit].
+     * As the user chooses it outside of the main window, see [Quitting.ask]. When that window can't be shown, the
+     * second time ends the app, whatever is in a draft. Returns whether the app goes on for now.
      */
     @IgnorableReturnValue
-    internal fun askToQuit(): Boolean {
-        val draft = main?.editor?.state?.value
-        // The fields of an open window may have changes that the draft hasn't got yet.
-        val mayLoseDraft = draft != null && (draft.isDirty || isMainOpen)
-        if (!mayLoseDraft || hasFailedToAsk && !isMainOpen) {
-            quit()
-            return !isQuitting
-        }
-        isQuitWanted = true
-        openMain()
-        return true
-    }
+    internal fun askToQuit(): Boolean = quitting.ask()
 
     /** The user keeps the draft, and so the app goes on. */
     internal fun stay() {
         isQuitWanted = false
     }
 
-    /**
-     * Ends the app. A rename, a deletion or a repair that the user has said yes to is waited for first, as a save is.
-     * When that fails, the app goes on, and the main window says why.
-     */
-    internal fun quit() {
-        if (isQuitting || quittingLater?.isActive == true) return
-        val main = main
-        if (main != null && main.isChanging) {
-            quittingLater = ui.launch {
-                val areMade = main.awaitChanges()
-                quittingLater = null
-                // There may be another one by now, or a draft.
-                if (areMade) {
-                    askToQuit()
-                } else {
-                    stay()
-                    openMain()
-                }
-            }
-            return
-        }
-        isQuitting = true
-        onQuit()
-    }
+    /** Ends the app, see [Quitting.quit]. */
+    internal fun quit() = quitting.quit()
 
     /**
      * Stops everything, clears the clipboard, forgets the PIN and locks the card if it was unlocked here. Close the
@@ -508,25 +489,14 @@ class DesktopApp(
         step("Giving up the hotkey") { globalHotkey?.close() }
         step("Closing the coroutines") {
             runBlocking {
-                // Something that waits for a touch of the card can't be stopped.
-                withTimeoutOrNull(JOIN_TIME) { scope.coroutineContext.job.cancelAndJoin() }
-                    ?: LOG.warn("Something is still going on, and is left behind")
+                if (!scope.cancelAtEnd()) LOG.warn("Something is still going on, and is left behind")
             }
         }
-        step("Clearing the clipboard") { clearClipboard() }
+        step("Clearing the clipboard") {
+            if (secrets?.closeAtEnd() == false) LOG.warn("The clipboard couldn't be cleared")
+        }
         step("Closing the app") { app.close() }
         appScope.cancel()
-    }
-
-    /** Tries again when another program is using it, since the timer that does so otherwise has ended. */
-    private fun clearClipboard() {
-        val secrets = secrets ?: return
-        repeat(CLEARING_TRIES) {
-            secrets.close()
-            if (secrets.clearsAt.value == null) return
-            Thread.sleep(CLEARING_PAUSE_MILLIS)
-        }
-        LOG.warn("The clipboard couldn't be cleared")
     }
 
     /** Does one of several things that don't depend on each other. When it fails, the others are still done. */
@@ -540,18 +510,15 @@ class DesktopApp(
         private val LOG = LoggerFactory.getLogger(DesktopApp::class.java)
 
         /**
-         * More than all steps take: 1 second for the tray, 1 for the hotkey, [JOIN_TIME], what the clipboard takes, and
-         * 2 for the card.
+         * More than all steps take: 1 second for the tray, 1 for the hotkey, 3 for the coroutines, what the clipboard
+         * takes, and 2 for the card.
          */
         internal val CLOSING_TIME = 8.seconds
-        private val JOIN_TIME = 3.seconds
         /** A card that takes longer probably waits for a touch. It doesn't say so. */
         private val TOUCH_AFTER = 1.5.seconds
         /** After this, the settings say that there is no answer about the hotkey yet. */
         private val ANSWER_TIME = 1.seconds
         private const val HURRY_MILLIS = 500L
-        private const val CLEARING_TRIES = 5
-        private const val CLEARING_PAUSE_MILLIS = 100L
     }
 }
 

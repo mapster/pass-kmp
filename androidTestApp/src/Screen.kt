@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTER
 import android.app.UiAutomation
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.graphics.Region
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.InputDevice
@@ -12,6 +13,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE
+import android.view.accessibility.AccessibilityWindowInfo
 import java.io.File
 
 /**
@@ -70,8 +72,22 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
 
     fun back() = press(KeyEvent.KEYCODE_BACK)
 
-    /** Waits until [text] isn't on the screen. */
-    fun isGone(text: String) = waitFor("'$text' to go away") { if (nodes().none { it.says(text) }) Unit else null }
+    /** Waits until [text] isn't on the screen. While windows change, there may be nothing at all, but that isn't it. */
+    fun isGone(text: String) = waitFor("'$text' to go away") {
+        val windows = windows()
+        val hasApp = windows.any { [window, _] -> window.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        if (hasApp && windows.none { [_, root] -> root.withChildren().any { it.says(text) } }) Unit else null
+    }
+
+    /** Scrolls down until [text] can be tapped, in whatever can be scrolled. */
+    fun scrollTo(text: String) = waitFor("'$text' after scrolling") {
+        if (placeOf(text) != null) return@waitFor Unit
+        for (node in nodes().filter { it.isScrollable }.toList()) {
+            // It says whether there was any more of it.
+            val _ = node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+        }
+        null
+    }
 
     /** The texts on the screen now, from the top window down. */
     fun texts(): List<String> = nodes().flatMap { it.texts() }.distinct().toList()
@@ -81,7 +97,6 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
         val directory = screenshots ?: return
         Thread.sleep(SETTLING_MILLIS)
         val picture = checkNotNull(automation.takeScreenshot()) { "There is no screenshot" }
-        directory.mkdirs()
         File(directory, "$name.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
@@ -98,10 +113,21 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
     private fun find(text: String): AccessibilityNodeInfo =
         waitFor("'$text'") { nodes().firstOrNull { it.says(text) } }
 
-    /** Where [text] can be tapped now, or null. A disabled button isn't, nor what is out of sight. */
+    /**
+     * Where [text] can be tapped now, or null. A disabled button can't be, nor what is out of sight, or under another
+     * window, such as what Android shows for a while after something was copied.
+     */
     private fun placeOf(text: String): Rect? {
-        val node = nodes().firstOrNull { it.says(text) && it.isVisibleToUser && it.isEnabled } ?: return null
-        return Rect().also(node::getBoundsInScreen).takeUnless { it.isEmpty }
+        val above = Region()
+        for ([window, root] in windows()) {
+            val node = root.withChildren().firstOrNull { it.says(text) && it.isVisibleToUser && it.isEnabled }
+            if (node != null) {
+                val place = Rect().also(node::getBoundsInScreen)
+                return place.takeUnless { it.isEmpty || above.contains(it.centerX(), it.centerY()) }
+            }
+            val _ = above.op(Region().also(window::getRegionInScreen), Region.Op.UNION)
+        }
+        return null
     }
 
     private fun <T : Any> waitFor(what: String, look: () -> T?): T {
@@ -113,10 +139,16 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
         }
     }
 
-    /** Anew each time: what Android remembers of them may be older than the screen. */
-    private fun nodes(): Sequence<AccessibilityNodeInfo> {
+    private fun nodes(): Sequence<AccessibilityNodeInfo> =
+        windows().asSequence().flatMap { [_, root] -> root.withChildren() }
+
+    /**
+     * Those that have something in them, from the top one down. Anew each time: what Android remembers of them may be
+     * older than the screen.
+     */
+    private fun windows(): List<Pair<AccessibilityWindowInfo, AccessibilityNodeInfo>> {
         val _ = automation.clearCache()
-        return automation.windows.asSequence().mapNotNull { it.root }.flatMap { it.withChildren() }
+        return automation.windows.mapNotNull { window -> window.root?.let { window to it } }
     }
 
     /** Those that change or go while this looks are left out. */

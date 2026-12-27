@@ -5,11 +5,12 @@ import android.app.Instrumentation
 import android.os.Bundle
 
 /**
- * Runs the self-test whose name is in the argument `test`, or gives the names of all of them with the argument `list`.
+ * Runs the self-test whose name is in the argument `test`, or gives the names of all of them with the argument `list`:
+ * all in `tests`, and those that [OutsideSelfTest] must run in `outside`.
  * scripts/android-selftest.sh runs each in a process of its own, after erasing what the app has kept. With the argument
  * `screenshots`, [Screen.screenshot] takes some, and so the windows aren't kept secret.
  */
-class SelfTest : Instrumentation() {
+open class SelfTest : Instrumentation() {
     private lateinit var arguments: Bundle
 
     override fun onCreate(arguments: Bundle?) {
@@ -19,22 +20,31 @@ class SelfTest : Instrumentation() {
     }
 
     override fun onStart() {
-        if (arguments.containsKey("list")) return end("tests", selfTests.joinToString("\n") { it.name })
+        if (arguments.containsKey("list")) {
+            fun names(tests: List<SelfTestFunction>) = tests.joinToString("\n") { it.name }
+            return end("tests" to names(selfTests), "outside" to names(selfTests.filter { it.isOutside }))
+        }
         val name = arguments.getString("test")
-        val test = selfTests.find { it.name == name } ?: return end("failure", "There is no test '$name'")
+        val test = selfTests.find { it.name == name } ?: return end("failure" to "There is no test '$name'")
         val takesScreenshots = arguments.containsKey("screenshots")
         val phone = TestPhone(this, takesScreenshots)
-        phone.application.isScreenSecret = !takesScreenshots
         try {
             test.run(phone)
-            end("result", "PASSED")
+            end("result" to "PASSED")
         } catch (e: Throwable) {
-            phone.screen.screenshot("failed")
+            try {
+                phone.screen.screenshot("failed")
+            } catch (another: Exception) {
+                e.addSuppressed(another)
+            }
             // The message is ours, and there is nothing secret on this phone.
-            end("failure", e.stackTraceToString())
+            end("failure" to e.stackTraceToString())
         }
     }
 
-    private fun end(key: String, value: String) =
-        finish(Activity.RESULT_OK, Bundle().apply { putString(key, value) })
+    private fun end(vararg results: Pair<String, String>) =
+        finish(Activity.RESULT_OK, Bundle().apply { for ([key, value] in results) putString(key, value) })
 }
+
+/** The same in a process of its own, beside that of the app. The test goes on when the app ends. */
+class OutsideSelfTest : SelfTest()
