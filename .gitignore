@@ -10,4 +10,7 @@ xcuserdata
 # Keys that sign the Android app. None belongs here, see docs/android-signing-key.md.
 *.keystore
 *.jks
+*.p12
+*.pfx
+signing.key
 keystore.properties

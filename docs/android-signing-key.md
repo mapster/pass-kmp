@@ -24,7 +24,8 @@ into **PIV**.
 - `ykman piv …` never touches the OpenPGP keys, not even `ykman piv reset`, which erases all that is in PIV and nothing
   else. **Never run `ykman openpgp reset`, `ykman config reset` or `scripts/setup-hw-test-card.sh` here.** The first and
   the last erase the keys of a store.
-- `ykman piv info` changes nothing and costs no attempt. It shows how many are left for the PIN.
+- `ykman piv info` changes nothing and costs no attempt. It shows how many are left for the PIN: `3` before firmware 5.3,
+  and `3/3` from that on.
 
 What your firmware can do, which `ykman info` shows:
 
@@ -62,7 +63,7 @@ The commands say `"${KEY:?}"`, so that they stop when you have forgotten this.
 ### What is needed
 
 - [ ] `ykman`, and the packages `ykcs11` and `pcscd`: `sudo apt install yubikey-manager ykcs11 pcscd`
-- [ ] A JDK on the `PATH`, 17 or newer, and the Android SDK with build-tools.
+- [ ] A JDK on the `PATH`, 17 or newer, `python3`, and the Android SDK with build-tools.
 
 ## Part 1: the rehearsal, with the test YubiKey
 
@@ -75,7 +76,7 @@ The commands say `"${KEY:?}"`, so that they stop when you have forgotten this.
   ykman --device "${KEY:?}" piv info
   ```
 
-  It says `PIN tries remaining: 3`, and has no line that begins with `Slot 9C`.
+  It says `PIN tries remaining:` and `3`, or `3/3`, and has no line that begins with `Slot 9C`.
   - *If there is a slot 9C:* something is there already, and importing a key **replaces it without asking**. Stop, unless
     you know that it is from an earlier rehearsal.
   - Firmware before 5.3 doesn't tell of a key that has no certificate. It also says `Private key type: EMPTY` for each
@@ -143,8 +144,9 @@ In the rehearsal, make it on this computer. The files are in the memory, and gon
 
   **Both options matter.** They can't be changed later without importing the key again. Without the first, slot 9c wants the
   PIN before each signature, which Java can't do.
-- [ ] The certificate, which Java finds the key by. With `--verify`, ykman first has the key sign something, so touch the
-  YubiKey when it blinks.
+- [ ] The certificate, which Java finds the key by. This asks for the password of the file and for the PIN again, and from
+  firmware 5.3 on for the PIN once more. With `--verify`, ykman then has the key sign something, so touch the YubiKey
+  when it blinks.
 
   ```sh
   ykman --device "${KEY:?}" piv certificates import --verify 9c /dev/shm/signing/signing.p12
@@ -158,18 +160,20 @@ In the rehearsal, make it on this computer. The files are in the memory, and gon
 - [ ] In the root of the repository:
 
   ```sh
-  PASSKMP_SIGN=piv PASSKMP_SIGN_ALIAS='X.509 Certificate for Digital Signature' scripts/build-apk.sh ~/passkmp-apk
+  PASSKMP_SIGN=piv PASSKMP_SIGN_ALIAS='X.509 Certificate for Digital Signature' scripts/build-apk.sh ~/passkmp-rehearsal
   ```
 
-  It first says which YubiKey has the key, with its serial number. **If that isn't the number in `KEY`, press Ctrl+C.** No
-  PIN was sent then. After the build it asks for a "keystore password": that is the PIN of PIV. Then touch the YubiKey
-  each time it blinks, which should be three times.
+  It first says which YubiKey has the key, with its serial number, and then builds for some minutes. Leave the YubiKey in.
+  After the build it looks again, and stops when another one is there. Then it names the YubiKey once more, and asks for a
+  "keystore password": that is the PIN of PIV. **If the number isn't the one in `KEY`, press Ctrl+C** in place of typing
+  it. No PIN was sent then. After the PIN, touch the YubiKey each time it blinks, which should be three times.
   - *If it says that the PIN is wrong:* that cost one attempt. Don't guess again.
-  - *If it lists several keys:* the name of the key is another than here. Give the right one in `PASSKMP_SIGN_ALIAS`. Slot
-    9c is the one for "Digital Signature". Every YubiKey also has one for "PIV Attestation", which is Yubico's.
+  - *If it says that there is no certificate with that name:* no PIN was sent. Run the command again without
+    `PASSKMP_SIGN_ALIAS='…'`. It then lists the names, or uses the only one. Slot 9c is the one for "Digital Signature".
+    Most YubiKeys also have one for "PIV Attestation", which is Yubico's.
   - *If it stops with an error after some seconds without a touch:* the YubiKey gave up waiting. Run it again.
   - *If it can't sign at all, though the PIN is right:* note what it says. Until that is solved,
-    `PASSKMP_SIGN=/dev/shm/signing/signing.p12 scripts/build-apk.sh ~/passkmp-apk` signs with the file. It is the same
+    `PASSKMP_SIGN=/dev/shm/signing/signing.p12 scripts/build-apk.sh ~/passkmp-rehearsal` signs with the file. It is the same
     key, so the phone doesn't see a difference.
 - [ ] It prints the SHA-256 that you wrote down, and the name of the APK.
 
@@ -180,7 +184,7 @@ This APK is the one for part 3 of the [manual test](./manual-test-android.md).
 - [ ] Sign the app with the file:
 
   ```sh
-  PASSKMP_SIGN=/dev/shm/signing/signing.p12 scripts/build-apk.sh ~/passkmp-apk
+  PASSKMP_SIGN=/dev/shm/signing/signing.p12 scripts/build-apk.sh ~/passkmp-rehearsal
   ```
 
   It asks for the password of the file, and prints the same SHA-256.
@@ -194,7 +198,10 @@ This APK is the one for part 3 of the [manual test](./manual-test-android.md).
 
 ## Part 2: the real key, with your real YubiKey
 
-It is the same as part 1, but for what is here. Its APK can't replace one from part 1: uninstall that first.
+It is the same as part 1, but for what is here. Its APK can't replace one from part 1 on the phone: uninstall that first.
+**It goes into another directory, `~/passkmp-apk`**, so that you can't mix them up. Write that in place of
+`~/passkmp-rehearsal` wherever part 1 has it. First delete the APK of the rehearsal, once you are done with part 3 of the
+manual test: `rm -r ~/passkmp-rehearsal`.
 
 - [ ] Unplug the test YubiKey, and plug in your real one. Open a **new terminal**, and set `KEY` to **the number of your
   real YubiKey**.
@@ -211,15 +218,16 @@ It is the same as part 1, but for what is here. Its APK can't replace one from p
 - [ ] On your usual computer, plug in one of the sticks. Do 1.4, with the path of the file on the stick in place of
   `/dev/shm/signing/signing.p12`. ykman reads the file from there, so don't copy it to the computer.
 - [ ] Do 1.5. Compare the SHA-256 with the one that you wrote down.
-- [ ] Have the script refuse any other key from now on. The SHA-256 is no secret, as every APK has the certificate. Put it in
-  this file, and commit it:
+- [ ] Have the script refuse any other key from now on, before it asks for the PIN. The SHA-256 is no secret, as every APK
+  has the certificate. Put it in this file, and commit it:
 
   ```sh
   echo THE_SHA_256 > packaging/android-certificate
   ```
 
-- [ ] Do 1.6 with the file on the stick, once. Then keep the two sticks in different places, and the password in a third,
-  **not only in the store that this app opens**. If you copied `signing.p12` anywhere else, delete that.
+- [ ] Do 1.6 with the file on the stick, once. With a file, another key is only noticed after signing, and nothing is
+  made. Then keep the two sticks in different places, and the password in a third, **not only in the store that this app
+  opens**. If you copied `signing.p12` anywhere else, delete that.
 
 ## Later
 

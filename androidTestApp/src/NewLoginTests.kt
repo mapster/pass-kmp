@@ -326,34 +326,18 @@ fun TestPhone.`Quit asks about each login that is not saved and may be in use`()
     screen.waitFor("Unlock")
 }
 
-/** Looks at all files of the app, and at what Android tells of it. */
-private fun TestPhone.checkNowhere(secret: String, moment: String) {
-    val directories = listOfNotNull(application.dataDir, application.getExternalFilesDir(null))
-    val bytes = secret.encodeToByteArray()
-    for (file in directories.flatMap { it.walkTopDown().filter(File::isFile) }) {
-        check(!file.readBytes().has(bytes)) { "$moment: it is in $file" }
-    }
-    for (command in listOf("logcat -d -b all", "dumpsys activity", "dumpsys notification --noredact")) {
-        val output = run(command)
-        check(output.length > 1000) { "$command says nothing: $output" }
-        check(secret !in output) { "$moment: it is in $command" }
-    }
-}
-
-private fun ByteArray.has(part: ByteArray): Boolean =
-    (0..size - part.size).any { start -> part.indices.all { this[start + it] == part[it] } }
-
 fun TestPhone.`nothing of either is in a file or the log or dumpsys activity`() {
+    keepLog()
     setUpToFill()
     withPages("login" to form(SIGN_UP_FIELDS)) {
         takeSuggestion("Web user", NEW_PASSWORD)
         screen.waitFor("Save and fill")
         val password = draftPassword()
-        checkNowhere(password, "In the sheet for a new password")
+        checkNowhere(listOf(password), "In the sheet for a new password")
         screen.fill("Name", newName())
         screen.tap("Save and fill")
         waitUntil("it is filled in") { screen.texts().any { it.endsWith("$password and $password") } }
-        checkNowhere(password, "After it was saved")
+        checkNowhere(listOf(password), "After it was saved")
     }
     openNativeForm()
     screen.tap(NativeFormActivity.PASSWORD)
@@ -363,9 +347,9 @@ fun TestPhone.`nothing of either is in a file or the log or dumpsys activity`() 
     agreeToSave()
     screen.waitFor("User name")
     check(draftPassword() == TYPED)
-    checkNowhere(TYPED, "In the sheet for a typed login")
+    checkNowhere(listOf(TYPED), "In the sheet for a typed login")
     screen.home()
     // Android writes what it keeps of an activity when that stops.
     Thread.sleep(3000)
-    checkNowhere(TYPED, "In the background")
+    checkNowhere(listOf(TYPED), "In the background")
 }

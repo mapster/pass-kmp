@@ -1,6 +1,5 @@
 package no.rosbach.pass.test
 
-import android.util.Log
 import kotlinx.coroutines.runBlocking
 import no.rosbach.pass.app.text.NEW_PASSWORD
 import no.rosbach.pass.core.crypto.Plaintext
@@ -10,8 +9,6 @@ import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.PassCrypto
 import no.rosbach.pass.crypto.keys.PublicKeyring
 import no.rosbach.pass.cardsim.TestKey
-import java.io.File
-import kotlin.io.encoding.Base64
 
 // Nothing else on the phone may have any of these. What is typed is ASCII, as a keyboard can't type the rest.
 private const val PIN = "73914682"
@@ -24,12 +21,14 @@ private const val PIN_REMEMBERED = "YubiKey PIN remembered"
 
 /**
  * What a person does with the app, from the first start on: fills in a web page, makes an account, settles a conflict
- * with another device, and has the PIN forgotten. Then no secret may be in any file of the app, nor in what Android
- * logs or tells of it, as in `DesktopEndToEndTest`.
+ * with another device, and has the PIN forgotten. After each of these, no secret may be in any file of the app, nor in
+ * what Android logs or tells of it, as in `DesktopEndToEndTest`.
  */
 fun TestPhone.`from the setup to daily use and no secret is left anywhere`() {
+    keepLog()
     application.key.pin = PIN
     setUp(PIN)
+    checkNowhere(listOf(PIN), "After the setup")
     fillOtherApps()
 
     withPages("login" to page("<form>$USER_FIELD<br>$PASSWORD_FIELD</form>")) {
@@ -38,6 +37,7 @@ fun TestPhone.`from the setup to daily use and no secret is left anywhere`() {
         agree()
         // The PIN is still there from the setup.
         tapKey("The page has alice and $PASSWORD")
+        checkNowhere(listOf(PIN, PASSWORD), "After the fill")
     }
 
     val name = newName()
@@ -55,6 +55,7 @@ fun TestPhone.`from the setup to daily use and no secret is left anywhere`() {
     syncNow()
     tapKey("Synced just now")
     check(isAllPushed()) { "The server doesn't have the new account" }
+    checkNowhere(listOf(PIN, LOGIN, PASSWORD, generated), "After the new account")
 
     changeOnAnotherDevice(name)
     changeHere(name)
@@ -62,6 +63,8 @@ fun TestPhone.`from the setup to daily use and no secret is left anywhere`() {
     tapKey("Sync stopped: 1 conflict")
     settle(name)
     checkInAnotherClone(name, "after-the-conflict")
+    val secrets = listOf(PIN, LOGIN, PASSWORD, generated, OWN_PASSWORD, OTHER_PASSWORD)
+    checkNowhere(secrets, "After the conflict")
 
     val _ = run("cmd statusbar expand-notifications")
     screen.swipe(PIN_REMEMBERED)
@@ -70,7 +73,8 @@ fun TestPhone.`from the setup to daily use and no secret is left anywhere`() {
     openApp()
     waitUntil("the PIN is forgotten") { !application.phone.app.card.pinCached.value }
 
-    checkNothingIsLeft(listOf(PIN, LOGIN, PASSWORD, generated, OWN_PASSWORD, OTHER_PASSWORD))
+    checkNowhere(secrets, "At the end")
+    checkSearchFinds(secrets)
 }
 
 /** From the list of entries, or the sync below it. */
@@ -131,66 +135,6 @@ private fun TestPhone.settle(name: String) {
     screen.scrollTo("Keep the chosen versions")
     screen.tap("Keep the chosen versions")
     tapKey { waitUntil("the choice is pushed") { isAllPushed() } }
-    check(application.phone.main.value?.syncState?.value?.conflicts?.isEmpty() == true) { "It isn't settled" }
-}
-
-private fun TestPhone.checkNothingIsLeft(secrets: List<String>) {
-    val forms = secrets.flatMap(::formsOf)
-    val directories = listOfNotNull(application.dataDir, application.getExternalFilesDir(null))
-    fun inFiles() = directories.flatMap { directory ->
-        directory.walkTopDown().flatMap { file ->
-            val content = if (file.isFile) file.readBytes().asCharacters() else ""
-            val name = file.name.encodeToByteArray().asCharacters()
-            forms.filter { it.isIn(name) || it.isIn(content) }.map { it to file }
-        }
-    }
-    fun inOutput(command: String): List<Form> {
-        val output = run(command).encodeToByteArray().asCharacters()
-        return forms.filter { it.isIn(output) }
-    }
-    check(inFiles().isEmpty()) { "They are in files: ${inFiles()}" }
-    for (command in listOf("dumpsys activity", "dumpsys notification --noredact", LOG)) {
-        check(inOutput(command).isEmpty()) { "They are in $command: ${inOutput(command)}" }
-    }
-
-    // It has looked at the right places, and finds each of them there.
-    val control = File(storeDirectory, ".git/control")
-    control.writeBytes(forms.map { it.bytes }.reduce { all, next -> all + " and ".encodeToByteArray() + next })
-    check(inFiles().toSet() == forms.map { it to control }.toSet()) { "The search in files doesn't find all" }
-    check(control.delete())
-    // Android logs text. The rest can only be there as text, too.
-    for (form in forms.filter { it.isText }) Log.i("control", form.bytes.decodeToString())
-    waitUntil("the search in the log finds all") { inOutput(LOG).containsAll(forms.filter { it.isText }) }
-}
-
-private const val LOG = "logcat -d -b all"
-
-/** Every byte is one of them, so that it can be searched. */
-private fun ByteArray.asCharacters() = toString(Charsets.ISO_8859_1)
-
-/** A secret as it could end up in a file or a log. */
-private class Form(private val description: String, val bytes: ByteArray, val isText: Boolean = true) {
-    private val characters = bytes.asCharacters()
-
-    fun isIn(content: String) = characters in content
-
-    override fun toString() = description
-}
-
-private fun formsOf(secret: String): List<Form> {
-    val bytes = secret.encodeToByteArray()
-    val hex = bytes.toHexString()
-    // What Base64 makes of it depends on how many bytes come before it. Its ends depend on what those are.
-    val encoded = (0..2).map { before ->
-        val whole = Base64.encode(ByteArray(before) + bytes)
-        whole.substring(if (before == 0) 0 else before + 1, (before + bytes.size) * 8 / 6)
-    }
-    return listOf(
-        Form("$secret as text", bytes),
-        Form("$secret as UTF-16", secret.toByteArray(Charsets.UTF_16LE), isText = false),
-        Form("$secret as UTF-16BE", secret.toByteArray(Charsets.UTF_16BE), isText = false),
-        Form("$secret as hex", hex.encodeToByteArray()),
-        Form("$secret as upper-case hex", hex.uppercase().encodeToByteArray()),
-        Form("$secret as an array", bytes.joinToString(", ").encodeToByteArray()),
-    ) + encoded.mapIndexed { before, text -> Form("$secret in Base64 after $before bytes", text.encodeToByteArray()) }
+    // The app hears of it after the files have it.
+    waitUntil("it is settled") { application.phone.main.value?.syncState?.value?.conflicts?.isEmpty() == true }
 }

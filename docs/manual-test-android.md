@@ -110,6 +110,8 @@ and a program on your computer serves it. The phone reaches it through the cable
   Choose **Clone**, and **Trust** for the host. It is your own computer.
 - [ ] The PIN pad comes. Type a **wrong** PIN once, such as `111111`, then **Hold key**. It says "Wrong PIN. 2 attempts
   left.", and the pad is there again. Take the key away, type `123456`, and hold it again.
+  - *If it fails after several wrong PINs, or after a long wait:* the server gives 120 seconds to log in, and typing PINs
+    counts towards that. Choose **Clone** again.
 - [ ] Choose **Trust these keys**. Five entries are listed. When Android asks whether the app may notify you, allow it.
 
 ### 1.4 The screens
@@ -123,7 +125,8 @@ and a program on your computer serves it. The phone reaches it through the cable
   now** and **Hold key** push it.
 - [ ] Turn the phone while you type in that form, and at the PIN pad. What you typed stays. On a turned phone, **Cancel** and
   "Use the keyboard" at the pad need scrolling. That is known.
-- [ ] Nothing is under the camera or cut off, in the light and the dark theme, and with the largest letters.
+- [ ] Nothing is under the camera or cut off, in the light and the dark theme, and with the largest letters. On a very
+  small screen, some buttons need scrolling, such as **Trust this key**. That is known.
 - [ ] The app can't be seen among the recent apps, and a screenshot of it is refused or black.
 - [ ] If you can, turn TalkBack on, and type the PIN on the pad with it.
 
@@ -133,9 +136,9 @@ and a program on your computer serves it. The phone reaches it through the cable
   the PIN.
   - *If it can't be swiped away, or comes back by itself:* a fault worth reporting.
 - [ ] Unlock again. In the notification, **Forget PIN** does the same.
-- [ ] Unlock again, begin a **New entry**, type a password, and go home without saving. The notification, opened up, has
-  one more line: "A password isn't saved yet. Tap to open it." Swipe it away: the PIN is forgotten, and a notification
-  "Unsaved password" is left. Tap that. What you typed is still there. Discard it.
+- [ ] Unlock again, begin a **New entry**, type a name and a password, and go home without saving. The notification,
+  opened up, has one more line: "A password isn't saved yet. Tap to open it." Swipe it away: the PIN is forgotten, and a
+  notification "Unsaved password" is left. Tap that. What you typed is still there. Discard it.
 - [ ] Copy a password from the list, and paste it in another app. After 45 seconds it can't be pasted.
 - [ ] Copy one, turn the screen off, and wait for 2 minutes. Turn it on, unlock, and paste: it is gone. It may only have
   been cleared as the screen went on, since the phone sleeps. That is known.
@@ -181,24 +184,31 @@ Nobody has tried this. The names in Chrome are from
 - [ ] Open `http://localhost:8765/login.html` in Chrome, and tap **User name**. Above the keyboard, **Search in pass…** is
   offered.
   - *If nothing is offered:* close the keyboard and tap the field again. Then try another keyboard, such as Gboard, or
-    look for a menu at the field. Note which of them helped.
+    look for a menu at the field, which offers the same. Note which of them helped.
   - *If Chrome offers passwords of its own:* the choice in Chrome isn't on, or Chrome hasn't restarted.
 - [ ] Tap it, choose `example.com`, and read the question: it says that this page isn't encrypted, which is true. Choose
   **Fill in anyway**. Give the PIN if it asks, and **Hold key**. Both fields are filled in: `alice`, and a password.
-- [ ] Load the page again. `personal/example.com` is now offered by name. It takes one tap and no PIN.
+- [ ] Load the page again. `personal/example.com` is now offered by name. Choose it, and **Fill in anyway**, which is asked
+  each time on a page that isn't encrypted. It takes the key once, and no PIN.
 - [ ] `user.html`: choose the entry, hold the key, tap **Next**, and choose it on the next page. That takes no key.
 - [ ] `signup.html`: tap **New password** and then **New password…**. Give it a name, such as `personal/made-in-chrome`, and
   choose **Save and fill**. All three fields are filled in, and Android doesn't ask to save it when you send the form.
-- [ ] `change.html`: tap a field for the new password, **New password…**, choose `personal/made-in-chrome`, and **Update and
-  fill**, with the key. Before that, the sheet says that the old password is filled in too. Both are then in the form.
+- [ ] `change.html`: tap a field for the new password, and **New password…**. The sheet is for replacing the password of
+  `personal/made-in-chrome`. If it names another entry, choose **Save as another**, and then the right one below. It says
+  that the old password is filled in too. **Update and fill**, with the key: both are then in the form.
 - [ ] `login.html`: type a user name and a password by hand, and send it. Android asks whether to save it. Say yes: the app
   opens with what you typed, as a new entry. It has no **Generate**. Below, it offers the entries of this site.
 - [ ] There, choose `personal/example.com`, unless the user name that you typed is `alice`. The sheet says which user
   the password is for. **Update**, with the key: it asks, as that entry is for `alice`. **Save as another** goes back
   to the new entry, and nothing was replaced. **Update anyway** would do it.
-- [ ] Go home without saving, open the app, and choose **Settings**, **Quit**. It asks about that login first, and ends
-  once you have saved or discarded it.
-- [ ] Tap **Search in pass…**, and go home while it asks for the key. Nothing asks for it any more, also not in the app.
+- [ ] Go home without saving, open the app, and choose **Settings**, **Quit**. It shows that login first. Discard it:
+  **Cancel**, then **Discard**. The app ends.
+- [ ] On `login.html` again, tap **Search in pass…** and choose an entry. It asks for the PIN, as Quit has ended the app.
+  Go home while it asks for the key. Nothing asks for it any more, also not in the app.
+- [ ] Lock the phone while `login.html` is open and its field is chosen. Nothing is offered while it is locked. Unlock it,
+  and tap the field: the entry is offered again. This was never run, only reasoned about.
+- [ ] *If you use a private space or a work profile:* the app outside isn't offered in there. It would have to be
+  installed there too, with a setup of its own. This was never run either.
 
 ### 1.8 Firefox
 
@@ -235,7 +245,7 @@ Nobody has tried this. The names in Chrome are from
 - [ ] Go through part 1 of [the key that signs the Android app](./android-signing-key.md), on the computer. It is a rehearsal
   with a key that is thrown away. It has nothing to do with the PIN of your store.
 
-The APK that it makes is for part 3. Before part 4, go through its part 2.
+The APK that it makes, in `~/passkmp-rehearsal`, is for part 3. Before part 4, go through its part 2.
 
 ## Part 3: USB, with the test YubiKey
 
@@ -252,7 +262,7 @@ only in for the installation.
 - [ ] Connect the cable, and set `PHONE`. Install the APK from part 2:
 
   ```sh
-  adb -s "${PHONE:?}" install -r ~/passkmp-apk/passkmp_*.apk
+  adb -s "${PHONE:?}" install -r ~/passkmp-rehearsal/passkmp_"$(cat packaging/version)".apk
   ```
 
   - *If you haven't done part 2:* `./kotlin build -m androidApp`, and install
@@ -275,6 +285,8 @@ only in for the installation.
 - [ ] Type a **wrong PIN, once**: `111111`. It says "Wrong PIN. 2 attempts left." Then the right one. That sets the count
   back to 3.
 - [ ] Compare the fingerprint of the key, and choose **Trust these keys**. The entries are there.
+- [ ] *If the app asks for the file of a key*, with **Import key…**: when Android ends the app while you choose the file, the
+  choice is lost. Choose it again. That is known.
 
 ### 3.3 Use it
 
@@ -284,6 +296,8 @@ only in for the installation.
   - *If it asks for the PIN, or stops with an error:* note what it says.
 - [ ] Choose **Forget PIN** in the settings, with the YubiKey plugged in. Unlock an entry: it asks for the PIN.
   - *If it shows the entry without asking:* the YubiKey wasn't locked. That is a fault worth reporting.
+  - Known: when you swipe the notification away while the app isn't in front, a YubiKey that stays plugged in isn't locked.
+    The app asks for the PIN all the same, and Android lets no other app use the YubiKey without asking you.
 - [ ] *If it says "The YubiKey doesn't answer. Pull it out and plug it in again.":* do that. It must help. Note what you
   did before.
 - [ ] With a touch: on the computer, **with only the test YubiKey plugged in**, and its number in `KEY` as in the signing
@@ -307,9 +321,10 @@ only in for the installation.
 
 **It is safest after part 3.** That is the first time that the app talks to any real card on Android, and there it is one
 that may break. If you do this part before that, what you risk is **at most one of your 3 attempts at the PIN**. The app
-sends a PIN only once for each time that you type it, and it only does so after it has read how many attempts are left.
-The right PIN sets the count back. The app has no command that could erase or change a key. But neither has ever been seen
-with a real card on a phone.
+reads how many attempts are left before it sends a PIN. **A PIN that was refused is never sent again**, also when the
+YubiKey was taken away before it could answer: then the count tells. The right PIN is remembered, and sent again at each
+tap. That costs nothing, as it sets the count back to 3. The app has no command that could erase or change a key. All this
+is tested, but it has never been seen with a real card on a phone.
 
 ### 4.1 Before
 
@@ -325,8 +340,15 @@ with a real card on a phone.
   It says `PIN tries remaining: 3`. `gpg --card-status` says the same as the first number of "PIN retry counter".
   - *If it is less than 3:* first use the right PIN on the computer, such as with `pass show`. That sets it back to 3.
 - [ ] `ykman info` shows that OpenPGP is enabled over NFC. Then unplug the YubiKey.
-- [ ] Install the APK that is signed with your real key, as in 3.1. That is from part 2 of the signing guide. With another
-  one, you must uninstall the app for the first real one, and set it up again.
+- [ ] Connect the cable, set `PHONE`, and install the APK that is signed with your real key, from part 2 of the signing
+  guide. It is in another directory than that of the rehearsal:
+
+  ```sh
+  adb -s "${PHONE:?}" install -r ~/passkmp-apk/passkmp_"$(cat packaging/version)".apk
+  ```
+
+  What can go wrong is in 3.1. With the APK of the rehearsal, you would have to uninstall the app for the first real one,
+  and set it up again. Then unplug the cable.
 - [ ] Turn NFC on. Take the phone out of its case if there is a card in it.
 
 ### 4.2 Only the public key
@@ -349,7 +371,10 @@ with a real card on a phone.
   - ***If it says "Wrong PIN":* stop.** The pad comes again, with the attempts that are left. **Don't type anything.** Choose
     Cancel, and close the app. On the computer, look with `ykman openpgp info` how many are left, and use the
     right PIN there once, which sets it back to 3. Then find out what differed before you try again on the phone.
-  - *If it says that it was gone too soon:* hold it again. It doesn't ask for the PIN again, and this costs no attempt.
+  - *If it says that it was gone too soon:* hold it again. It doesn't ask for the PIN again. If the PIN was right, this
+    costs no attempt. If it was wrong, it now says so, without sending it a second time.
+  - *If the clone fails after a long wait:* the server gives 120 seconds to log in, and typing the PIN counts towards
+    that. Look at the attempts on the computer, and then choose **Clone** again.
   - *If it fails in another way:* look at the attempts on the computer before you do anything else.
 - [ ] On the computer, `ykman openpgp info` still says 3. Unplug the YubiKey again.
 - [ ] Compare the fingerprint of each key with `gpg --list-keys`, before you choose **Trust these keys**.
@@ -361,6 +386,8 @@ with a real card on a phone.
   Paste it, and compare it with `pass show`.
 - [ ] Tap **too short**: only touch the phone with the YubiKey. It says "Hold it a little longer." The next tap goes on
   without the PIN.
+- [ ] Choose **Forget PIN**, and unlock an entry. While the PIN pad is there, hold the YubiKey to the phone and take it
+  away again. Type the PIN. It now asks for the YubiKey, without saying that it was gone too soon.
 - [ ] Copy another, and **leave the YubiKey at the phone**. Go home, open another app, and lock the phone. Yubico's web
   page doesn't open.
   - *If it does:* note what you did. It is annoying, but no secret is in it.
@@ -372,7 +399,11 @@ with a real card on a phone.
   come back: a tap works. Do it again with the quick settings, without leaving the app.
 - [ ] Hold a bank card to the phone when it asks for the key. It says "That isn't a YubiKey with your keys. Try the right
   one." The YubiKey works after that.
-- [ ] If your YubiKey wants a touch: it blinks while you hold it. Touch it, and keep it there.
+- [ ] If your YubiKey wants a touch: it blinks while you hold it. Touch it, and keep it there. Another time, go home while
+  it blinks, without taking it away. Yubico's page doesn't open.
+- [ ] **USB and NFC at once**, if it can be plugged in to the phone: do that with NFC turned on, and allow it. Unlock an
+  entry. Then hold the phone so that the YubiKey is near its back too, as far as the adapter lets you, and unlock another.
+  Each works, or asks for the key once more, without the PIN.
 
 ## Part 5: Chrome and Firefox, with your real store
 
@@ -388,7 +419,9 @@ with a real card on a phone.
 - [ ] **A new account**, on the pages of 1.6, not on a real site. Set up the pages, open `signup.html`, and let
   **New password…** make an entry `test/phone`. On the computer, `pass git pull` and `pass show test/phone` give the same
   password as the page got.
-  - *If the app says that it isn't pushed:* that is as it should be. It is sent with the next tap.
+  - *If the app says that it isn't pushed, or the computer doesn't have it:* that is as it should be. It is sent with the
+    next tap. If that is for a fill, it may say "Sending your changes to the server. Keep the key there." for up to 10
+    seconds. **Fill now** doesn't wait for it. In a USB port, the YubiKey may work for up to 30 seconds after a fill.
 - [ ] **Change it**, on `change.html`, with **Update and fill**. `pass show` has the new one, and `pass git log` both.
 - [ ] Delete the entry `test/phone` in the app, and sync. Remove the way to the pages as in 1.9.
 
@@ -397,6 +430,8 @@ one is in the git history, too.
 
 What is known, so that it doesn't surprise you:
 
+- When you type wrong PINs during a sync, that counts towards the 120 seconds that the server gives to log in. A sync that
+  fails for that has lost nothing. Start it again.
 - **A fill gets no changes from the server** over NFC. If you only fill in and never open the app, open it now and then.
 - An entry whose last folder or name looks like a site is offered there, even if it isn't one: `personal/google/jane.kim`
   at `jane.kim`. You see its name before you tap it, and it asks the first time when it can't be sure.
@@ -412,17 +447,18 @@ What is known, so that it doesn't surprise you:
     settings say under Apps, pass, about its battery use. "Restricted" always does that.
 - [ ] In the evening, look at how much of the battery the app has used. More than a few percent is worth reporting.
 - [ ] Swipe the notification away. The next fill asks for the PIN.
-- [ ] Set "Forget the PIN after" and turn off "Remember the PIN until you forget it" for an hour. With the phone asleep
-  for longer than the time, the PIN is forgotten when it wakes. Set it back.
+- [ ] In the settings, turn off "Remember the PIN until you forget it", and set "Forget the PIN after" to 10 minutes. Type
+  the PIN, and let the phone sleep for longer than that. The PIN is forgotten when it wakes. Set it back.
 - [ ] Restart the phone. The PIN is forgotten, there is no notification, and filling in works again without opening the
   app first.
 - [ ] Swipe the app away from the recent apps. The notification and the PIN stay.
 - [ ] If your git server is at home: sync there. Android asks about devices on the local network, and yes makes it work,
-  also by a name that ends in `.local`. Away from home, a sync fails after a while, and filling in works as before.
+  also by a name that ends in `.local`. A server with an IPv6 address was never tried: if yours has one, note whether it
+  works. Away from home, a sync fails after a while, and filling in works as before.
 
 Also known: when you force the app to stop, or block all its notifications, Android ends it at once. The PIN is gone then,
-but **a password that you had copied stays on the clipboard**. Copy something else. And a sync that waits for a tap gives
-up after 2 minutes.
+but **a password that you had copied stays on the clipboard**. Copy something else. And a sync that waits for a tap gives up
+after 2 minutes.
 
 ## Go back
 

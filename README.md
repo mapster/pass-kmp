@@ -110,9 +110,9 @@ lists what the packages contain from others, which has conditions for passing it
 `scripts/build-apk.sh <directory>` builds the Android app and signs it with a key of your own, on a YubiKey or in a file.
 [docs/android-signing-key.md](./docs/android-signing-key.md) says how to make that key. It needs an Android SDK with
 build-tools, and a JDK. Then connect the phone, with USB debugging turned on, and run
-`adb -s <serial number> install -r <directory>/passkmp_*.apk`. `adb devices` shows the number. The first start asks for
-the same as on the computer. To have it fill in logins, use the switch in its settings, and choose another autofill
-service in the settings of Chrome.
+`adb -s <serial number> install -r <directory>/passkmp_<version>.apk`. `adb devices` shows the number. The first start
+asks for the same as on the computer. To have it fill in logins, use the switch in its settings, and choose another
+autofill service in the settings of Chrome.
 
 An update must be signed with the same key. Uninstalling the app deletes its copy of the store, and with it all changes
 that weren't pushed. The APK is for your own phones, too: [docs/dependencies-android.md](./docs/dependencies-android.md)
