@@ -14,9 +14,14 @@ import java.text.Normalizer
  * it: it is in a frame that is of no site, such as a sandboxed one, where a page shows what others have written. A
  * field with no host around it, and no HTML, is one of the app itself.
  *
- * **What a field is for** is told by, in this order: the hints and `autocomplete`, the type, and then whole words in its
- * names and its label, in English and Norwegian. Words never make a password of a field that shows what is typed,
- * unless Android says that it is a password that is shown.
+ * **What a field is for** is told by, in this order: the hints and `autocomplete`, the type, and then whole words in
+ * its names and its label, in English and Norwegian. Words never make a password of a field that shows what is typed,
+ * unless Android says that it is a password that is shown. Only a word for a one-time code or the code of a card wins
+ * over the type, as such fields often have the type of a password.
+ *
+ * **One HTML form is never taken for several.** A web view reports all fields of a page as one form when they have none
+ * on the page, and those of its frames too. So when a user name is between the passwords, their hints or names must
+ * tell what they are, or there is no form.
  *
  * **Which form it is** is told by the focus. When a field has it, the form must have that very field. When something
  * around the fields has it, as a web view, or nothing at all, there must be only one form in there.
@@ -49,8 +54,8 @@ class FormReader {
             if (group.none { it in wanted }) return@flatMap emptyList()
             when (val site = key.site) {
                 Site.Unusable -> emptyList()
-                Site.OfApp -> formsOf(group, host = null, isSecure = null)
-                is Site.Web -> formsOf(group, site.host, site.isSecure)
+                Site.OfApp -> formsOf(group, key.form != null, host = null, isSecure = null)
+                is Site.Web -> formsOf(group, key.form != null, site.host, site.isSecure)
             }
         }
         if (focused.isEmpty()) return forms.singleOrNull { form -> wanted.any { form.has(it.id) } }
@@ -59,7 +64,10 @@ class FormReader {
 
     private class Visit<Id>(val node: FormNode<Id>, val key: GroupKey, val isInFocus: Boolean)
 
-    /** [form] is the HTML form, which is compared by identity. */
+    /**
+     * [form] is the HTML form, which is compared by identity. It is also there for a frame of another site in it, as a
+     * web view reports the fields of both side by side.
+     */
     private data class GroupKey(val window: Int, val site: Site, val form: FormNode<*>?)
 
     private sealed interface Site {
@@ -80,11 +88,7 @@ class FormReader {
             node.htmlTag != null && around.site == Site.OfApp -> Site.Unusable
             else -> around.site
         }
-        val form = when {
-            node.htmlTag.equals("form", ignoreCase = true) -> node
-            site != around.site -> null
-            else -> around.form
-        }
+        val form = if (node.htmlTag.equals("form", ignoreCase = true)) node else around.form
         return if (site == around.site && form === around.form) around else GroupKey(around.window, site, form)
     }
 
@@ -105,7 +109,7 @@ class FormReader {
     }
 
     /** What tells that a field is for a user name. The later, the better. */
-    private enum class Evidence { POSITION, WORDS, TYPE, EMAIL_HINT, USERNAME_HINT }
+    private enum class Evidence { POSITION, COMMON_WORD, WORDS, TYPE, EMAIL_HINT, USERNAME_HINT }
 
     private enum class Purpose { CURRENT, NEW, UNKNOWN }
 
@@ -119,6 +123,7 @@ class FormReader {
     ) {
         val isPassword get() = kind.role == Role.PASSWORD
         val isUsername get() = kind.role == Role.USERNAME
+        val isNew get() = kind.purpose == Purpose.NEW
     }
 
     private class FieldKind(
@@ -178,10 +183,12 @@ class FormReader {
     private fun kindOf(node: FormNode<*>, type: FieldType): FieldKind {
         val words = wordsOf(node)
         val hints = (node.hints + node.attribute("autocomplete")?.split(' ').orEmpty())
+            // A page chooses the name of a section freely.
+            .filterNot { it.trimStart().startsWith("section-", ignoreCase = true) }
             .map { hint -> hint.take(MAX_NAME).filter { it.isLetterOrDigit() }.lowercase() }
         fun password(purpose: Purpose) = FieldKind(Role.PASSWORD, purpose = purpose, isRepetition = words.any(REPEAT))
         return when {
-            hints.any { hint -> SECRET_HINTS.any { it in hint } || CARD_HINTS.any(hint::startsWith) } ->
+            hints.any { hint -> CODE_HINTS.any { it in hint } || NEVER_HINTS.any(hint::startsWith) } ->
                 FieldKind(Role.OTHER)
             "currentpassword" in hints -> password(Purpose.CURRENT)
             "newpassword" in hints -> password(Purpose.NEW)
@@ -191,14 +198,16 @@ class FormReader {
             hints.any(OTHER_HINTS) || type == FieldType.OTHER || words.any(NEVER) -> FieldKind(Role.OTHER)
             type == FieldType.PASSWORD ->
                 if (words.any(CODES) && !words.any(PASSWORDS)) FieldKind(Role.OTHER) else password(purposeOf(words))
+            type == FieldType.EMAIL -> FieldKind(Role.USERNAME, Evidence.TYPE)
+            words.any(PLAIN_TEXT) -> FieldKind(Role.OTHER)
             // Otherwise it is a PIN, or a field that uses this type to get no suggestions from the keyboard.
             (type == FieldType.NUMBER_PASSWORD || type == FieldType.SHOWN_PASSWORD) && words.any(PASSWORDS) ->
                 password(purposeOf(words))
             type == FieldType.NUMBER_PASSWORD -> FieldKind(Role.OTHER)
-            type == FieldType.EMAIL -> FieldKind(Role.USERNAME, Evidence.TYPE)
             words.any(PASSWORDS) -> FieldKind(Role.SHOWN_PASSWORD)
             words.any(USERNAMES) -> FieldKind(Role.USERNAME, Evidence.WORDS)
             words.any(CODES) || words.any(PERSONAL) -> FieldKind(Role.OTHER)
+            words.any(COMMON) -> FieldKind(Role.USERNAME, Evidence.COMMON_WORD)
             else -> FieldKind(Role.TEXT)
         }
     }
@@ -213,9 +222,28 @@ class FormReader {
         }
     }
 
-    /** The forms in [group]. An app or a page may have a login and a new account without anything between them. */
-    private fun <Id> formsOf(group: List<Field<Id>>, host: String?, isSecure: Boolean?): List<LoginForm<Id>> {
+    /**
+     * The forms in [group]. An app, or a page without HTML forms, may have a login and a new account with nothing
+     * between them. They are only told apart when each has its user name first, and they are of different kinds.
+     */
+    private fun <Id> formsOf(
+        group: List<Field<Id>>,
+        isInHtmlForm: Boolean,
+        host: String?,
+        isSecure: Boolean?,
+    ): List<LoginForm<Id>> {
         if (group.none { it.isPassword }) return listOfNotNull(usernameOnly(group, host, isSecure))
+        val parts = if (isInHtmlForm) listOf(group) else partsOf(group)
+        if (parts.size > 1) {
+            val forms = parts.mapNotNull { passwordForm(it, host, isSecure) }
+            val areDifferent = forms.size == parts.size && forms.distinctBy { it.kind }.size == forms.size
+            if (areDifferent && parts.all(::beginsWithUsername)) return forms
+        }
+        return listOfNotNull(passwordForm(group, host, isSecure))
+    }
+
+    /** [group], cut before each user name that is between two passwords. */
+    private fun <Id> partsOf(group: List<Field<Id>>): List<List<Field<Id>>> {
         val lastPassword = group.indexOfLast { it.isPassword }
         val parts = mutableListOf(mutableListOf<Field<Id>>())
         var hasPassword = false
@@ -227,7 +255,13 @@ class FormReader {
             parts.last() += field
             hasPassword = hasPassword || field.isPassword
         }
-        return parts.mapNotNull { passwordForm(it, host, isSecure) }
+        return parts
+    }
+
+    /** Not when its first password repeats one that must be further up. */
+    private fun beginsWithUsername(part: List<Field<*>>): Boolean {
+        val firstPassword = part.indexOfFirst { it.isPassword }
+        return part.take(firstPassword).any { it.isUsername } && !part[firstPassword].kind.isRepetition
     }
 
     private fun <Id> usernameOnly(group: List<Field<Id>>, host: String?, isSecure: Boolean?): LoginForm<Id>? {
@@ -241,7 +275,7 @@ class FormReader {
 
     /** [fields] have at least one password. */
     private fun <Id> passwordForm(fields: List<Field<Id>>, host: String?, isSecure: Boolean?): LoginForm<Id>? {
-        val [password, newPasswords] = divide(fields.filter { it.isPassword }) ?: return null
+        val [password, newPasswords] = divide(fields) ?: return null
         val kind = when {
             newPasswords.isEmpty() -> FormKind.LOGIN
             password == null -> FormKind.NEW_PASSWORD
@@ -253,28 +287,68 @@ class FormReader {
         )
     }
 
-    /** The password that is used until now, and the new one with its repetition. Null when that isn't clear. */
-    private fun <Id> divide(passwords: List<Field<Id>>): Pair<Field<Id>?, List<Field<Id>>>? {
+    /**
+     * The password that is used until now, and the new one with its repetition, among [fields]. Null when that isn't
+     * clear. With a user name between the passwords, it may also be a login and a new account.
+     */
+    private fun <Id> divide(fields: List<Field<Id>>): Pair<Field<Id>?, List<Field<Id>>>? {
+        val passwords = fields.filter { it.isPassword }
         if (passwords.size > MAX_PASSWORDS) return null
         val first = passwords.first()
-        val rest = passwords.drop(1)
+        val before = fields.takeWhile { it !== first }
+        val isInterrupted = fields.drop(before.size).takeWhile { it !== passwords.last() }.any { it.isUsername }
+
         val current = passwords.filter { it.kind.purpose == Purpose.CURRENT }
-        val isFirstNew = first.kind.purpose == Purpose.NEW
-        return when {
-            current.size > 1 -> null
-            current.size == 1 -> {
-                val before = passwords.takeWhile { it !== current.single() }
-                val others = passwords - current.toSet()
-                if (before.any { it.kind.purpose != Purpose.NEW }) null else current.single() to others
-            }
-            rest.isEmpty() -> if (isFirstNew) null to passwords else first to emptyList()
-            rest.size == 1 -> {
+        if (current.size > 1) return null
+        if (current.isNotEmpty()) {
+            val mayBeTwo = isInterrupted && (current.single() !== first || before.any { it.isUsername })
+            return divideAround(current.single(), passwords, mayBeTwo)
+        }
+
+        val rest = passwords.drop(1)
+        val isFirstNew = first.isNew
+        return when (rest.size) {
+            0 -> if (isFirstNew) null to passwords else first to emptyList()
+            1 -> {
                 val second = rest.single().kind
-                val isChange = !isFirstNew && second.purpose == Purpose.NEW && !second.isRepetition
-                if (isChange) first to rest else null to passwords
+                val isSecondNew = rest.single().isNew
+                when {
+                    second.isRepetition || isFirstNew && isSecondNew -> null to passwords
+                    isInterrupted -> null
+                    isSecondNew -> first to rest
+                    // The second may be the one that is used until now.
+                    isFirstNew -> null
+                    else -> null to passwords
+                }
             }
             // The current one, the new one, and its repetition.
-            else -> if (isFirstNew || rest.first().kind.isRepetition) null else first to rest
+            else -> {
+                val isClear = areNew(rest) || rest.none { it.isNew }
+                if (isInterrupted || isFirstNew || rest.first().kind.isRepetition || !isClear) null else first to rest
+            }
+        }
+    }
+
+    /** Whether something says so for all of [passwords]. A repetition says it for the one before it too. */
+    private fun areNew(passwords: List<Field<*>>): Boolean =
+        passwords.all { it.isNew } || passwords.size == 2 && passwords.last().kind.isRepetition
+
+    /**
+     * As [divide], when [current] is known. The others must be new ones, or one and its repetition. If nothing says
+     * that any of them is new, it is a login with something else after it, which isn't part of the form.
+     */
+    private fun <Id> divideAround(
+        current: Field<Id>,
+        passwords: List<Field<Id>>,
+        mayBeTwo: Boolean,
+    ): Pair<Field<Id>?, List<Field<Id>>>? {
+        val before = passwords.takeWhile { it !== current }
+        val after = passwords.drop(before.size + 1)
+        val isChange = before.all { it.isNew } && areNew(after)
+        return when {
+            before.isEmpty() && (after.isEmpty() || !isChange && after.none { it.isNew }) -> current to emptyList()
+            isChange && !mayBeTwo -> current to before + after
+            else -> null
         }
     }
 
@@ -284,7 +358,8 @@ class FormReader {
         val after = fields.drop(before.size)
         return before.asReversed().filter { it.isUsername }.maxByOrNull { it.kind.evidence }
             // After a login, it is more likely something else, such as a newsletter.
-            ?: after.filter { it.isUsername }.maxByOrNull { it.kind.evidence }.takeIf { kind == FormKind.NEW_PASSWORD }
+            ?: after.filter { it.isUsername && it.kind.evidence > Evidence.COMMON_WORD }
+                .maxByOrNull { it.kind.evidence }.takeIf { kind == FormKind.NEW_PASSWORD }
             // Before a change, it may be anything about the user.
             ?: before.lastOrNull { it.kind.role == Role.TEXT }.takeIf { kind != FormKind.CHANGE_PASSWORD }
     }
@@ -325,8 +400,11 @@ class FormReader {
         val NAME_ATTRIBUTES = listOf("name", "id", "label", "placeholder", "aria-label")
 
         // Hints, in lower case and with only letters and digits.
-        val SECRET_HINTS = listOf("onetimecode", "otp")
-        val CARD_HINTS = listOf("cc", "creditcard", "giftcard")
+        /** Anywhere in a hint, as in `smsOTPCode`. */
+        val CODE_HINTS = listOf("onetimecode", "otp")
+
+        /** At the start of a hint, whatever other hints there are. */
+        val NEVER_HINTS = listOf("cc", "creditcard", "giftcard", "wifipassword")
         val PASSWORD_HINTS = setOf("password", "passwordauto")
         val USERNAME_HINTS = setOf("username", "newusername")
         val EMAIL_HINTS = setOf("email", "emailaddress")
@@ -338,10 +416,14 @@ class FormReader {
         )
 
         // Words. Those that would be two are written as one.
-        /** Whatever else there is. */
+        /** Whatever type the field has. */
         val NEVER = setOf(
             "otp", "totp", "mfa", "2fa", "onetime", "engangskode", "engangspassord", "cvc", "cvv", "csc", "captcha",
-            "search", "query", "søk", "søke", "message", "melding", "chat", "comment", "kommentar", "useragent",
+        )
+
+        /** Only when the type doesn't say that it is an e-mail address or a password. */
+        val PLAIN_TEXT = setOf(
+            "q", "search", "query", "søk", "søke", "message", "melding", "chat", "comment", "kommentar", "useragent",
         )
 
         /** Unless there is a word for a password or a user name too. */
@@ -351,31 +433,35 @@ class FormReader {
         )
         val PERSONAL = setOf(
             "firstname", "lastname", "fullname", "surname", "fornavn", "etternavn", "address", "adresse", "city",
-            "country", "land", "zip", "postnummer",
+            "country", "land", "zip", "postnummer", "company", "firma",
         )
-        val PASSWORDS = setOf(
-            "password", "passwd", "pwd", "pass", "passphrase", "passord", "passordet", "newpassword", "oldpassword",
-            "currentpassword", "confirmpassword", "repeatpassword", "nyttpassord", "gammeltpassord", "bekreftpassord",
-            "gjentapassord",
-        )
-        val USERNAMES = setOf(
-            "user", "username", "userid", "login", "loginid", "loginname", "email", "emailaddress", "mail", "bruker",
-            "brukernavn", "brukernamn", "brukarnamn", "brukerid", "epost", "epostadresse", "kundenummer",
-            "medlemsnummer", "fødselsnummer", "personnummer",
-        )
-        val NEW = setOf("new", "newpassword", "choose", "create", "nytt", "nyttpassord", "velg", "opprett")
-        val CURRENT = setOf(
-            "current", "currentpassword", "old", "oldpassword", "existing", "nåværende", "noverande", "gjeldende",
-            "gammelt", "gammeltpassord",
+        val PASSWORD_NAMES = listOf("password", "passwd", "pwd", "pass", "passord")
+
+        /** [words], and each with a word for a password before or after it, as `oldPwd` stays one word. */
+        fun withPassword(vararg words: String): Set<String> =
+            words.toSet() + words.flatMap { word -> PASSWORD_NAMES.flatMap { listOf(word + it, it + word) } }
+
+        val NEW = withPassword("new", "choose", "create", "nytt", "velg", "opprett")
+        val CURRENT = withPassword(
+            "current", "old", "existing", "nåværende", "noverande", "gjeldende", "gammelt",
         )
 
         /** "På nytt", which isn't about a new one. */
         const val ONCE_MORE = "pånytt"
-        val REPEAT = setOf(
-            "confirm", "confirmation", "confirmpassword", "passwordconfirm", "passwordconfirmation", "repeat",
-            "repeatpassword", "again", "passwordagain", "retype", "reenter", "verify", "bekreft", "bekreftpassord",
-            "gjenta", "gjentapassord", "igjen", ONCE_MORE,
+        val REPEAT = withPassword(
+            "confirm", "confirmation", "repeat", "again", "retype", "reenter", "verify", "bekreft", "gjenta", "igjen",
+        ) + ONCE_MORE
+        val PASSWORDS = PASSWORD_NAMES.toSet() + "passphrase" + "passordet" +
+            (NEW + CURRENT + REPEAT).filter { word -> PASSWORD_NAMES.any { it in word } }
+
+        val USERNAMES = setOf(
+            "username", "userid", "login", "loginid", "loginname", "email", "emailaddress", "mail", "brukernavn",
+            "brukernamn", "brukarnamn", "brukerid", "epost", "epostadresse", "kundenummer", "medlemsnummer",
+            "fødselsnummer", "personnummer",
         )
+
+        /** Any field about a user may have it in its name, as `user[company]`. */
+        val COMMON = setOf("user", "bruker")
 
         // Android's `InputType`.
         const val MASK_CLASS = 0xf

@@ -201,6 +201,10 @@ class FormReaderTest {
         assertNull(passwords(null, "current-password"))
         assertNull(passwords("new-password", "new-password", "new-password"))
         assertNull(passwords(null, null, null, null))
+        // The last one may be the one that is used until now.
+        assertNull(passwords("new-password", null))
+        assertNull(passwords(null, "new-password", null))
+        assertNull(passwords(null, null, "new-password"))
     }
 
     @Test
@@ -437,6 +441,209 @@ class FormReaderTest {
     }
 
     @Test
+    fun `one form with a user name between its passwords stays one form`() {
+        // With a form, in a frame that a web view reports as part of the form around it, and without any form.
+        fun all(vararg fields: FormNode<String>) = listOf(
+            "example.com" to page("example.com", *fields),
+            "other.example" to page(
+                "example.com", input("outer"), *fields.map { onOtherSite(it) }.toTypedArray(),
+            ),
+            "example.com" to document("example.com", *fields),
+        )
+        for (focused in listOf("a", "c", "d")) {
+            fun password(name: String, hint: String) = input(name, "password", hint, focused = name == focused)
+            val settings = all(
+                password("a", "current-password"), input("b", "email"), password("c", "new-password"),
+                password("d", "new-password"),
+            )
+            for ([host, page] in settings) {
+                assertForm(CHANGE_PASSWORD, null, "a", "c", "d", host = host, form = read(page))
+            }
+        }
+        for (focused in listOf("a", "b", "c")) {
+            val signup = all(
+                input("a", "password", "new-password", focused = focused == "a"),
+                input("b", "email", focused = focused == "b"),
+                input("c", "password", "new-password", focused = focused == "c"),
+            )
+            for ([host, page] in signup) {
+                assertForm(NEW_PASSWORD, "b", null, "a", "c", host = host, form = read(page))
+            }
+        }
+        for (hint in listOf(null, "new-password")) for (focused in listOf("b", "d")) {
+            val signup = all(
+                input("a", "email"), input("b", "password", focused = focused == "b"), input("username"),
+                input("d", "password", hint, label = "Confirm password", focused = focused == "d"),
+            )
+            for ([host, page] in signup) {
+                assertForm(NEW_PASSWORD, "a", null, "b", "d", host = host, form = read(page))
+            }
+        }
+    }
+
+    private fun onOtherSite(field: FormNode<String>) = input(
+        checkNotNull(field.id), field.htmlAttributes["type"], field.hints.joinToString(" ").ifEmpty { null },
+        label = field.label, focused = field.isFocused, host = "other.example", secure = true,
+    )
+
+    @Test
+    fun `a login and a new account that a web view gives as one form are none`() {
+        // A web view puts a form around what has none on the page.
+        fun page(first: String?, second: String?, third: String?, focused: String) = window(
+            page(
+                "example.com",
+                input("a", "email", focused = focused == "a"), input("b", "password", first, focused = focused == "b"),
+                input("c", "email", focused = focused == "c"), input("d", "password", second, focused = focused == "d"),
+                input("e", "password", third, focused = focused == "e"),
+            ),
+        )
+        for (focused in listOf("a", "b", "c", "d", "e")) {
+            assertNull(read(page(null, null, null, focused)), focused)
+            assertNull(read(page("current-password", "new-password", "new-password", focused)), focused)
+            assertNull(read(page(null, "new-password", "new-password", focused)), focused)
+            assertNull(read(page("new-password", "new-password", "current-password", focused)), focused)
+        }
+        assertNull(
+            read(
+                page(
+                    "example.com", input("a", "password", focused = true), input("b", "email"), input("c", "password"),
+                ),
+            ),
+        )
+        assertNull(
+            read(
+                page(
+                    "example.com", input("a", "password", "new-password", focused = true), input("b", "email"),
+                    input("c", "password", "current-password"),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `words about messages and searches only count for a field with plain text`() {
+        val labels = listOf("Password. Error message: required", "Search password", "Comment", "Query", "Chat")
+        for (label in labels) {
+            assertForm(
+                LOGIN, "u", "p",
+                form = read(
+                    page(
+                        "example.com", input("u", "email", label = label),
+                        input("p", "password", label = label, focused = true),
+                    ),
+                ),
+            )
+        }
+        // This type is often used just to get no suggestions from the keyboard.
+        assertNull(read(window(native("a", Forms.VISIBLE_PASSWORD, label = "Search passwords, pass", focused = true))))
+        // A code stays a code.
+        val code = input("p", "password", label = "Password or one-time code", focused = true)
+        assertNull(read(page("example.com", code)))
+    }
+
+    @Test
+    fun `short names for the old and the new password`() {
+        for ([old, new] in listOf("oldPwd" to "newPwd", "old_pass" to "new_pass", "currentPwd" to "passwordNew")) {
+            assertForm(
+                CHANGE_PASSWORD, null, old, new,
+                form = read(page("example.com", input(old, "password", focused = true), input(new, "password"))),
+            )
+            assertForm(
+                CHANGE_PASSWORD, null, old, new, "confirmPwd",
+                form = read(
+                    page(
+                        "example.com", input(old, "password", focused = true), input(new, "password"),
+                        input("confirmPwd", "password"),
+                    ),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `what follows the current password is only a new one when it says so`() {
+        fun page(vararg after: FormNode<String>, focused: Boolean = true) = read(
+            page(
+                "example.com", input("u", "email"), input("p", "password", "current-password", focused = focused),
+                *after,
+            ),
+        )
+        val word = input("w", "password", label = "Memorable word")
+        assertForm(LOGIN, "u", "p", form = page(word))
+        assertForm(LOGIN, "u", "p", form = page(word, input("x", "password")))
+        assertNull(page(input("w", "password", label = "Memorable word", focused = true), focused = false))
+        // The repetition says that the one before it is new.
+        val repetition = input("r", "password", label = "Repeat password")
+        assertForm(CHANGE_PASSWORD, "u", "p", "n", "r", form = page(input("n", "password"), repetition))
+        // One is new, and it isn't clear what the other is.
+        val new = input("n", "password", "new-password")
+        assertForm(CHANGE_PASSWORD, "u", "p", "n", form = page(new))
+        assertForm(CHANGE_PASSWORD, "u", "p", "n", "r", form = page(new, repetition))
+        assertNull(page(new, word))
+        assertNull(page(word, new))
+    }
+
+    @Test
+    fun `a name that every field has doesn't make each of them a user name`() {
+        fun username(vararg names: String) = read(
+            page(
+                "example.com", *names.map { input(it) }.toTypedArray(),
+                input("user[password]", "password", focused = true),
+            ),
+        )?.username
+        assertEquals("user[login]", username("user[login]", "user[company]"))
+        assertEquals("user[login]", username("user[login]", "user[something]"))
+        assertEquals("user[email]", username("user[email]", "user[first_name]", "user[pin]"))
+        assertEquals("user", username("user", "x"))
+        assertNull(username("user[first_name]"))
+        // After a new password, it isn't enough.
+        assertForm(
+            NEW_PASSWORD, null, null, "a", "b",
+            form = read(
+                page(
+                    "example.com", input("a", "password", focused = true), input("b", "password"),
+                    input("user[something]"),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `a field that is named q is a search`() {
+        assertForm(
+            LOGIN, null, "p", form = read(page("example.com", input("q"), input("p", "password", focused = true))),
+        )
+        assertForm(
+            LOGIN, "u", "p",
+            form = read(page("example.com", input("u"), input("q"), input("p", "password", focused = true))),
+        )
+    }
+
+    @Test
+    fun `the password of a wireless network isn't a login`() {
+        for (hints in listOf(arrayOf("wifiPassword"), arrayOf("wifiPassword", "password"))) {
+            assertNull(
+                read(window(native("network", Forms.TEXT), native("a", Forms.PASSWORD, *hints, focused = true))),
+            )
+        }
+    }
+
+    @Test
+    fun `the name of a section says nothing about the field`() {
+        for (section in listOf("section-footprint", "SECTION-otp")) {
+            assertForm(
+                LOGIN, "u", "p",
+                form = read(
+                    page(
+                        "example.com", input("u", "text", "$section username"),
+                        input("p", "password", "$section current-password", focused = true),
+                    ),
+                ),
+            )
+        }
+    }
+
+    @Test
     fun `the field before the password is the user name`() {
         assertForm(
             LOGIN, "b", "p",
@@ -475,10 +682,11 @@ class FormReaderTest {
         )
         // With the letter and its ring apart.
         assertForm(
-            CHANGE_PASSWORD, null, "a", "b",
+            CHANGE_PASSWORD, null, "a", "b", "c",
             form = read(
                 page(
-                    "example.com", input("a", "password", label = "Na\u030Aværende passord"), input("b", "password"),
+                    "example.com", input("a", "password", label = "Na\u030Aværende passord"),
+                    input("b", "password"), input("c", "password", label = "Gjenta passordet"),
                 ),
             ),
         )
