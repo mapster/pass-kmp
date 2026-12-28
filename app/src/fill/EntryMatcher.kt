@@ -48,7 +48,7 @@ class FillMatch(val entry: EntryName, val why: Why) {
  * that of the name, as `alice.smith`. The folder at the top is usually a profile, so `personal/github.com` is certain.
  * But it can be a site too, in a store without profiles, or be named after an employer. When [suffixes] knows its end,
  * or it is an address, everything below it is a guess: `example.com/github.com` for both, and `example.com/wifi` for
- * `example.com`.
+ * `example.com`. So it is when that folder has a port or a user too, as `example.com:8443`.
  */
 class EntryMatcher(private val suffixes: PublicSuffixes) {
     /**
@@ -119,7 +119,7 @@ class EntryMatcher(private val suffixes: PublicSuffixes) {
         val folder = segments.getOrNull(segments.size - 2)?.let(::normalizedHost)
         val folders = segments.drop(1).dropLast(1)
         // A profile, unless it is named after a site.
-        val isTopSite = segments.size > 1 && normalizedHost(segments.first())?.let(::isSite) == true
+        val isTopSite = segments.size > 1 && hostIn(segments.first())?.let(::isSite) == true
         // Below what looks like a site, any name may be a login or a file, as `jane.kim` and `notes.md`.
         val isOwnCertain = !isTopSite && folders.none { '.' in it }
         val isFolderCertain = !isTopSite && folders.isNotEmpty() && folders.dropLast(1).none { '.' in it }
@@ -137,6 +137,9 @@ class EntryMatcher(private val suffixes: PublicSuffixes) {
             else -> emptyList()
         }
     }
+
+    /** The host in a folder that may have a user or a port too, as `alice@example.com:8443`. */
+    private fun hostIn(folder: String): String? = normalizedHost(folder.substringAfterLast('@').replace(PORT, ""))
 
     /**
      * The site that an entry for [target] is best named after: what somebody has registered, or the very host when the
@@ -170,6 +173,8 @@ class EntryMatcher(private val suffixes: PublicSuffixes) {
         normalizedHost(app.packageName.split('.').asReversed().joinToString("."))?.let(::registrable)
 
     private companion object {
+        val PORT = Regex(":[0-9]+$")
+
         val BEST_FIRST: Comparator<Candidate> =
             compareBy<Candidate> { it.position }
                 .thenByDescending { it.isInProfile }

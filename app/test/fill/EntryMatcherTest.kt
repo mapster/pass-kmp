@@ -139,6 +139,20 @@ class EntryMatcherTest {
     }
 
     @Test
+    fun `below a folder at the top that is a site with a port or a user, nothing is certain`() {
+        for (top in listOf("example.com:8443", "alice@example.com", "alice@example.com:8443", "192.0.2.7:80")) {
+            for (entry in listOf("$top/jane.kim", "$top/accounts/jane.kim", "$top/jane.kim/old")) {
+                assertEquals(listOf(entry to GUESS), match(website("jane.kim"), entry), entry)
+            }
+            assertEquals(listOf("$top/other.org/bob" to GUESS), match(website("other.org"), "$top/other.org/bob"), top)
+        }
+        // These are no sites.
+        for (profile in listOf("me:2024", "alice@home", "j.smith:1")) {
+            assertEquals(listOf("$profile/other.org" to SITE), match(website("other.org"), "$profile/other.org"))
+        }
+    }
+
+    @Test
     fun `in a profile that isn't a site, a name is only for its own site`() {
         // Nobody can have registered the last one.
         for (profile in listOf("personal", "work", "bank", "j.smith")) {
