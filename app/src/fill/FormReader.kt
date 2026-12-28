@@ -17,7 +17,8 @@ import java.text.Normalizer
  * **What a field is for** is told by, in this order: the hints and `autocomplete`, the type, and then whole words in
  * its names and its label, in English and Norwegian. Words never make a password of a field that shows what is typed,
  * unless Android says that it is a password that is shown. Only a word for a one-time code or the code of a card wins
- * over the type, as such fields often have the type of a password.
+ * over the type, as such fields often have the type of a password. The names of a password field are also cut at
+ * capitals, to tell the old one, the new one and its repetition apart.
  *
  * **One HTML form is never taken for several.** A web view reports all fields of a page as one form when they have none
  * on the page, and those of its frames too. So when a user name is between the passwords, their hints or names must
@@ -124,6 +125,11 @@ class FormReader {
         val isPassword get() = kind.role == Role.PASSWORD
         val isUsername get() = kind.role == Role.USERNAME
         val isNew get() = kind.purpose == Purpose.NEW
+
+        fun asRepetition(): Field<Id> {
+            val repetition = FieldKind(kind.role, kind.evidence, kind.purpose, isRepetition = true)
+            return Field(id, text, isFocused, isInFocus, repetition)
+        }
     }
 
     private class FieldKind(
@@ -131,6 +137,8 @@ class FormReader {
         val evidence: Evidence = Evidence.POSITION,
         val purpose: Purpose = Purpose.UNKNOWN,
         val isRepetition: Boolean = false,
+        /** Named `password2` or the like, which repeats a new one that is right before it. */
+        val isSecond: Boolean = false,
     )
 
     private fun <Id> fieldOf(node: FormNode<Id>, isInFocus: Boolean): Field<Id>? {
@@ -186,23 +194,31 @@ class FormReader {
             // A page chooses the name of a section freely.
             .filterNot { it.trimStart().startsWith("section-", ignoreCase = true) }
             .map { hint -> hint.take(MAX_NAME).filter { it.isLetterOrDigit() }.lowercase() }
-        fun password(purpose: Purpose) = FieldKind(Role.PASSWORD, purpose = purpose, isRepetition = words.any(REPEAT))
+        // With [hinted], the names only tell whether it is a repetition.
+        fun password(hinted: Purpose? = null): FieldKind {
+            val names = namesOf(node)
+            val all = words + names.flatMap(::withPairs)
+            return FieldKind(
+                Role.PASSWORD, purpose = hinted ?: purposeOf(all), isRepetition = all.any(REPEAT),
+                isSecond = names.any { it.size > 1 && it.last() == "2" && it[it.size - 2] in PASSWORD_NAMES },
+            )
+        }
         return when {
             hints.any { hint -> CODE_HINTS.any { it in hint } || NEVER_HINTS.any(hint::startsWith) } ->
                 FieldKind(Role.OTHER)
             "currentpassword" in hints -> password(Purpose.CURRENT)
             "newpassword" in hints -> password(Purpose.NEW)
-            hints.any(PASSWORD_HINTS) -> password(purposeOf(words))
+            hints.any(PASSWORD_HINTS) -> password()
             hints.any(USERNAME_HINTS) -> FieldKind(Role.USERNAME, Evidence.USERNAME_HINT)
             hints.any(EMAIL_HINTS) -> FieldKind(Role.USERNAME, Evidence.EMAIL_HINT)
             hints.any(OTHER_HINTS) || type == FieldType.OTHER || words.any(NEVER) -> FieldKind(Role.OTHER)
             type == FieldType.PASSWORD ->
-                if (words.any(CODES) && !words.any(PASSWORDS)) FieldKind(Role.OTHER) else password(purposeOf(words))
+                if (words.any(CODES) && !words.any(PASSWORDS)) FieldKind(Role.OTHER) else password()
             type == FieldType.EMAIL -> FieldKind(Role.USERNAME, Evidence.TYPE)
             words.any(PLAIN_TEXT) -> FieldKind(Role.OTHER)
             // Otherwise it is a PIN, or a field that uses this type to get no suggestions from the keyboard.
             (type == FieldType.NUMBER_PASSWORD || type == FieldType.SHOWN_PASSWORD) && words.any(PASSWORDS) ->
-                password(purposeOf(words))
+                password()
             type == FieldType.NUMBER_PASSWORD -> FieldKind(Role.OTHER)
             words.any(PASSWORDS) -> FieldKind(Role.SHOWN_PASSWORD)
             words.any(USERNAMES) -> FieldKind(Role.USERNAME, Evidence.WORDS)
@@ -273,8 +289,12 @@ class FormReader {
         return LoginForm(FormKind.USERNAME_ONLY, host, isSecure, username.id, null, emptyList(), username.typed())
     }
 
-    /** [fields] have at least one password. */
-    private fun <Id> passwordForm(fields: List<Field<Id>>, host: String?, isSecure: Boolean?): LoginForm<Id>? {
+    /** [part] has at least one password. */
+    private fun <Id> passwordForm(part: List<Field<Id>>, host: String?, isSecure: Boolean?): LoginForm<Id>? {
+        val fields = part.mapIndexed { i, field ->
+            val isRepetition = field.kind.isSecond && i > 0 && part[i - 1].isNew
+            if (isRepetition) field.asRepetition() else field
+        }
         val [password, newPasswords] = divide(fields) ?: return null
         val kind = when {
             newPasswords.isEmpty() -> FormKind.LOGIN
@@ -301,7 +321,7 @@ class FormReader {
         val current = passwords.filter { it.kind.purpose == Purpose.CURRENT }
         if (current.size > 1) return null
         if (current.isNotEmpty()) {
-            val mayBeTwo = isInterrupted && (current.single() !== first || before.any { it.isUsername })
+            val mayBeTwo = isInterrupted && (current.single() !== first || before.any(::mayBeUsername))
             return divideAround(current.single(), passwords, mayBeTwo)
         }
 
@@ -329,9 +349,16 @@ class FormReader {
         }
     }
 
-    /** Whether something says so for all of [passwords]. A repetition says it for the one before it too. */
-    private fun areNew(passwords: List<Field<*>>): Boolean =
-        passwords.all { it.isNew } || passwords.size == 2 && passwords.last().kind.isRepetition
+    private fun mayBeUsername(field: Field<*>): Boolean = field.isUsername || field.kind.role == Role.TEXT
+
+    /**
+     * Whether something says so for all of [passwords]. A repetition says it for the one before it too, and there must
+     * be one before it.
+     */
+    private fun areNew(passwords: List<Field<*>>): Boolean = when {
+        passwords.firstOrNull()?.kind?.isRepetition == true -> false
+        else -> passwords.all { it.isNew } || passwords.size == 2 && passwords.last().kind.isRepetition
+    }
 
     /**
      * As [divide], when [current] is known. The others must be new ones, or one and its repetition. If nothing says
@@ -382,11 +409,23 @@ class FormReader {
             val start = text?.take(MAX_NAME) ?: continue
             val parts = Normalizer.normalize(start, Normalizer.Form.NFC).lowercase()
                 .split(NO_WORD).map { part -> part.trimEnd { it.isDigit() } }.filter { it.isNotEmpty() }
-            words += parts
-            for ([one, next] in parts.zipWithNext()) words += one + next
+            words += withPairs(parts)
         }
         return words
     }
+
+    /**
+     * The parts of each name and ID of [node], in lower case, also cut at capitals and between letters and digits. Only
+     * for what is known to be a password: otherwise `userAgent` would be about a user.
+     */
+    private fun namesOf(node: FormNode<*>): List<List<String>> =
+        listOfNotNull(node.attribute("name"), node.attribute("id"), node.idEntry).map { name ->
+            val start = Normalizer.normalize(name.take(MAX_NAME), Normalizer.Form.NFC)
+            NAME_PART.findAll(start).map { it.value.lowercase() }.toList()
+        }
+
+    /** [parts], and each two that follow each other as one. */
+    private fun withPairs(parts: List<String>): List<String> = parts + parts.zipWithNext { one, next -> one + next }
 
     private fun Collection<String>.any(of: Set<String>): Boolean = any { it in of }
 
@@ -397,6 +436,9 @@ class FormReader {
 
         /** With [Normalizer], letters such as `å` are one character. */
         val NO_WORD = Regex("[^\\p{L}\\p{N}]+")
+
+        /** `txt`, `NEW`, `Password` and `2` in `txtNEWPassword2`. */
+        val NAME_PART = Regex("\\p{Lu}+(?!\\p{Ll})|\\p{Lu}?[^\\P{L}\\p{Lu}]+|\\p{N}+")
         val NAME_ATTRIBUTES = listOf("name", "id", "label", "placeholder", "aria-label")
 
         // Hints, in lower case and with only letters and digits.

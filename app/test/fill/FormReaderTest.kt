@@ -17,7 +17,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.measureTime
 
 class FormReaderTest {
@@ -503,6 +502,20 @@ class FormReaderTest {
             assertNull(read(page(null, "new-password", "new-password", focused)), focused)
             assertNull(read(page("new-password", "new-password", "current-password", focused)), focused)
         }
+        // The user name of the login doesn't say that it is one.
+        for (focused in listOf("b", "d")) {
+            assertNull(
+                read(
+                    page(
+                        "example.com", input("nick"),
+                        input("b", "password", "current-password", focused = focused == "b"), input("c", "email"),
+                        input("d", "password", "new-password", focused = focused == "d"),
+                        input("e", "password", "new-password"),
+                    ),
+                ),
+                focused,
+            )
+        }
         assertNull(
             read(
                 page(
@@ -558,6 +571,82 @@ class FormReaderTest {
                 ),
             )
         }
+    }
+
+    private fun passwordsNamed(vararg names: String, hint: String? = null) = read(
+        page(
+            "example.com",
+            *names.mapIndexed { i, it -> input(it, "password", hint.takeIf { i == 0 }) }.toTypedArray(),
+        ),
+    )
+
+    @Test
+    fun `names in camel case tell the old and the new password and its repetition apart`() {
+        for (names in listOf(
+            listOf("currentPassword", "newPassword", "confirmNewPassword"),
+            listOf("oldPassword", "newPassword", "newPasswordConfirm"),
+            listOf("txtOldPassword", "txtNewPassword", "txtNewPasswordConfirmation"),
+            listOf("userOldPwd1", "userNEWPwd1", "reEnterPwd1"),
+            listOf("mittGammeltPassord", "mittNyttPassord", "gjentaNyttPassord"),
+        )) {
+            val [old, new, again] = names
+            assertForm(CHANGE_PASSWORD, null, old, new, again, form = passwordsNamed(old, new, again))
+            assertForm(CHANGE_PASSWORD, null, old, new, form = passwordsNamed(old, new))
+            assertForm(NEW_PASSWORD, null, null, new, again, form = passwordsNamed(new, again))
+            // It repeats the one before it, although it has the word for a new one too.
+            assertForm(NEW_PASSWORD, null, null, "p", again, form = passwordsNamed("p", again))
+            assertForm(LOGIN, null, old, form = passwordsNamed(old))
+            assertForm(NEW_PASSWORD, null, null, new, form = passwordsNamed(new))
+        }
+        // The name of a field in an app.
+        assertForm(
+            CHANGE_PASSWORD, null, "txtOldPassword", "txtNewPassword", host = null,
+            form = read(
+                window(native("txtOldPassword", Forms.PASSWORD), native("txtNewPassword", Forms.PASSWORD)),
+            ),
+        )
+        // There must be something to repeat.
+        assertNull(passwordsNamed("currentPassword", "confirmNewPassword"))
+    }
+
+    @Test
+    fun `parts of other words in a name don't tell what a password is`() {
+        for (name in listOf("renewPassword", "passwordNewsletter", "goldPassword")) {
+            assertForm(LOGIN, null, name, form = passwordsNamed(name))
+            assertForm(LOGIN, null, "p", form = passwordsNamed("p", name, hint = "current-password"))
+            assertNull(passwordsNamed("p", name, hint = "new-password"))
+        }
+        // Capitals only count for a password field.
+        assertForm(
+            USERNAME_ONLY, "a", null,
+            form = read(
+                page("example.com", input("a", "text", "username", focused = true), input("txtNewPassword")),
+            ),
+        )
+    }
+
+    @Test
+    fun `a password with the number two repeats the new one right before it`() {
+        for (name in listOf("password2", "pwd2", "new-password-2", "txtPassword2", "PASSWORD_2")) {
+            assertForm(NEW_PASSWORD, null, null, "p", name, form = passwordsNamed("p", name, hint = "new-password"))
+            assertForm(
+                CHANGE_PASSWORD, null, "oldPassword", "newPassword", name,
+                form = passwordsNamed("oldPassword", "newPassword", name),
+            )
+        }
+        for (name in listOf("bypass2", "password3", "password22", "word2")) {
+            assertNull(passwordsNamed("p", name, hint = "new-password"), name)
+        }
+        // Not when the one before it isn't new, or when something is between them.
+        assertForm(LOGIN, null, "p", form = passwordsNamed("p", "password2", hint = "current-password"))
+        assertNull(
+            read(
+                page(
+                    "example.com", input("p", "password", "new-password", focused = true), input("u", "email"),
+                    input("password2", "password"),
+                ),
+            ),
+        )
     }
 
     @Test
@@ -705,16 +794,27 @@ class FormReaderTest {
     }
 
     @Test
-    fun `ten thousand nodes, and a hundred levels, are read in less than 100 ms`() {
-        var branch = input("p", "password", focused = true)
-        repeat(100) {
-            branch = node(tag = "div", children = listOf(input("a$it", label = "Name ".repeat(1_000)), branch))
+    fun `the time to read a page with many nodes and a hundred levels grows no faster than the page`() {
+        fun pageWith(nodes: Int): FormNode<String> {
+            var branch = input("p", "password", focused = true)
+            repeat(100) {
+                branch = node(tag = "div", children = listOf(input("a$it", label = "Name ".repeat(1_000)), branch))
+            }
+            val rest = List(nodes / 100) { i ->
+                node(tag = "div", children = List(100) { input("b$i-$it", if (it % 2 == 0) "email" else "text") })
+            }
+            return window(document("example.com", *rest.toTypedArray(), branch))
         }
-        val rest = List(100) { i -> node(tag = "div", children = List(100) { input("b$i-$it", label = "Address") }) }
-        val page = window(document("example.com", *rest.toTypedArray(), branch))
-        // Other tests run at the same time, so the quickest one counts.
-        val time = (1..5).minOf { measureTime { assertNotNull(read(page)) } }
-        assertTrue(time < 100.milliseconds, "$time")
+        // How long it takes depends on the computer and on what else it does, so only two pages are compared, and the
+        // quickest of some readings counts. The first ones are slower, and don't.
+        fun timeFor(page: FormNode<String>) = (1..5).minOf { measureTime { assertNotNull(read(page)) } }
+        val [smallPage, largePage] = pageWith(2_000) to pageWith(40_000)
+        repeat(3) { timeFor(smallPage) }
+        val small = timeFor(smallPage)
+        val large = timeFor(largePage)
+        // Twenty times as many nodes. It took 6 times as long, and 104 times with a loop that looked at all fields for
+        // each user name.
+        assertTrue(large < small * 30, "$small and $large")
     }
 
     @Test
