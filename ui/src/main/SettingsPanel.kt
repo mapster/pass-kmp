@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,9 +44,11 @@ import no.rosbach.pass.app.HotkeyStatus
 import no.rosbach.pass.app.PhoneRules
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.browse.MainModel
+import no.rosbach.pass.app.fill.FillRules
 import no.rosbach.pass.app.hotkey
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
+import no.rosbach.pass.app.text.shownName
 import no.rosbach.pass.app.text.startAtLoginMessage
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.crypto.Fingerprint
@@ -92,6 +95,10 @@ internal fun SettingsPanel(
             OutlinedButton({ phone.onAllow(by) }) { Text(button) }
         }
         HorizontalDivider()
+        phone.fill?.let { rules ->
+            FillSettings(model, rules)
+            HorizontalDivider()
+        }
     }
     Title("Times")
     if (!isUntilForgotten || !canShowPin) NumberSetting(
@@ -162,6 +169,40 @@ internal fun SettingsPanel(
     Buttons {
         OutlinedButton(model::forgetPin, enabled = isPinCached) { Text("Forget PIN") }
         OutlinedButton(onQuit) { Text("Quit") }
+    }
+}
+
+/** Whether this app fills in others, and what it does there without a question. */
+@Composable
+private fun FillSettings(model: MainModel, rules: FillRules) {
+    Title("Fill passwords in other apps")
+    if (rules.isOn.collectAsState().value) {
+        PlainText("This is on. Tap a field for a user name or a password in another app to see your entries.")
+        NoteText("To turn it off, choose another service in the settings of Android.")
+    } else {
+        PlainText("This is off.")
+        OutlinedButton(rules.onTurnOn) { Text("Turn on") }
+    }
+    if (rules.hasNewChrome.collectAsState().value) {
+        NoteText("In Chrome, also choose Settings › Autofill Services › Autofill using another service.")
+    }
+    LaunchedEffect(model) { model.lookAtFillChoices() }
+    model.fillProblem?.collectAsState()?.value?.let { ErrorText(it.message()) }
+    val choices = model.fillChoices?.collectAsState()?.value.orEmpty()
+    if (choices.isEmpty()) return
+    NoteText("These are filled in without a question, as you have chosen them:")
+    for (choice in choices) key(choice) {
+        val [entry, place] = choice.entry.path.forDisplay() to choice.shownName()
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                PlainText(entry)
+                NoteText(place)
+            }
+            OutlinedButton(
+                onClick = { model.forgetFillChoice(choice) },
+                modifier = Modifier.semantics { contentDescription = "Forget $entry for $place" },
+            ) { Text("Forget") }
+        }
     }
 }
 

@@ -201,6 +201,26 @@ class CardAccessTest {
     }
 
     @Test
+    fun `whoever depends on the PIN is told when it is forgotten`() = runBlocking {
+        var told = 0
+        access.onForgotten { told++ }
+        val use = use()
+        answerPrompt()
+        val _ = use.await()
+        assertEquals(0, told)
+        access.clearPin()
+        assertEquals(1, told)
+
+        val second = use()
+        answerPrompt()
+        val _ = second.await()
+        pass(16.minutes)
+        waitUntil { told == 2 }
+        access.clearPinAtEnd()
+        assertEquals(3, told)
+    }
+
+    @Test
     fun `a card that is too old to be locked is reset instead, and only then`() = runBlocking {
         val old = SoftwareOpenPgpCard(testKey, forgetsPin = false)
         connector.card = old

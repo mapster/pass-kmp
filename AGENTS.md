@@ -127,6 +127,13 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
 - `PhoneApp.hideSecrets` is for when the *main* activity is left. The end of another activity of ours isn't that.
 - What nobody catches is logged by `withoutMessage()`, also on Android. Start work only in coroutines, not in threads of
   your own, as Android logs those with the message.
+- To fill in other apps, `PassAutofillService` only offers names, and `FillActivity` does all that needs the user, with
+  `FillModel` of `app`. Its answer goes to `callingPackage`, so it ends when the form is said to be of another app,
+  and a suggestion's `PendingIntent` only has a number. The one place where a password leaves is `FillActivity.dataset`.
+- `FormReader` only trusts the host that a *field* has itself, never that of the page around it, as a frame of another
+  site is within that. `app/test/fill/Forms.kt` has what Android really gives; record more there, rather than guess.
+- For the self-tests, `NativeFormActivity` and `WebFormActivity` stand for other apps, in a process of their own.
+  `FormServer` has their pages. `PhoneApplication.isOurs` says no for them, and only for those of the test app.
 - Hosts are only compared as `normalizedHost()` gives them, and which entry belongs to a site is only decided in
   `EntryMatcher`. `scripts/update-fill-data.sh` updates the Public Suffix List and the certificates in `Browsers.kt`.
   Never change either by hand.

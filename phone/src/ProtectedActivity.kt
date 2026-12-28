@@ -1,13 +1,30 @@
 package no.rosbach.pass.phone
 
+import android.content.ActivityNotFoundException
 import android.content.Context.AUTOFILL_SERVICE
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import android.view.autofill.AutofillManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Modifier
 import no.rosbach.pass.phone.card.KeyListener
+import no.rosbach.pass.ui.Device
+import no.rosbach.pass.ui.components.NfcOffNotice
 
 /**
  * What every activity of ours is. Nobody gets a picture of its window, and Android offers none of its fields, such as
@@ -45,8 +62,35 @@ abstract class ProtectedActivity : ComponentActivity() {
         (application as PhoneApplication).phone.onVisible()
     }
 
+    override fun onResume() {
+        super.onResume()
+        (application as PhoneApplication).phone.lookAtFillSettings()
+    }
+
+    /** [content], and above it that NFC is off while [isCardWanted]. The two don't both leave room for the bars. */
+    @Composable
+    protected fun BelowNfcNotice(isCardWanted: Boolean, content: @Composable () -> Unit) {
+        val isShown = keys.isNfcOff.collectAsState().value && isCardWanted
+        val above = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+        Column {
+            if (isShown) NfcOffNotice(Modifier.windowInsetsPadding(above), ::openNfcSettings)
+            Box(Modifier.weight(1f).then(if (isShown) Modifier.consumeWindowInsets(above) else Modifier)) { content() }
+        }
+    }
+
+    private fun openNfcSettings() = try {
+        startActivity(Intent(Settings.ACTION_NFC_SETTINGS))
+    } catch (_: ActivityNotFoundException) {
+        startActivity(Intent(Settings.ACTION_SETTINGS))
+    }
+
     override fun onStop() {
         (application as PhoneApplication).phone.onInvisible()
         super.onStop()
+    }
+
+    protected companion object {
+        /** What the screens can count on. */
+        val PHONE = Device(hasPinPad = true, hasTap = true) { enabled, onBack -> BackHandler(enabled, onBack) }
     }
 }

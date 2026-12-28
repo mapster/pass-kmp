@@ -77,9 +77,17 @@ internal fun tapStep(phases: Flow<QuickPhase>, cardSince: StateFlow<Instant?>): 
     return step
 }
 
-/** Asks for the card, and says when it must stay. [onCancel] is null when what it is for can't be stopped now. */
+/**
+ * Asks for the card, and says when it must stay. [onCancel] is null when what it is for can't be stopped now. For
+ * [purpose] and [note], see [PinOverlay].
+ */
 @Composable
-internal fun TapOverlay(step: TapStep, onCancel: (() -> Unit)?) = Column(
+internal fun TapOverlay(
+    step: TapStep,
+    onCancel: (() -> Unit)?,
+    purpose: String? = null,
+    note: String? = null,
+) = Column(
     modifier = Modifier.padding(top = 12.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
 ) {
@@ -87,8 +95,9 @@ internal fun TapOverlay(step: TapStep, onCancel: (() -> Unit)?) = Column(
         is TapStep.Hold -> step.phase.entry
         is TapStep.Keep -> step.entry
     }
+    if (purpose != null && entry != null) Purpose(purpose)
     when (step) {
-        is TapStep.Hold -> Hint(tapMessage(step.phase.lastProblem))
+        is TapStep.Hold -> Hint(tapMessage(step.phase.lastProblem), note.takeIf { step.phase.lastProblem == null })
         // One that is plugged in may want a touch, which the card doesn't say.
         is TapStep.Keep -> Hint(READING_CARD, workingText(step.since, "").ifEmpty { null })
     }

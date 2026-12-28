@@ -47,7 +47,7 @@ class AssociationsTest {
         associations.renamed(mail, shop)
 
         assertTrue(paths.root.notExists())
-        assertNull(associations.problem)
+        assertNull(associations.problem.value)
     }
 
     @Test
@@ -161,12 +161,12 @@ class AssociationsTest {
             val associations = open()
             assertEquals(emptyList(), associations.of(website), text)
             val problem = AppFileUnusable(paths.associations.toString(), "not valid choices")
-            assertEquals(problem, associations.problem, text)
+            assertEquals(problem, associations.problem.value, text)
             associations.forget(mail)
             assertEquals(text, paths.associations.readText(), "only a choice replaces it")
 
             associations.add(website, shop)
-            assertNull(associations.problem)
+            assertNull(associations.problem.value)
             assertEquals(listOf(shop), open().of(website), text)
         }
         paths.associations.writeBytes(byteArrayOf(-1))
@@ -179,12 +179,12 @@ class AssociationsTest {
         val associations = open()
 
         assertEquals(emptyList(), associations.of(website))
-        assertNotNull(associations.problem)
+        assertNotNull(associations.problem.value)
         assertIs<AppFileUnusable>(assertIs<Outcome.Err<*>>(associations.remember(website, mail)).error)
 
         paths.associations.deleteExisting()
         associations.add(website, mail)
-        assertNull(associations.problem)
+        assertNull(associations.problem.value)
         assertEquals(listOf(mail), associations.of(website))
     }
 
@@ -199,7 +199,7 @@ class AssociationsTest {
         assertEquals(listOf(mail), associations.of(website))
 
         associations.forget(mail)
-        assertNotNull(associations.problem)
+        assertNotNull(associations.problem.value)
         assertEquals(emptyList(), associations.of(website))
     }
 
@@ -215,14 +215,14 @@ class AssociationsTest {
         val associations = open()
         associations.renamed(mail, name("work/mail"))
         associations.forget(shop)
-        assertNotNull(associations.problem)
+        assertNotNull(associations.problem.value)
         assertEquals(emptyList(), associations.of(website))
-        assertNotNull(associations.problem)
+        assertNotNull(associations.problem.value)
 
         paths.associations.deleteExisting()
         paths.associations.writeText(content)
         assertEquals(listOf(name("work/mail")), associations.of(website))
-        assertNull(associations.problem)
+        assertNull(associations.problem.value)
         assertEquals(listOf(name("work/mail")), open().of(website))
         // Only once: another entry can have the old name by now.
         associations.add(website, shop)
@@ -238,11 +238,11 @@ class AssociationsTest {
         paths.associations.createDirectories()
         associations.forget(mail)
         assertEquals(listOf(shop), associations.of(website))
-        assertNotNull(associations.problem)
+        assertNotNull(associations.problem.value)
 
         paths.associations.deleteExisting()
         assertEquals(listOf(shop), associations.of(website))
-        assertNull(associations.problem)
+        assertNull(associations.problem.value)
         assertEquals(listOf(shop), open().of(website))
     }
 
@@ -253,5 +253,48 @@ class AssociationsTest {
         List(8) { i -> thread { repeat(5) { associations.add(website, name("a/$i-$it")) } } }.forEach { it.join() }
 
         assertEquals(40, open().of(website).size)
+    }
+
+    @Test
+    fun `the user can see all choices and forget each`() {
+        val associations = open()
+        val app = FillTarget.App(id)
+        associations.add(website, mail)
+        associations.add(website, shop)
+        associations.add(app, shop)
+        val site = "example.com"
+        assertEquals(
+            listOf(
+                RememberedChoice(site, null, shop), RememberedChoice(site, null, mail),
+                RememberedChoice(null, id, shop),
+            ),
+            associations.choices.value,
+        )
+        associations.forget(RememberedChoice(site, null, shop))
+        assertEquals(listOf(mail), associations.of(website))
+        assertEquals(listOf(shop), associations.of(app))
+
+        // Another start knows them only once the file was read.
+        val later = open()
+        assertEquals(emptyList(), later.choices.value)
+        later.look()
+        assertEquals(
+            listOf(RememberedChoice(site, null, mail), RememberedChoice(null, id, shop)), later.choices.value,
+        )
+    }
+
+    @Test
+    fun `nothing can be remembered for an app whose certificate isn't known`() {
+        val associations = open()
+        assertTrue(associations.canRemember(website))
+        assertTrue(associations.canRemember(FillTarget.App(id)))
+        assertFalse(associations.canRemember(FillTarget.App(AppId("com.example.android", AppId.UNKNOWN))))
+    }
+
+    @Test
+    fun `Chrome has a setting of its own since version 135`() {
+        assertTrue(isNewChrome("135.0.7049.38"))
+        assertTrue(isNewChrome("201.1"))
+        for (other in listOf("134.0.6998.135", "", "beta", null)) assertFalse(isNewChrome(other), other)
     }
 }

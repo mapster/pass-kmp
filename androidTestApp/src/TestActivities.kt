@@ -4,12 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.os.CancellationSignal
-import android.service.autofill.AutofillService
-import android.service.autofill.FillCallback
-import android.service.autofill.FillRequest
-import android.service.autofill.SaveCallback
-import android.service.autofill.SaveRequest
 import android.text.InputType
 import android.view.View
 import android.widget.EditText
@@ -17,7 +11,6 @@ import android.widget.LinearLayout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import java.util.concurrent.CopyOnWriteArrayList
 
 /** A plain login form, as another app has it. */
 class FormActivity : Activity() {
@@ -56,23 +49,5 @@ class FailingActivity : Activity() {
 
         fun intent(context: Context, kind: Kind): Intent =
             Intent(context, FailingActivity::class.java).putExtra(KIND, kind.name)
-    }
-}
-
-/**
- * Remembers for which activities Android asked it to fill something, and fills nothing. Task 8 of plan 5 puts the real
- * one here.
- */
-class CountingAutofillService : AutofillService() {
-    override fun onFillRequest(request: FillRequest, cancellation: CancellationSignal, callback: FillCallback) {
-        val _ = requests.add(request.fillContexts.last().structure.activityComponent.className)
-        callback.onSuccess(null)
-    }
-
-    override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) = callback.onSuccess()
-
-    companion object {
-        /** The full name of the activity in each request. */
-        val requests = CopyOnWriteArrayList<String>()
     }
 }

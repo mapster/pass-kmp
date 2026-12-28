@@ -29,6 +29,8 @@ import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.EntryField
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.edit.EntryEditor
+import no.rosbach.pass.app.fill.Associations
+import no.rosbach.pass.app.fill.RememberedChoice
 import no.rosbach.pass.app.health.StoreHealth
 import no.rosbach.pass.app.store.ImportedKey
 import no.rosbach.pass.app.store.KeyWarning
@@ -71,6 +73,8 @@ class MainModel(
     private val card: CardAccess,
     val clipboard: SecretClipboard,
     private val scope: CoroutineScope,
+    /** Which entries the user has chosen to fill in elsewhere, or null where nothing is filled in. */
+    private val associations: Associations? = null,
 ) {
     val listing: StateFlow<StoreListing> get() = store.listing
     val profiles: StateFlow<List<String>> get() = store.profiles
@@ -87,6 +91,18 @@ class MainModel(
 
     /** See [CardAccess.use] and [CardAccess.stopUse]. */
     val cardUse: StateFlow<CardUse?> get() = card.use
+
+    /** What is remembered for filling, and what is wrong with the file. Null where nothing is filled in. */
+    val fillChoices: StateFlow<List<RememberedChoice>>? get() = associations?.choices
+    val fillProblem: StateFlow<AppFileUnusable?>? get() = associations?.problem
+
+    /** Has [fillChoices] be what there is. */
+    suspend fun lookAtFillChoices() = withContext(Dispatchers.IO) { associations?.look() ?: Unit }
+
+    /** The user is asked again, or finds the entry by its name, from now on. */
+    fun forgetFillChoice(choice: RememberedChoice) {
+        scope.launch(Dispatchers.IO) { associations?.forget(choice) }
+    }
 
     @IgnorableReturnValue
     fun stopCardUse(): Boolean = card.stopUse()

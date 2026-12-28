@@ -15,6 +15,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -31,13 +32,17 @@ import no.rosbach.pass.app.HotkeyStatus
 import no.rosbach.pass.app.PhoneRules
 import no.rosbach.pass.app.SettingsFile
 import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.fill.FillRules
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.cardsim.SimCardConnector
 import no.rosbach.pass.cardsim.SoftwareOpenPgpCard
 import no.rosbach.pass.cardsim.TestKeys
+import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.err
 import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.core.site.AppId
+import no.rosbach.pass.core.site.FillTarget
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.git.ssh.CardSshIdentity
 import no.rosbach.pass.ui.AppTheme
@@ -378,6 +383,57 @@ class SettingsPanelTest {
         }
     }
 
+    @Test
+    fun `on a phone, the settings say whether it fills in other apps, and turn that on`() {
+        var asked = 0
+        val [isOn, hasNewChrome] = List(2) { MutableStateFlow(false) }
+        phone = PhoneRules(MutableStateFlow(true), fill = FillRules(isOn, hasNewChrome) { asked++ })
+        runComposeUiTest {
+            show()
+            onNodeWithText("Fill passwords in other apps").performScrollTo().assertIsDisplayed()
+            onNodeWithText("This is off.").assertExists()
+            onNodeWithText(CHROME).assertDoesNotExist()
+            onNodeWithText("Turn on").performScrollTo().performClick()
+            assertEquals(1, asked)
+
+            isOn.value = true
+            hasNewChrome.value = true
+            waitForIdle()
+            onNodeWithText("Turn on").assertDoesNotExist()
+            onNodeWithText("This is on.", substring = true).performScrollTo().assertIsDisplayed()
+            onNodeWithText(CHROME).performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `on a phone, each remembered choice can be forgotten`() {
+        val rules = FillRules(MutableStateFlow(true), MutableStateFlow(false)) {}
+        phone = PhoneRules(MutableStateFlow(true), fill = rules)
+        val app = AppId("com.example.android", "a".repeat(64))
+        val [mail, shop] = listOf("personal/mail", "personal/shop").map { EntryName.parse(it).throwIfError() }
+        fixture.associations.remember(FillTarget.App(app), shop).throwIfError()
+        fixture.associations.remember(FillTarget.Claimed(app, "example.com", isSecure = true), mail).throwIfError()
+        runComposeUiTest {
+            show()
+            await { onAllNodesWithText("Forget").fetchSemanticsNodes().size == 2 }
+            val inApp = "Forget personal/shop for com.example.android"
+            onNodeWithContentDescription("Forget personal/mail for example.com in com.example.android").assertExists()
+            onNodeWithContentDescription(inApp).performScrollTo().performClick()
+            await { fixture.associations.of(FillTarget.App(app)).isEmpty() }
+            waitForIdle()
+            onNodeWithContentDescription(inApp).assertDoesNotExist()
+            onAllNodesWithText("Forget").assertCountEquals(1)
+        }
+    }
+
+    @Test
+    fun `on a computer, there is nothing about filling`() {
+        runComposeUiTest {
+            show()
+            onNodeWithText("Fill passwords in other apps").assertDoesNotExist()
+        }
+    }
+
     private fun ComposeUiTest.pinSwitch() = onNode(isToggleable() and hasText("Remember the PIN until you forget it"))
 
     private fun ComposeUiTest.loginSwitch() = onNode(isToggleable() and hasText("Start at login"))
@@ -387,6 +443,8 @@ class SettingsPanelTest {
         const val UNRESTRICT =
             "Allow background usage of the battery to have the PIN remembered until you swipe it away."
         const val CLEARS_ALL = "In the background, that also clears what you have copied elsewhere since."
+        const val CHROME =
+            "In Chrome, also choose Settings › Autofill Services › Autofill using another service."
         const val LOGIN_LINE = "exec passkmp --background"
         const val HOTKEY = "Hotkey for the popup"
         const val BINDING = "bindsym \$mod+p exec passkmp --quick"

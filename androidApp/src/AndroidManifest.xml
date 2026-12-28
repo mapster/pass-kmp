@@ -15,6 +15,41 @@
     <uses-feature android:name="android.hardware.nfc" android:required="false"/>
     <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
 
+    <!-- Whose certificate Android tells, to know which app asks for a password: those that the user can start, and the
+         browsers in Browsers.kt. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
+        <package android:name="com.android.chrome"/>
+        <package android:name="com.chrome.beta"/>
+        <package android:name="com.chrome.dev"/>
+        <package android:name="com.chrome.canary"/>
+        <package android:name="org.mozilla.firefox"/>
+        <package android:name="org.mozilla.firefox_beta"/>
+        <package android:name="org.mozilla.fenix"/>
+        <package android:name="org.mozilla.focus"/>
+        <package android:name="org.mozilla.klar"/>
+        <package android:name="com.microsoft.emmx"/>
+        <package android:name="com.microsoft.emmx.beta"/>
+        <package android:name="com.microsoft.emmx.dev"/>
+        <package android:name="com.microsoft.emmx.canary"/>
+        <package android:name="com.brave.browser"/>
+        <package android:name="com.brave.browser_beta"/>
+        <package android:name="com.brave.browser_nightly"/>
+        <package android:name="com.vivaldi.browser"/>
+        <package android:name="com.vivaldi.browser.snapshot"/>
+        <package android:name="com.vivaldi.browser.sopranos"/>
+        <package android:name="com.opera.browser"/>
+        <package android:name="com.opera.browser.beta"/>
+        <package android:name="com.sec.android.app.sbrowser"/>
+        <package android:name="com.sec.android.app.sbrowser.beta"/>
+        <package android:name="com.duckduckgo.mobile.android"/>
+        <package android:name="app.vanadium.browser"/>
+    </queries>
+
     <application
             android:name="no.rosbach.pass.RealApplication"
             android:allowBackup="false"
@@ -38,6 +73,27 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+
+        <!-- Over another app, to fill in there. That app starts it for its result, so it is in the task of that. -->
+        <activity
+                android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale|locale|layoutDirection"
+                android:excludeFromRecents="true"
+                android:exported="false"
+                android:name="no.rosbach.pass.phone.fill.FillActivity"
+                android:taskAffinity=""
+                android:theme="@android:style/Theme.Translucent.NoTitleBar"
+                android:windowSoftInputMode="adjustResize"/>
+        <!-- Only Android can use it, as nobody else gets that permission. -->
+        <service
+                android:exported="true"
+                android:name="no.rosbach.pass.phone.fill.PassAutofillService"
+                android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService"/>
+            </intent-filter>
+
+            <meta-data android:name="android.autofill" android:resource="@xml/autofill"/>
+        </service>
 
         <service
                 android:exported="false"

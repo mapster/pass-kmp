@@ -21,6 +21,12 @@ class Device(
     internal val isPhone: Boolean get() = hasTap
 }
 
+/**
+ * Whether what the app asks the user for, the PIN or the card, shows here. It doesn't while another window of the app
+ * is over other apps and asks, so that both don't ask for the same.
+ */
+val LocalIsAsking: ProvidableCompositionLocal<Boolean> = staticCompositionLocalOf { true }
+
 /** A computer, unless something else is said. */
 val LocalDevice: ProvidableCompositionLocal<Device> = staticCompositionLocalOf {
     Device(hasPinPad = false, hasTap = false)

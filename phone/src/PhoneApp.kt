@@ -8,19 +8,23 @@ import android.content.IntentFilter
 import android.util.Log
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -37,6 +41,9 @@ import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.cancelAtEnd
 import no.rosbach.pass.app.closeAtEnd
 import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.fill.Filling
+import no.rosbach.pass.app.fill.JustFilled
+import no.rosbach.pass.app.fill.Offers
 import no.rosbach.pass.app.isPinHidden
 import no.rosbach.pass.app.keepAlive
 import no.rosbach.pass.app.notices.Notices
@@ -45,6 +52,11 @@ import no.rosbach.pass.app.store.LocalNetwork
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.phone.card.KeyListener
+import no.rosbach.pass.phone.fill.FillActivity
+import no.rosbach.pass.phone.fill.FillOffer
+import no.rosbach.pass.phone.fill.FillSettings
+import no.rosbach.pass.phone.fill.loadPublicSuffixes
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -74,18 +86,48 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
         scope = ui,
         start = { KeepAliveService.start(context) },
         forgetPin = { forgetPin() },
-        clearClipboard = { secrets.value?.clearNow() },
+        clearClipboard = {
+            // Any swipe is for all that is decrypted.
+            justFilled.clear()
+            secrets.value?.clearNow()
+        },
         onFailure = { e -> logFailure("The app can't stay in the background", e) },
     )
 
     internal val localNetwork = LocalNetworkQuestion(context)
 
+    private val fills = FillSettings(context)
+
+    /** For the next page of the login that was filled in last. */
+    private val justFilled = JustFilled(Clock.System, scope, TimeWithSleep)
+
     val app: PassApp = PassApp(
         AppPaths(context.noBackupFilesDir.toPath().resolve("passkmp")), connector, appScope,
-        phone = PhoneRules(keepAlive.canShowPin, keepAlive.hiddenBy, onAllow = notices::openSettings),
+        phone = PhoneRules(keepAlive.canShowPin, keepAlive.hiddenBy, fills.rules, onAllow = notices::openSettings),
         timeSource = TimeWithSleep,
         network = LocalNetwork(localNetwork),
     )
+
+    /** Takes a moment to read, so it is only done for the first fill. */
+    private val suffixes = scope.async(Dispatchers.IO, CoroutineStart.LAZY) { loadPublicSuffixes() }
+
+    internal fun prepareToFill() {
+        val _ = suffixes.start()
+    }
+
+    /** What the suggestions in other apps stand for. */
+    internal val offers = Offers<FillOffer>(Clock.System, TimeWithSleep)
+
+    private val mutableFilling = MutableStateFlow<Filling?>(null)
+
+    /** Null until the state is [AppState.Ready]. */
+    internal val filling: StateFlow<Filling?> = mutableFilling.asStateFlow()
+
+    /** How many [FillActivity] can be seen. */
+    private val fillScreens = MutableStateFlow(0)
+
+    /** Whether one of them asks the user for what the app needs, so that [MainActivity] doesn't. */
+    internal val isFillShown: Flow<Boolean> = fillScreens.map { it > 0 }.distinctUntilChanged()
 
     private val copiedKeys = CopiedKeys(context.cacheDir.toPath().resolve("chosen-keys"))
 
@@ -169,6 +211,7 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
     )
 
     init {
+        app.card.onForgotten(justFilled::clear)
         val _ = ui.launch { app.state.collect(::follow) }
         notices.onBlocking(::lookAtNotifications)
         val _ = ui.launch { lookAtNotifications() }
@@ -200,7 +243,11 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
         lookAtNotifications()
         app.card.forgetIfDue()
         secrets.value?.clearIfDue()
+        justFilled.clearIfDue()
     }
+
+    /** Whether the user has this app fill in others. Android tells nobody of a change. */
+    internal fun lookAtFillSettings() = fills.look()
 
     /** That one of our activities can be seen, with those that are over another app. */
     internal fun onVisible() {
@@ -213,6 +260,14 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
         visibleScreens--
         lookAtNotifications()
         keepAlive.onFront(visibleScreens > 0)
+    }
+
+    internal fun onFillStarted() {
+        fillScreens.value++
+    }
+
+    internal fun onFillStopped() {
+        fillScreens.value--
     }
 
     internal fun onMainStarted() {
@@ -229,8 +284,9 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
         if (isLeaving && visibleMains == 0) hideSecrets()
     }
 
-    /** See [MainModel.hideSecrets]. */
+    /** See [MainModel.hideSecrets]. What was filled in last is wiped too. */
     fun hideSecrets() {
+        justFilled.clear()
         mutableMain.value?.hideSecrets()
     }
 
@@ -249,7 +305,12 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
                 ?: SecretClipboard(clipboard, app.settings.current, scope, timeSource = TimeWithSleep)
                     .also { mutableSecrets.value = it }
             if (next is AppState.Ready) {
-                mutableMain.value = StoreModels.create(next, app, secrets, scope).main
+                val models = StoreModels.create(next, app, secrets, scope)
+                mutableMain.value = models.main
+                mutableFilling.value = Filling(
+                    next.store, models.copier, app.card, models.usage, app.settings, app.associations, justFilled,
+                    suffixes, scope,
+                )
                 val _ = scope.launch { tellAbout(next.store) }
             }
         }

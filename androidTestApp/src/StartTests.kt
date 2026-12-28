@@ -70,13 +70,12 @@ fun TestPhone.`it sets up and shows an entry`() {
 }
 
 /**
- * With this app as Android's autofill service, which so hears of every field that anything could be filled in. Without
+ * This app is Android's autofill service, which so hears of every field that anything could be filled in. Without
  * `ProtectedActivity`, that is each of these but the PIN field, whose semantics don't tell Android that it takes text.
  */
 fun TestPhone.`nothing of ours is offered to autofill`() {
-    val service = "${application.packageName}/${CountingAutofillService::class.java.name}"
-    val _ = run("settings put secure autofill_service $service")
-    val requests = CountingAutofillService.requests
+    fillOtherApps()
+    val requests = application.filledActivities
     // The service hears of a form that isn't protected.
     open<FormActivity>()
     screen.tap("A password")

@@ -21,7 +21,10 @@ class StoreModels private constructor(val usage: UsageFile, val copier: EntryCop
             val usage = withContext(Dispatchers.IO) { UsageFile(app.paths) }
             val copier = EntryCopier(ready.store, app.card, secrets, usage, scope)
             val browser = Browser(ready.store, ready.sync, copier, app.card, scope)
-            val main = MainModel(ready.store, ready.sync, browser, copier, app.settings, app.card, secrets, scope)
+            val main = MainModel(
+                ready.store, ready.sync, browser, copier, app.settings, app.card, secrets, scope,
+                app.associations.takeIf { app.card.phone?.fill != null },
+            )
             return StoreModels(usage, copier, main)
         }
     }

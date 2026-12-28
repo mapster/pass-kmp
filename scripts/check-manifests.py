@@ -2,8 +2,9 @@
 """Checks that androidApp is what androidTestApp tests, and that it lets nobody else in.
 
 The toolchain doesn't merge the manifest or resources of a library, so both apps have their own copies. They may only
-differ in what is listed below. Nothing may be exported but the launcher activity and, once there is one, the autofill
-service. And androidApp must never get `cardsim` or `gitsim`, the simulated card and git server.
+differ in what is listed below. Nothing may be exported but the launcher activity and the autofill service. And
+androidApp must never get `cardsim` or `gitsim`, the simulated card and git server. Both must ask Android about the
+browsers that `Browsers.kt` trusts, or they couldn't be told from others.
 
 With --apk, it also looks into a release build of androidApp, where the libraries have added theirs. That needs --aapt2.
 """
@@ -24,16 +25,16 @@ APPS = ("androidApp", "androidTestApp")
 LAUNCHER = "no.rosbach.pass.phone.MainActivity"
 AUTOFILL_PERMISSION = "android.permission.BIND_AUTOFILL_SERVICE"
 
-# The only component of ours that others may use beside the launcher activity. Not there yet.
+# The only component of ours that others may use beside the launcher activity.
 AUTOFILL_SERVICE = "no.rosbach.pass.phone.fill.PassAutofillService"
 
 # What only the test app has, by its name, and whether it is exported.
 ONLY_IN_TESTS = {
     "no.rosbach.pass.test.FormActivity": False,
+    "no.rosbach.pass.test.NativeFormActivity": False,
+    "no.rosbach.pass.test.WebFormActivity": False,
     "no.rosbach.pass.test.FailingActivity": False,
     "no.rosbach.pass.test.KeyMoveReceiver": False,
-    # Task 8 of plan 5 removes this one, when both apps get the real one.
-    "no.rosbach.pass.test.CountingAutofillService": True,
 }
 
 # Attributes of <application> that may differ, and those that only the test app may have.
@@ -116,6 +117,19 @@ def check_manifests():
     in_real, in_test = set(parts(real)), set(parts(test))
     problems.extend(f"Only in the manifest of androidApp: {part}" for part in sorted(in_real - in_test, key=str))
     problems.extend(f"Only in the manifest of androidTestApp: {part}" for part in sorted(in_test - in_real, key=str))
+
+
+def check_browsers():
+    """That both apps may see all browsers that they trust, and no others by their name."""
+    code = (ROOT / "app/src/fill/Browsers.kt").read_text()
+    trusted = set(re.findall(r'^ +"([\w.]+)" to setOf\($', code, re.MULTILINE))
+    if not trusted:
+        problems.append("There are no browsers in Browsers.kt, so this can't read it")
+    for app in APPS:
+        root = ElementTree.parse(ROOT / app / "src/AndroidManifest.xml").getroot()
+        asked = {name_of(package) for package in root.findall("queries/package")}
+        for name in sorted(asked ^ trusted):
+            problems.append(f"{app}: {name} must be both in <queries> and in Browsers.kt")
 
 
 def check_files():
@@ -232,6 +246,7 @@ def main():
     if options.apk and not options.aapt2:
         parser.error("--apk needs --aapt2")
     check_manifests()
+    check_browsers()
     check_files()
     check_dependencies()
     if options.apk:

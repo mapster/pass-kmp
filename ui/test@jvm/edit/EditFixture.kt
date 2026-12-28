@@ -25,6 +25,8 @@ import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.copy.SystemClipboard
 import no.rosbach.pass.app.fill.Associations
+import no.rosbach.pass.app.fill.Filling
+import no.rosbach.pass.app.fill.JustFilled
 import no.rosbach.pass.app.quick.QuickSearch
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
@@ -39,6 +41,7 @@ import no.rosbach.pass.core.crypto.Ciphertext
 import no.rosbach.pass.core.crypto.Plaintext
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.sync.FileChange
+import no.rosbach.pass.core.site.PublicSuffixes
 import no.rosbach.pass.core.throwIfError
 import no.rosbach.pass.crypto.PassCrypto
 import no.rosbach.pass.crypto.keys.PublicKeyring
@@ -60,6 +63,7 @@ import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import kotlin.io.path.createFile
 import kotlin.io.path.deleteExisting
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
@@ -87,6 +91,11 @@ internal class EditFixture(
         private set
     lateinit var quick: QuickSearch
         private set
+
+    /** For filling in other apps. */
+    lateinit var filling: Filling
+        private set
+    val associations = Associations(paths)
 
     @Volatile
     var clipboard: String? = null
@@ -119,7 +128,7 @@ internal class EditFixture(
 
     private suspend fun open() {
         store = StoreSession.open(paths, settings, card, knownHosts).throwIfError()
-        sync = StoreSync(store, card, settings, knownHosts, Associations(paths))
+        sync = StoreSync(store, card, settings, knownHosts, associations)
         val system = object : SystemClipboard {
             override fun put(text: CharArray, secret: Boolean) = Unit.ok().also { clipboard = text.concatToString() }
             override fun clearOwn() = Unit.ok().also { clipboard = null }
@@ -128,7 +137,14 @@ internal class EditFixture(
         val usage = UsageFile(paths)
         val copier = EntryCopier(store, card, secrets, usage, scope)
         quick = QuickSearch(store, sync, copier, card, usage, settings, scope)
-        main = MainModel(store, sync, Browser(store, sync, copier, card, scope), copier, settings, card, secrets, scope)
+        main = MainModel(
+            store, sync, Browser(store, sync, copier, card, scope), copier, settings, card, secrets, scope,
+            associations,
+        )
+        val suffixes = CompletableDeferred(PublicSuffixes.parse(sequenceOf("com", "example")))
+        filling = Filling(
+            store, copier, card, usage, settings, associations, JustFilled(Clock.System, scope), suffixes, scope,
+        )
     }
 
     /** Commits [entries] on the server, as another device does. A null content deletes one. */

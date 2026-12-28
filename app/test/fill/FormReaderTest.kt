@@ -297,6 +297,28 @@ class FormReaderTest {
     }
 
     @Test
+    fun `the forms that Android was recorded with`() {
+        assertForm(LOGIN, "u", "p", host = null, form = read(Forms.recordedNative()))
+        for (focused in listOf("u", "p")) {
+            assertForm(LOGIN, "u", "p", secure = false, form = read(Forms.recordedLogin(focused)))
+        }
+        assertForm(LOGIN, "mail", "p", secure = false, form = read(Forms.recordedPlain()))
+        assertForm(LOGIN, "u", "p", secure = false, form = read(Forms.recordedFrame("example.com")))
+        assertForm(
+            LOGIN, "u", "p", host = "other.example", secure = false, form = read(Forms.recordedFrame("other.example")),
+        )
+        assertForm(USERNAME_ONLY, "u", null, secure = false, form = read(Forms.recordedSplit("u")))
+        assertForm(
+            LOGIN, null, "p", host = "other.example", secure = false, form = read(Forms.recordedSplit("p")),
+        )
+    }
+
+    @Test
+    fun `a field that doesn't say its host is of no site, as in a sandboxed frame`() {
+        assertNull(read(Forms.recordedFrame(host = null)))
+    }
+
+    @Test
     fun `a field of another site between them is left out, also when only it has a host`() {
         assertForm(
             LOGIN, null, "p",
@@ -489,8 +511,8 @@ class FormReaderTest {
 
     @Test
     fun `a page that is nested without end doesn't end the app`() {
-        var page = input("p", "password", focused = true)
+        var page = input("p", "password", host = "example.com", secure = true, focused = true)
         repeat(200_000) { page = node(tag = "div", children = listOf(page)) }
-        assertForm(LOGIN, null, "p", form = read(document("example.com", page)))
+        assertForm(LOGIN, null, "p", form = read(node(children = listOf(page))))
     }
 }

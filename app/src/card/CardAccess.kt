@@ -24,6 +24,7 @@ import no.rosbach.pass.crypto.pin.CachingPinProvider
 import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.crypto.pin.PinCachePolicy
 import no.rosbach.pass.crypto.pin.PinProvider
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
@@ -61,8 +62,12 @@ class CardAccess(
         }
     }
     private val cache = CachingPinProvider(pins, settings.value.idleTimeout(), timeSource, clock) {
+        forgotten()
         val _ = lockCard()
     }
+
+    /** See [onForgotten]. */
+    private val forgetting = CopyOnWriteArrayList<() -> Unit>()
     private val mutableUse = MutableStateFlow<CardUse?>(null)
 
     private val observed = ObservedCardConnector(
@@ -169,6 +174,18 @@ class CardAccess(
     suspend fun isPresent(): Outcome<Unit, CardIoError> = session.withCard { _, _ -> }
 
     /**
+     * Has [action] called whenever the PIN is forgotten, by the user, at the end, or as its time is over: before
+     * [clearPin] returns, and on any thread. It is for what only stays decrypted while the PIN is remembered.
+     */
+    fun onForgotten(action: () -> Unit) {
+        forgetting += action
+    }
+
+    private fun forgotten() {
+        for (action in forgetting) action()
+    }
+
+    /**
      * Forgets the PIN. The cached one is wiped before this returns, and one that is being entered or used now won't be
      * cached. A prompt that is showing stays. What waits for a tap ends without one, since it has the PIN already. So
      * does an entry's use that has its PIN and waits for its turn, when the user brings the card.
@@ -181,6 +198,7 @@ class CardAccess(
     fun clearPin(): Job {
         cache.clear()
         checkPin()
+        forgotten()
         stopWithPin()
         return lockCard()
     }
@@ -208,6 +226,7 @@ class CardAccess(
     fun clearPinAtEnd(): Job {
         cache.clear()
         checkPin()
+        forgotten()
         stopWithPin()
         return scope.launch {
             // One that is going on may be about to unlock it.

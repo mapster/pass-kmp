@@ -112,6 +112,8 @@ internal class PopupFixture(
         settings.current, scope, phone = phone,
     )
 
+    val associations = Associations(paths)
+
     lateinit var model: QuickSearch
         private set
 
@@ -140,9 +142,12 @@ internal class PopupFixture(
         val secrets = SecretClipboard(system, settings.current, scope, needsHandOver = needsHandOver)
             .also { clipboardModel = it }
         val copier = EntryCopier(store, card, secrets, usage, scope)
-        val sync = StoreSync(store, card, settings, knownHosts, Associations(paths))
+        val sync = StoreSync(store, card, settings, knownHosts, associations)
         model = QuickSearch(store, sync, copier, card, usage, settings, scope)
-        main = MainModel(store, sync, Browser(store, sync, copier, card, scope), copier, settings, card, secrets, scope)
+        main = MainModel(
+            store, sync, Browser(store, sync, copier, card, scope), copier, settings, card, secrets, scope,
+            associations,
+        )
         val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) { model.copied.collect { copied += it.entry.path } }
     }
 

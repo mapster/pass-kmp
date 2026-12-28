@@ -1,30 +1,16 @@
 package no.rosbach.pass.phone
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
-import android.provider.Settings
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
-import androidx.compose.ui.Modifier
 import no.rosbach.pass.ui.AppScreen
 import no.rosbach.pass.ui.AppTheme
-import no.rosbach.pass.ui.Device
 import no.rosbach.pass.ui.LocalDevice
-import no.rosbach.pass.ui.components.NfcOffNotice
+import no.rosbach.pass.ui.LocalIsAsking
 
 /** The window of the app. What it shows is in [PhoneApp], and outlives it. */
 class MainActivity : ProtectedActivity() {
@@ -39,7 +25,7 @@ class MainActivity : ProtectedActivity() {
         question.askWhen(phone.isPinHidden)
         phone.localNetwork.showIn(this)
         setContent {
-            CompositionLocalProvider(LocalDevice provides DEVICE) { AppTheme { Screen() } }
+            CompositionLocalProvider(LocalDevice provides PHONE) { AppTheme { Screen() } }
         }
     }
 
@@ -52,13 +38,10 @@ class MainActivity : ProtectedActivity() {
     @Composable
     private fun Screen() {
         if (phone.isQuitting.collectAsState().value) return
-        val isCardWanted = phone.app.card.wanted.collectAsState().value != null
-        val isNoticeShown = keys.isNfcOff.collectAsState().value && isCardWanted
-        // What is below the notice doesn't leave room for the status bar again.
-        val above = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
-        Column {
-            if (isNoticeShown) NfcOffNotice(Modifier.windowInsetsPadding(above), ::openNfcSettings)
-            Box(Modifier.weight(1f).then(if (isNoticeShown) Modifier.consumeWindowInsets(above) else Modifier)) {
+        val isAsking = !phone.isFillShown.collectAsState(false).value
+        val isCardWanted = phone.app.card.wanted.collectAsState().value != null && isAsking
+        BelowNfcNotice(isCardWanted) {
+            CompositionLocalProvider(LocalIsAsking provides isAsking) {
                 AppScreen(
                     app = phone.state.collectAsState().value,
                     main = phone.main.collectAsState().value,
@@ -75,12 +58,6 @@ class MainActivity : ProtectedActivity() {
         }
     }
 
-    private fun openNfcSettings() = try {
-        startActivity(Intent(Settings.ACTION_NFC_SETTINGS))
-    } catch (_: ActivityNotFoundException) {
-        startActivity(Intent(Settings.ACTION_SETTINGS))
-    }
-
     override fun onStart() {
         super.onStart()
         phone.onMainStarted()
@@ -95,9 +72,5 @@ class MainActivity : ProtectedActivity() {
     override fun onDestroy() {
         phone.onScreenClosed(forGood = isFinishing)
         super.onDestroy()
-    }
-
-    private companion object {
-        val DEVICE = Device(hasPinPad = true, hasTap = true) { enabled, onBack -> BackHandler(enabled, onBack) }
     }
 }

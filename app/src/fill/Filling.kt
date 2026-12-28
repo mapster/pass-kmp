@@ -1,0 +1,59 @@
+package no.rosbach.pass.app.fill
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import no.rosbach.pass.app.SettingsFile
+import no.rosbach.pass.app.UsageFile
+import no.rosbach.pass.app.card.CardAccess
+import no.rosbach.pass.app.copy.EntryCopier
+import no.rosbach.pass.app.store.StoreSession
+import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.site.AppId
+import no.rosbach.pass.core.site.FillTarget
+import no.rosbach.pass.core.site.PublicSuffixes
+import kotlin.time.Duration
+
+/**
+ * What all fills from [store] share, with or without a screen. Only once for a store. What must outlive a fill runs in
+ * [scope]. [suffixes] can still be on their way, and are waited for.
+ */
+class Filling(
+    internal val store: StoreSession,
+    internal val copier: EntryCopier,
+    internal val card: CardAccess,
+    internal val usage: UsageFile,
+    internal val settings: SettingsFile,
+    internal val associations: Associations,
+    internal val justFilled: JustFilled,
+    private val suffixes: Deferred<PublicSuffixes>,
+    internal val scope: CoroutineScope,
+) {
+    /** The entries for [target], best first, by nothing but their names. See [EntryMatcher]. */
+    suspend fun matches(target: FillTarget): List<FillMatch> {
+        val matcher = EntryMatcher(suffixes.await())
+        val remembered = withContext(Dispatchers.IO) { associations.of(target) }
+        return withContext(Dispatchers.Default) {
+            matcher.match(
+                target, store.listing.value.names, remembered, settings.current.value.activeProfile, usage::score,
+            )
+        }
+    }
+
+    /** The entries of [matches], or none when they aren't found [within] that time. The search has them all. */
+    suspend fun suggestions(target: FillTarget, within: Duration): List<EntryName> =
+        withTimeoutOrNull(within) { matches(target).map { it.entry } }.orEmpty()
+}
+
+/**
+ * What [form] in [app] is for. Only a browser that is trusted to say so gives a [FillTarget.Website]. When it isn't
+ * known whether the page is encrypted, it counts as one that isn't.
+ */
+fun fillTarget(app: AppId, form: LoginForm<*>, browsers: Browsers): FillTarget {
+    val host = form.host ?: return FillTarget.App(app)
+    val isSecure = form.isSecure == true
+    return if (browsers.isTrusted(app)) FillTarget.Website(host, isSecure, app)
+    else FillTarget.Claimed(app, host, isSecure)
+}

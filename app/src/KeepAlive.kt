@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.edit.EditorState
+import no.rosbach.pass.app.fill.FillRules
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Instant
 
@@ -21,10 +22,13 @@ import kotlin.time.Instant
  * That only holds while [canShowPin], which is whether the user can see that it is remembered, and swipe it away.
  * Otherwise it is remembered for [Settings.pinIdleMinutes], as on a computer. When that is because of a setting of
  * Android, [hiddenBy] says which, and [onAllow] opens the place where the user can change it.
+ *
+ * [fill] is about filling in other apps, or null where that can't be.
  */
 class PhoneRules(
     val canShowPin: StateFlow<Boolean>,
     val hiddenBy: StateFlow<HiddenBy?> = MutableStateFlow(null),
+    val fill: FillRules? = null,
     val onAllow: (HiddenBy) -> Unit = {},
 ) {
     /** Whether the user wants that. */

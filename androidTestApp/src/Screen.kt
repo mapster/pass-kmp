@@ -35,8 +35,22 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
     }
 
     /** Waits for [text], and taps in its middle, once it can be used and stays where it is. */
-    fun tap(text: String) {
-        val place = steadyPlaceOf(text)
+    fun tap(text: String) = tapAt(steadyPlaceOf(text))
+
+    /** The same for what is offered to fill in, which the keyboard shows, or a menu at the field. */
+    fun tapSuggestion(text: String) = tapAt(steadyPlaceOf(text, isWithKeyboard = true))
+
+    /** Whether that comes within 5 seconds. The keyboard now and then doesn't show what Android gives it. */
+    fun isSuggested(text: String): Boolean {
+        val end = SystemClock.uptimeMillis() + SUGGESTION_MILLIS
+        while (placeNow(text, isWithKeyboard = true) == null) {
+            if (SystemClock.uptimeMillis() > end) return false
+            Thread.sleep(PAUSE_MILLIS)
+        }
+        return true
+    }
+
+    private fun tapAt(place: Rect) {
         val start = SystemClock.uptimeMillis()
         touch(start, MotionEvent.ACTION_DOWN, place.exactCenterX(), place.exactCenterY())
         touch(start, MotionEvent.ACTION_UP, place.exactCenterX(), place.exactCenterY())
@@ -59,10 +73,10 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
         touch(start, MotionEvent.ACTION_UP, place.exactCenterX() + width, place.exactCenterY())
     }
 
-    private fun steadyPlaceOf(text: String): Rect = waitFor("'$text' to tap") {
-        val first = placeNow(text) ?: return@waitFor null
+    private fun steadyPlaceOf(text: String, isWithKeyboard: Boolean = false): Rect = waitFor("'$text' to tap") {
+        val first = placeNow(text, isWithKeyboard) ?: return@waitFor null
         Thread.sleep(PAUSE_MILLIS)
-        first.takeIf { it == placeNow(text) }
+        first.takeIf { it == placeNow(text, isWithKeyboard) }
     }
 
     /** In a touch that began at [start]. */
@@ -168,13 +182,14 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
 
     /**
      * Where [text] can be tapped now, or null. A disabled button can't be, nor what is out of sight, or under another
-     * window, such as the keyboard, or what Android shows for a while after something was copied.
+     * window, such as the keyboard, or what Android shows for a while after something was copied. What the keyboard has
+     * itself is only looked at when [isWithKeyboard].
      */
-    private fun placeNow(text: String): Rect? {
+    private fun placeNow(text: String, isWithKeyboard: Boolean = false): Rect? {
         val above = Region()
         for ([window, root] in windows()) {
             // The keyboard has a button for its own settings.
-            val node = if (window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) null
+            val node = if (window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && !isWithKeyboard) null
             else root.withChildren().firstOrNull { it.says(text) && it.isVisibleToUser && it.isEnabled }
             if (node != null) {
                 val place = Rect().also(node::getBoundsInScreen)
@@ -227,5 +242,6 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
         /** For what moves or fades in. */
         const val SETTLING_MILLIS = 700L
         const val KEYBOARD_MILLIS = 3000L
+        const val SUGGESTION_MILLIS = 5000L
     }
 }

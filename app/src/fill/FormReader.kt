@@ -8,8 +8,11 @@ import java.text.Normalizer
  *
  * **Which fields belong together:** those of the same site, in the same HTML form and window. A node without a host is
  * of the site of the nearest node around it that has one, never of one beside it. A host that [normalizedHost]
- * can't use is no reason to look further out: what is in there belongs to no site, and is left out. So is an HTML
- * field without any host. A native field with none around it is one of the app itself.
+ * can't use is no reason to look further out: what is in there belongs to no site, and is left out.
+ *
+ * A field on a page must say its host itself, as Chromium has it do. One that doesn't is left out, whatever is around
+ * it: it is in a frame that is of no site, such as a sandboxed one, where a page shows what others have written. A
+ * field with no host around it, and no HTML, is one of the app itself.
  *
  * **What a field is for** is told by, in this order: the hints and `autocomplete`, the type, and then whole words in its
  * names and its label, in English and Norwegian. Words never make a password of a field that shows what is typed,
@@ -34,7 +37,7 @@ class FormReader {
             hasFocus = hasFocus || node.isFocused
             val key = keyOf(node, visit.key)
             val isInFocus = visit.isInFocus || node.isFocused
-            fieldOf(node, isInFocus)?.let { groups.getOrPut(key) { mutableListOf() } += it }
+            fieldOf(node, isInFocus)?.let { groups.getOrPut(siteOfField(node, key)) { mutableListOf() } += it }
             for (child in node.children.asReversed()) left.addLast(Visit(child, key, isInFocus))
         }
 
@@ -67,6 +70,9 @@ class FormReader {
 
     private fun keyOf(node: FormNode<*>, around: GroupKey): GroupKey {
         val site = when {
+            // Most fields say the same as the page around them, and there can be thousands.
+            node.host != null && node.isSecure == (around.site as? Site.Web)?.isSecure &&
+                node.host == (around.site as? Site.Web)?.host -> around.site
             node.host != null -> normalizedHost(node.host)?.let { Site.Web(it, node.isSecure) } ?: Site.Unusable
             // A page without a host, such as a `data:` address. It isn't of the site around it.
             node.isSecure != null -> Site.Unusable
@@ -81,6 +87,9 @@ class FormReader {
         }
         return if (site == around.site && form === around.form) around else GroupKey(around.window, site, form)
     }
+
+    private fun siteOfField(node: FormNode<*>, key: GroupKey): GroupKey =
+        if (node.host == null && key.site is Site.Web) key.copy(site = Site.Unusable) else key
 
     private enum class Role {
         /** May be a user name when it is before a password. */

@@ -1,0 +1,52 @@
+package no.rosbach.pass.app.fill
+
+import no.rosbach.pass.app.quick.QuickPhase
+import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.errors.CopyError
+import no.rosbach.pass.core.search.SearchHit
+import no.rosbach.pass.core.site.FillTarget
+
+/** What a [FillModel] shows, and in the end what came of it. */
+sealed interface FillState {
+    /** The user searches for the entry. For an empty [query], the entries for the site or app come first. */
+    data class Choosing(val hits: List<SearchHit>, val query: String) : FillState
+
+    /** The user is asked whether to fill in [entry]. */
+    data class Confirming(val entry: EntryName, val question: FillQuestion) : FillState
+
+    /** [entry] is being decrypted, or about to be. */
+    data class Opening(val entry: EntryName, val phase: QuickPhase) : FillState
+
+    data class Failed(val entry: EntryName, val error: CopyError) : FillState
+
+    /** The end: this is to be filled in. */
+    class Done(val filled: Filled) : FillState
+
+    /** The end: the user doesn't want the suggested entry after all. */
+    data object Cancelled : FillState
+}
+
+/**
+ * Why the user is asked before [entry] is filled in for [target]: with [isGuess], since it may be the wrong one, and
+ * with [isInsecure], since others can read what is sent to the site. At least one of them is so.
+ */
+data class FillQuestion(
+    val target: FillTarget,
+    val entry: EntryName,
+    val form: FormKind,
+    val isGuess: Boolean,
+    val isInsecure: Boolean,
+)
+
+/**
+ * The values of [entry] that the form gets. **[username] and [password] go to Android as they are, and nowhere else.**
+ * [username] is null when the entry has none, and [password] when the form didn't ask for it. With [isRemembered], the
+ * entry is offered first from now on, as the user has chosen it. `clear()` wipes the password.
+ */
+class Filled(val entry: EntryName, val username: String?, val password: CharArray?, val isRemembered: Boolean) {
+    fun clear() {
+        password?.fill('\u0000')
+    }
+
+    override fun toString(): String = "Filled"
+}

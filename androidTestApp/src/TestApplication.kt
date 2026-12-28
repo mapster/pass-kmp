@@ -1,10 +1,12 @@
 package no.rosbach.pass.test
 
+import android.content.ComponentName
 import android.os.Process
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.phone.PhoneApplication
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Has a simulated YubiKey, with the key of the test server once that is on the phone, see [SimulatedKey]. A person can
@@ -22,6 +24,15 @@ class TestApplication : PhoneApplication() {
     /** Not in a run that takes screenshots, which are black otherwise. */
     override val isScreenSecret: Boolean get() = !screenshots.isDirectory
 
+    /** Which activities were asked about, by their full names, as Android had the autofill service look at them. */
+    val filledActivities: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** These stand for other apps. */
+    override fun isOurs(activity: ComponentName): Boolean {
+        val _ = filledActivities.add(activity.className)
+        return super.isOurs(activity) && activity.className !in OTHER_APPS
+    }
+
     override fun onCreate() {
         super.onCreate()
         registerActivityLifecycleCallbacks(KeyStrips(key) { !selfTestMark.isSet() })
@@ -31,6 +42,11 @@ class TestApplication : PhoneApplication() {
 
     /** One of the files that `PhoneServer` writes. */
     fun serverFile(name: String) = File(getExternalFilesDir(null), name)
+
+    private companion object {
+        val OTHER_APPS =
+            listOf(FormActivity::class, NativeFormActivity::class, WebFormActivity::class).map { it.java.name }
+    }
 }
 
 /**

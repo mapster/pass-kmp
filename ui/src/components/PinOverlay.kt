@@ -40,6 +40,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.Flow
@@ -50,6 +51,7 @@ import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
 import no.rosbach.pass.ui.Device
 import no.rosbach.pass.ui.LocalDevice
+import no.rosbach.pass.ui.LocalIsAsking
 import kotlin.time.Instant
 
 /**
@@ -158,6 +160,9 @@ internal interface AskedFor {
  * On a [Device] with a pad, that takes the place of the field, unless the user has chosen the [keyboard]. Without that,
  * the choice is only remembered here. On one with a tap, the [TapOverlay] shows in the same place while the card is
  * waited for, and then until it is read, which [cardSince] tells: since when it is in use.
+ *
+ * [purpose] is what an entry is opened for, in both, and [tapNote] is what else to know before the card is brought.
+ * Without [LocalIsAsking], neither shows, and only typing is kept away.
  */
 @Composable
 internal fun PinOverlay(
@@ -169,6 +174,8 @@ internal fun PinOverlay(
     subject: String? = null,
     keyboard: PinKeyboard? = null,
     cardSince: StateFlow<Instant?> = NOT_IN_USE,
+    purpose: String? = null,
+    tapNote: String? = null,
     content: @Composable (PinGuard) -> Unit,
 ) {
     val device = LocalDevice.current
@@ -177,8 +184,9 @@ internal fun PinOverlay(
     LaunchedEffect(pins) { phases.collect { pins.follow() } }
     val current by phases.collectAsState(phase())
     val shown = current as? QuickPhase.Pin
-    val pin = pins.current?.takeIf { it.prompt === shown?.prompt }
-    val tap = if (device.hasTap) tapStep(phases, cardSince) else null
+    val isAsking = LocalIsAsking.current
+    val pin = pins.current?.takeIf { isAsking && it.prompt === shown?.prompt }
+    val tap = if (device.hasTap && isAsking) tapStep(phases, cardSince) else null
     val canStop = tap !is TapStep.Keep || asked.canStopUse(current)
     var isKeyboardChosen by remember { mutableStateOf(false) }
     val typing = keyboard ?: PinKeyboard(isKeyboardChosen) { isKeyboardChosen = it }
@@ -273,6 +281,7 @@ internal fun PinOverlay(
                 if (it.isFocused) focused = which else if (focused == which) focused = null
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (purpose != null && shown?.entry != null) Purpose(purpose)
                 PinEntry(
                     input = pin,
                     error = shown?.error?.message(),
@@ -292,7 +301,9 @@ internal fun PinOverlay(
                 }
                 CancelButton(asked::stop, Modifier.button(PinButton.CANCEL))
             }
-        } else if (tap != null) Above { TapOverlay(tap, onCancel = asked::stop.takeIf { canStop }) }
+        } else if (tap != null) Above {
+            TapOverlay(tap, onCancel = asked::stop.takeIf { canStop }, purpose = purpose, note = tapNote)
+        }
     }
     device.back(isCovered || canGoBack) {
         if (!isCovered) { val _ = onBack() } else if (canStop) asked.stop()
@@ -335,6 +346,15 @@ private fun Above(content: @Composable () -> Unit) = Box(
 }
 
 private val NOT_IN_USE: StateFlow<Instant?> = MutableStateFlow(null)
+
+/** What an entry is opened for, at the top. All of it shows, as the user has to know that. */
+@Composable
+internal fun Purpose(text: String) = Text(
+    text = text,
+    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp),
+    textAlign = TextAlign.Center,
+    style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr),
+)
 
 /** What the PIN is for. */
 @Composable
