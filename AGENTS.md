@@ -124,9 +124,9 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
   `./kotlin run -m phoneServer -- <empty directory>`, install the app, `adb push` the server's `key.asc` to
   `/sdcard/Android/data/no.rosbach.pass.test/files/`, and `adb reverse tcp:<port> tcp:<port>` for the port in `port`.
   The address of the store is in `url`, and the PIN is 123456.
-- Every activity of ours is a `ProtectedActivity`: no screenshots, and no autofill in our own fields. For Compose,
-  `importantForAutofill` alone does nothing. Nothing in the manifests is exported but the launcher activity and the
-  autofill service.
+- Every activity of ours is a `ProtectedActivity`: no screenshots, no windows of other apps over it, and no autofill in
+  our own fields. For Compose, `importantForAutofill` alone does nothing. Nothing in the manifests is exported but the
+  launcher activity and the autofill service. A field that can have secrets is `Unlearned`, as "Other lines" is.
 - YubiKeys are only heard of while an activity of ours is in front: `KeyListener`, which every `ProtectedActivity` has,
   tells `CardSlot`. A virtual phone has neither NFC nor USB, so what can be decided without Android is in `app/src/card`,
   with JVM tests. yubikit logs whole commands, with the PIN, so no app may have a slf4j provider.
@@ -151,8 +151,11 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
   the notification leads back, by `SaveActivity` without a number. Both activities are a `SheetActivity`.
 - Nothing is filled in before it is saved, and nothing is said to be saved before that. Whoever changes `NewLogin` must
   keep the draft through every failure. An update always decrypts the entry first, for its `EntryVersion`.
-- An update never puts a password in the entry of another user, or of nobody, without `SaveProblem.OtherUser`. Quit asks
-  about every login in `NewLogins.inUse`, one after the other.
+- When it is known whom a password is for, an update never puts it in the entry of another user, or of nobody, without
+  `SaveProblem.OtherUser`. An entry that is only a guess is never chosen beforehand, and `SaveProblem.Unsure` asks
+  first. Quit asks about every login in `NewLogins.inUse`, one after the other.
+- What stays decrypted after a fill is in `KeptSecrets`, which wipes all of it together: the entry for the next page, and
+  the password that an update has replaced, in case the site refuses the new one. Add new ones there.
 - What was typed goes from `onSaveRequest` to `SaveActivity` through `Handover`, and the intent only has a number.
   Android gives what is typed in `onSaveRequest` alone, never for a fill. It only asks when the *password* isn't what we
   filled in, as that is the only field in `Suggestions.saveInfo`.

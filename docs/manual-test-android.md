@@ -128,6 +128,8 @@ and a program on your computer serves it. The phone reaches it through the cable
 - [ ] Nothing is under the camera or cut off, in the light and the dark theme, and with the largest letters. On a very
   small screen, some buttons need scrolling, such as **Trust this key**. That is known.
 - [ ] The app can't be seen among the recent apps, and a screenshot of it is refused or black.
+- [ ] If another app draws over the screen, such as a chat bubble or a filter for the light, it goes away while this app is
+  in front. That is on purpose.
 - [ ] If you can, turn TalkBack on, and type the PIN on the pad with it.
 
 ### 1.5 The notification and the clipboard
@@ -162,15 +164,18 @@ placeholder=Password><br><button>Log in</button></form>' &&
 page signup '<form action=welcome.html><input name=user autocomplete=username placeholder="User name"><br>
 <input name=p1 type=password autocomplete=new-password placeholder="New password"><br>
 <input name=p2 type=password autocomplete=new-password placeholder=Again><br><button>Sign up</button></form>' &&
-page change '<form action=welcome.html><input name=old type=password autocomplete=current-password
-placeholder="Old password"><br><input name=p1 type=password autocomplete=new-password placeholder="New password"><br>
+change='<input name=old type=password autocomplete=current-password placeholder="Old password"><br>
+<input name=p1 type=password autocomplete=new-password placeholder="New password"><br>
 <input name=p2 type=password autocomplete=new-password placeholder=Again><br><button>Change</button></form>' &&
+page change "<form action=refused.html>$change" &&
+page refused "<p>That password is too long. Your password was not changed.</p><form action=welcome.html>$change" &&
 page welcome '<p>Welcome</p>' &&
 adb -s "${PHONE:?}" reverse tcp:8765 tcp:8765 && python3 -m http.server 8765 --bind 127.0.0.1
 ```
 
   The pages are at `http://localhost:8765/` in the phone's browser. What you send is in the address of the next page, so
-  **never type a real password there**.
+  **never type a real password there**. `change.html` refuses the first try, whatever you send, as many sites do with a
+  password that is too long or has the wrong symbols.
 
 ### 1.7 Chrome
 
@@ -194,8 +199,15 @@ Nobody has tried this. The names in Chrome are from
 - [ ] `signup.html`: tap **New password** and then **New password…**. Give it a name, such as `personal/made-in-chrome`, and
   choose **Save and fill**. All three fields are filled in, and Android doesn't ask to save it when you send the form.
 - [ ] `change.html`: tap a field for the new password, and **New password…**. The sheet is for replacing the password of
-  `personal/made-in-chrome`. If it names another entry, choose **Save as another**, and then the right one below. It says
-  that the old password is filled in too. **Update and fill**, with the key: both are then in the form.
+  `personal/made-in-chrome`, which was filled in there last. If it names none, choose it below, and if it names another
+  one, choose **Save as another** first. It says that the old password is filled in too. **Update and fill**, with the key:
+  both are then in the form.
+- [ ] Send it. The site refuses that password. On the page that says so, tap **New password…** again. The sheet now has a
+  choice for the old password, with **The one from before** chosen, and says why. **Update and fill**, with the key. Send
+  it: this time it says "Welcome". The address of that page begins with `old=` and the password from `signup.html`, and not
+  with the one that was refused.
+  - *If there is no choice:* more than 10 minutes have passed, or you have left the main window of the app since, swiped
+    its notification away, or used **Forget PIN**. Each of these wipes the password from before.
 - [ ] `login.html`: type a user name and a password by hand, and send it. Android asks whether to save it. Say yes: the app
   opens with what you typed, as a new entry. It has no **Generate**. Below, it offers the entries of this site.
 - [ ] There, choose `personal/example.com`, unless the user name that you typed is `alice`. The sheet says which user
@@ -422,13 +434,48 @@ is tested, but it has never been seen with a real card on a phone.
   - *If the app says that it isn't pushed, or the computer doesn't have it:* that is as it should be. It is sent with the
     next tap. If that is for a fill, it may say "Sending your changes to the server. Keep the key there." for up to 10
     seconds. **Fill now** doesn't wait for it. In a USB port, the YubiKey may work for up to 30 seconds after a fill.
-- [ ] **Change it**, on `change.html`, with **Update and fill**. `pass show` has the new one, and `pass git log` both.
-- [ ] Delete the entry `test/phone` in the app, and sync. Remove the way to the pages as in 1.9.
+- [ ] **Change it**, on `change.html`, with **Update and fill**, and send it. The page refuses that. Change it again there,
+  with **The one from before** as the old password. On the computer, after `pass git pull`, `pass show test/phone` has the
+  newest one.
+- [ ] Practise [getting an old password back](#an-old-password-from-the-git-history) with `test/phone`, before you need it.
+- [ ] When you are done with `test/phone`, delete it in the app, and sync. Remove the way to the pages as in 1.9.
 
-Only then change the password of a real account, and keep the old one until you have logged in with the new one. The old
-one is in the git history, too.
+Only then change the password of a real account, and log in with the new one right away, to see that the site has taken it.
 
-What is known, so that it doesn't surprise you:
+### An old password, from the git history
+
+When a site refuses a new password, the entry has it already. The app keeps the one from before for 10 minutes, for another
+try with **New password…** at the same site. **It only has that in memory:** it is gone when you forget the PIN, swipe the
+notification away, leave the main window of the app or quit it, and when Android ends the app. If you chose the wrong one of
+the two, the other may be gone from the phone, too. All of them stay in the git history. The phone can't show that, but a
+computer with `pass` can:
+
+- [ ] Sync the phone, and get the changes. Then list those of the entry, the latest first:
+
+  ```sh
+  pass git pull
+  pass git log --oneline -- test/phone.gpg
+  ```
+
+- [ ] Take the number at the beginning of the line **below** the change that you want to go back from, and look at what the
+  entry was then. It needs the YubiKey.
+
+  ```sh
+  COMMIT=0000000   # that number
+  pass git show "${COMMIT:?}:test/phone.gpg" | gpg -d
+  ```
+
+- [ ] If that is the password that the site takes, make it the one of the entry again, and sync the phone:
+
+  ```sh
+  pass git checkout "${COMMIT:?}" -- test/phone.gpg && pass git commit -m "Go back to the old password" && pass git push
+  ```
+
+  This puts back all lines of the entry as they were then.
+
+### What is known
+
+So that it doesn't surprise you:
 
 - When you type wrong PINs during a sync, that counts towards the 120 seconds that the server gives to log in. A sync that
   fails for that has lost nothing. Start it again.
