@@ -42,6 +42,7 @@ import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.cancelAtEnd
 import no.rosbach.pass.app.closeAtEnd
 import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.fill.AwayInSettings
 import no.rosbach.pass.app.fill.FillOffer
 import no.rosbach.pass.app.fill.Filling
 import no.rosbach.pass.app.fill.JustFilled
@@ -125,6 +126,9 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
 
     /** How many [FillActivity] can be seen. */
     private val fillScreens = MutableStateFlow(0)
+
+    /** For when one of them has sent the user to turn NFC on. Only on the main thread. */
+    internal val awayInSettings = AwayInSettings(ui)
 
     /** Whether one of them asks the user for what the app needs, so that [MainActivity] doesn't. */
     internal val isFillShown: Flow<Boolean> = fillScreens.map { it > 0 }.distinctUntilChanged()
@@ -251,6 +255,7 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
 
     /** That one of our activities can be seen, with those that are over another app. */
     internal fun onVisible() {
+        awayInSettings.giveUp()
         visibleScreens++
         catchUp()
         keepAlive.onFront(true)

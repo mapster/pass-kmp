@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import no.rosbach.pass.app.AppState
+import no.rosbach.pass.app.fill.AwayInSettings
 import no.rosbach.pass.app.fill.FillModel
 import no.rosbach.pass.app.fill.FillState
 import no.rosbach.pass.app.fill.FillWish
@@ -53,7 +54,7 @@ import kotlin.time.Duration.Companion.seconds
  * site. Otherwise, also when the process has ended since, the user has to search for the entry.
  *
  * When this is left without an answer, the form stays as it was, and what was asked for is stopped, see
- * [FillModel.leave]. Turning the phone isn't leaving.
+ * [FillModel.leave]. Turning the phone isn't leaving, nor is going to turn NFC on, see [AwayInSettings].
  *
  * After the answer, a sync that is due can still use a key in the USB port, see [PhoneApp.onFilled].
  */
@@ -116,13 +117,20 @@ class FillActivity : ProtectedActivity() {
     }
 
     override fun onStart() {
+        // Before the app hears that a window of it can be seen, which would be another one.
+        if (isInSettings) phone.awayInSettings.onBack()
         super.onStart()
         phone.onFillStarted()
     }
 
     override fun onStop() {
         phone.onFillStopped()
-        if (!isChangingConfigurations) fill.leave()
+        when {
+            isChangingConfigurations -> {}
+            // They are about to bring the key, once NFC is on.
+            isInSettings -> phone.awayInSettings.begin(fill::leave)
+            else -> fill.leave()
+        }
         super.onStop()
     }
 

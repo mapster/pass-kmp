@@ -64,6 +64,7 @@ abstract class ProtectedActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        isInSettings = false
         (application as PhoneApplication).phone.lookAtFillSettings()
     }
 
@@ -78,10 +79,17 @@ abstract class ProtectedActivity : ComponentActivity() {
         }
     }
 
-    private fun openNfcSettings() = try {
-        startActivity(Intent(Settings.ACTION_NFC_SETTINGS))
-    } catch (_: ActivityNotFoundException) {
-        startActivity(Intent(Settings.ACTION_SETTINGS))
+    /** Whether the user has gone to the settings from here, as the notice told them to, and isn't back yet. */
+    protected var isInSettings: Boolean = false
+        private set
+
+    private fun openNfcSettings() {
+        isInSettings = true
+        try {
+            startActivity(Intent(Settings.ACTION_NFC_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
     }
 
     override fun onStop() {
