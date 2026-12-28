@@ -10,6 +10,9 @@ import kotlin.time.TimeSource
 /**
  * Waits until [time] has passed by this clock or by the running time of the computer, whichever says so first. A plain
  * delay doesn't count the time that the computer sleeps. A clock that is set back doesn't make it longer.
+ *
+ * The time begins when this is called. In a coroutine of its own, that is only at once with
+ * [UNDISPATCHED][kotlinx.coroutines.CoroutineStart.UNDISPATCHED]: a busy computer can start others much later.
  */
 internal suspend fun Clock.delayEvenAsleep(time: Duration) {
     val end = now() + time

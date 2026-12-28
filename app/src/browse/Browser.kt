@@ -2,6 +2,7 @@ package no.rosbach.pass.app.browse
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -246,7 +247,7 @@ class Browser(
     /** Only while holding [lock]. */
     private fun show(opened: OpenedEntry) {
         this.opened = opened
-        val clearing = scope.launch { clock.delayEvenAsleep(SHOWN_FOR) }
+        val clearing = scope.launch(start = CoroutineStart.UNDISPATCHED) { clock.delayEvenAsleep(SHOWN_FOR) }
         this.clearing = clearing
         // Also when the scope is cancelled, even before that has begun.
         val _ = clearing.invokeOnCompletion {

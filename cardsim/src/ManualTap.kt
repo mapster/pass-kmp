@@ -39,6 +39,10 @@ class ManualTap : CardConnector, CardTap {
     @Volatile
     var afterCommand: (ByteArray) -> Unit = {}
 
+    /** Called when a connection was closed that had a card, before whoever closed it goes on. */
+    @Volatile
+    var afterClose: () -> Unit = {}
+
     override val tap: CardTap get() = this
 
     /** Holds [card] to the phone, in place of what is there. */
@@ -87,8 +91,10 @@ class ManualTap : CardConnector, CardTap {
         override fun resetOnClose() = synchronized(lock) { if (held.value === hold) card.resetOnClose() }
 
         /** Only the first call does anything, and none once the card was taken away, as it may be back by now. */
-        override fun close() = synchronized(lock) {
-            if (closed.compareAndSet(false, true) && held.value === hold) card.close()
+        override fun close() {
+            if (!closed.compareAndSet(false, true)) return
+            val wasHeld = synchronized(lock) { (held.value === hold).also { if (it) card.close() } }
+            if (wasHeld) afterClose()
         }
     }
 }

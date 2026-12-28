@@ -86,10 +86,10 @@ class StoreHealthTest {
 
     private val shown: Entry? get() = (state.repair?.phase as? RepairPhase.Shown)?.entry
 
-    /** Waits until the entry at [path] is shown. */
+    /** Waits until the entry at [path] is shown, and what opened it is over. Until then, going back is about that. */
     @IgnorableReturnValue
     private suspend fun awaitShown(path: String): Entry {
-        clone.until { state.repair?.name?.path == path && shown != null }
+        clone.until { state.repair?.name?.path == path && shown != null && state.phase == QuickPhase.Searching }
         return checkNotNull(shown)
     }
 

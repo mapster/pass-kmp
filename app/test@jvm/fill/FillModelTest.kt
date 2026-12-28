@@ -757,24 +757,18 @@ class FillModelTest {
         untilSyncEnds()
 
         make("new/one")
-        phone.afterCommand = { if (it[1] == DECIPHER) removeSoon() }
+        // Once the entry is decrypted, but before anything else can have the card.
+        phone.afterCommand = { if (it[1] == DECIPHER) phone.afterClose = phone::remove }
         watched {
             bring()
             val _ = done()
         }
         phone.afterCommand = {}
+        phone.afterClose = {}
         assertEquals(emptyList(), seen.filterIsInstance<FillState.Sending>())
         server.countDown()
         untilSyncEnds()
         assertFalse(isPushed("new/one"))
-    }
-
-    /** Once the entry is decrypted, but before anything else can have the card. */
-    private fun removeSoon() {
-        val _ = clone.scope.launch {
-            while (clone.card.busySince.value != null) delay(1)
-            phone.remove()
-        }
     }
 
     private suspend fun FillModel.confirmWhenAsked() {

@@ -216,7 +216,7 @@ class ConflictResolver(
         // It may be newer than the task, but for the same versions, or that would have been stopped.
         shown = version.copy(conflict = find(version.conflict) ?: version.conflict)
         running = null
-        val clearing = scope.launch { clock.delayEvenAsleep(SHOWN_FOR) }
+        val clearing = scope.launch(start = CoroutineStart.UNDISPATCHED) { clock.delayEvenAsleep(SHOWN_FOR) }
         this.clearing = clearing
         // Also when the scope is cancelled, even before that has begun.
         val _ = clearing.invokeOnCompletion {

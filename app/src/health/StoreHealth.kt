@@ -193,7 +193,7 @@ class StoreHealth(
     private fun show(opened: OpenedEntry, phase: (Entry) -> RepairPhase) {
         this.opened = opened
         repair = repair?.copy(phase = phase(opened.entry))
-        val clearing = scope.launch { clock.delayEvenAsleep(SHOWN_FOR) }
+        val clearing = scope.launch(start = CoroutineStart.UNDISPATCHED) { clock.delayEvenAsleep(SHOWN_FOR) }
         this.clearing = clearing
         // Also when the scope is cancelled, even before that has begun.
         val _ = clearing.invokeOnCompletion { synchronized(lock) { if (this.opened === opened) clear() } }
