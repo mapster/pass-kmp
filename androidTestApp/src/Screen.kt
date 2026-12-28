@@ -178,7 +178,19 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
         }
     }
 
-    fun home() = press(KeyEvent.KEYCODE_HOME)
+    /**
+     * Goes to the home screen, and waits until nothing of this app is on the screen. Android opens it a moment after the
+     * key, so it would come over what is opened right after that.
+     */
+    fun home() {
+        press(KeyEvent.KEYCODE_HOME)
+        waitFor("the home screen") {
+            val isOurs = automation.windows.any {
+                it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root?.packageName == APP
+            }
+            if (isOurs) null else Unit
+        }
+    }
 
     /** Turns the phone to [rotation], as in `android.view.Surface`. */
     fun turn(rotation: Int) {
@@ -280,6 +292,8 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
         texts().any { it.equals(wanted, ignoreCase = true) }
 
     private companion object {
+        const val APP = "no.rosbach.pass.test"
+
         /** In pixels. A short text is swiped as far. */
         const val MIN_SWIPE = 600
         const val SWIPE_STEPS = 10
