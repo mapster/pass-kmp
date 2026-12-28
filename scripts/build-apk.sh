@@ -168,6 +168,9 @@ if ! java "${java[@]}" -jar "$signer" sign "${store[@]}" --ks-pass stdin --v4-si
     fi
     cat -- "$work/errors" >&2
     if grep -q "multiple key entries" "$work/errors"; then
+        # Listing them again would cost another PIN, and the certificates were seen without one.
+        [[ "$sign" != piv ]] || fail "Java finds several keys on $token. Name the right one in PASSKMP_SIGN_ALIAS, as
+its certificate is called: $(sed -n 's/^certificate\t[^\t]*\t[^\t]*\t//p' "$work/tokens"). The app wasn't signed."
         echo "There are several keys. To list them, type it once more." >&2
         keytool -list -keystore "$file" >&2 || true
         fail "Name one of them in PASSKMP_SIGN_ALIAS: all that is before the first comma of its line."
