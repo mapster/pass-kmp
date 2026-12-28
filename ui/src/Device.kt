@@ -3,15 +3,18 @@ package no.rosbach.pass.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
 
 /**
  * What differs between a computer and a phone. With [hasPinPad], the PIN is typed on a pad on the screen, unless the
  * user wants the keyboard. With [hasTap], the user brings the card when it is asked for. [back] has the system's own
- * way to go back do that here while it is enabled.
+ * way to go back do that here while it is enabled. [unlearned] asks the keyboard not to learn from what is typed, for
+ * the fields where that can be a secret, and is null where there is nobody to ask.
  */
 class Device(
     val hasPinPad: Boolean,
     val hasTap: Boolean,
+    val unlearned: PlatformTextInputInterceptor? = null,
     val back: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { _, _ -> },
 ) {
     /**

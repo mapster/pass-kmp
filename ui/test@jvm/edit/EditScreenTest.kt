@@ -14,7 +14,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -45,6 +47,7 @@ import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.ImeOptions
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -56,6 +59,8 @@ import no.rosbach.pass.cardsim.TestKey
 import no.rosbach.pass.core.search.profile
 import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.ui.AppTheme
+import no.rosbach.pass.ui.Device
+import no.rosbach.pass.ui.LocalDevice
 import no.rosbach.pass.ui.components.typed
 import no.rosbach.pass.ui.main.MainScreen
 import no.rosbach.pass.ui.semantics
@@ -68,6 +73,7 @@ import kotlin.io.path.appendText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -189,6 +195,52 @@ class EditScreenTest {
                 .assertExists()
             click("Show")
             onNodeWithText("p\uFFFDss").assertExists()
+        }
+    }
+
+    @Test
+    fun `the keyboard doesn't correct what is typed, and doesn't learn the other lines`() {
+        val options = mutableListOf<ImeOptions>()
+        val seen = PlatformTextInputInterceptor { request, next ->
+            options += request.imeOptions
+            next.startInputMethod(request)
+        }
+        var unlearned = 0
+        val asking = PlatformTextInputInterceptor { request, next ->
+            unlearned++
+            next.startInputMethod(request)
+        }
+        runComposeUiTest {
+            fixture = EditFixture(directory)
+            fixture.start(SHOP to CONTENT)
+            setContent {
+                InterceptPlatformTextInput(seen) {
+                    CompositionLocalProvider(LocalDevice provides Device(false, false, unlearned = asking)) {
+                        AppTheme {
+                            Box(Modifier.size(720.dp, 480.dp)) {
+                                MainScreen(fixture.main, isQuitWanted = false, onStay = {}, onQuit = {})
+                            }
+                        }
+                    }
+                }
+            }
+            await { browser.state.value.hits.size == 1 }
+            click("New entry")
+            // The first has the focus already.
+            for (label in listOf("Name", "Login", "URL")) {
+                if (label != "Name") {
+                    options.clear()
+                    field(label).performScrollTo().performClick()
+                }
+                await { options.isNotEmpty() }
+                assertFalse(options.last().autoCorrect, label)
+                assertEquals(0, unlearned, label)
+            }
+            options.clear()
+            field("Other lines").performScrollTo().performClick()
+            await { options.isNotEmpty() }
+            assertFalse(options.last().autoCorrect)
+            assertTrue(unlearned > 0)
         }
     }
 

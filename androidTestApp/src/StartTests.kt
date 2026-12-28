@@ -2,7 +2,10 @@ package no.rosbach.pass.test
 
 import android.content.ClipboardManager
 import android.os.Process
+import android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
 import no.rosbach.pass.app.AppPaths
+import no.rosbach.pass.phone.MainActivity
+import no.rosbach.pass.phone.fill.FillActivity
 import kotlin.io.path.createParentDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
@@ -100,6 +103,40 @@ fun TestPhone.`nothing of ours is offered to autofill`() {
     screen.hideKeyboard()
     // Its form takes the focus itself.
     tapUnoffered("New entry")
+}
+
+/** They can hold secrets such as recovery codes, and Android tells the keyboard only what the field has it say. */
+fun TestPhone.`the keyboard is asked not to learn the other lines of an entry`() {
+    setUp()
+    screen.tap("New entry")
+    screen.waitForKeyboard()
+    fun options(): Int {
+        val options = Regex("imeOptions=0x([0-9a-f]+)").findAll(run("dumpsys input_method"))
+        return checkNotNull(options.lastOrNull()) { "Android doesn't say" }.groupValues[1].toInt(16)
+    }
+    waitUntil("the keyboard is for the name") { options() and IME_FLAG_NO_PERSONALIZED_LEARNING == 0 }
+    screen.hideKeyboard()
+    screen.scrollTo("Other lines")
+    screen.tap("Other lines")
+    screen.waitForKeyboard()
+    waitUntil("the keyboard is asked not to learn") { options() and IME_FLAG_NO_PERSONALIZED_LEARNING != 0 }
+}
+
+fun TestPhone.`other apps can draw over nothing of ours`() {
+    fun checkWindow(activity: String) {
+        val windows = run("dumpsys window windows").split(Regex("\n  Window #")).filter { "$activity}" in it }
+        check(windows.isNotEmpty()) { "There is no window of $activity" }
+        check(windows.all { "HIDE_NON_SYSTEM_OVERLAY_WINDOWS" in it }) { "Others can draw over $activity" }
+    }
+    setUpToFill()
+    openApp()
+    screen.waitFor("Settings")
+    checkWindow(MainActivity::class.java.name)
+    openNativeForm()
+    takeSuggestion(NativeFormActivity.USER, SEARCH)
+    chooseEntry()
+    screen.waitFor(TestPhone.HOLD_KEY)
+    checkWindow(FillActivity::class.java.name)
 }
 
 /** From the settings. Waits until the process is gone, and looks whether it stays so. */

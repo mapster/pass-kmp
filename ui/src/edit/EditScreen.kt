@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.then
@@ -37,6 +38,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -56,6 +58,7 @@ import no.rosbach.pass.app.text.question
 import no.rosbach.pass.app.text.renewHint
 import no.rosbach.pass.core.errors.EntryChanged
 import no.rosbach.pass.core.errors.EntryNotFound
+import no.rosbach.pass.ui.LocalDevice
 import no.rosbach.pass.ui.components.Buttons
 import no.rosbach.pass.ui.components.ErrorText
 import no.rosbach.pass.ui.components.NoteText
@@ -256,6 +259,9 @@ private fun Password(model: MainModel, state: EditorState, fields: DraftFields, 
     }
 }
 
+/** Nothing in the form is prose, so a keyboard that corrects words would only change what was meant. */
+private val EXACT = KeyboardOptions(autoCorrectEnabled = false)
+
 @Composable
 internal fun LineField(
     text: TextFieldState,
@@ -270,9 +276,17 @@ internal fun LineField(
     readOnly = fields.isSaving,
     label = { Text(label) },
     isError = isError,
+    keyboardOptions = EXACT,
     inputTransformation = remember(fields, guard) { guard.guard.then(fields.whileEditing).then(OnOneLine) },
     lineLimits = TextFieldLineLimits.SingleLine,
 )
+
+/** For a field that can have secrets, such as recovery codes. See [Device.unlearned][no.rosbach.pass.ui.Device]. */
+@Composable
+private fun Unlearned(content: @Composable () -> Unit) {
+    val asking = LocalDevice.current.unlearned ?: return content()
+    InterceptPlatformTextInput(asking, content)
+}
 
 /** Takes the place of [OtherLines] while those are hidden. */
 @Composable
@@ -285,23 +299,26 @@ private fun HiddenLines(onShow: () -> Unit) = Buttons {
 @Composable
 private fun OtherLines(fields: DraftFields, guard: PinGuard, requester: FocusRequester) {
     val focus = LocalFocusManager.current
-    OutlinedTextField(
-        state = fields.otherLines,
-        modifier = Modifier
-            .fillMaxWidth()
-            .focusRequester(requester)
-            .forgetsUndo(fields.otherLines)
-            .onPreviewKeyEvent { event ->
-                if (event.key != Key.Tab) return@onPreviewKeyEvent false
-                if (event.type == KeyEventType.KeyDown) {
-                    focus.moveFocus(if (event.isShiftPressed) FocusDirection.Previous else FocusDirection.Next)
-                }
-                true
-            },
-        readOnly = fields.isSaving,
-        textStyle = exactStyle(),
-        label = { Text("Other lines") },
-        inputTransformation = remember(fields, guard) { guard.guard.then(fields.whileEditing) },
-        lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 4, maxHeightInLines = 12),
-    )
+    Unlearned {
+        OutlinedTextField(
+            state = fields.otherLines,
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(requester)
+                .forgetsUndo(fields.otherLines)
+                .onPreviewKeyEvent { event ->
+                    if (event.key != Key.Tab) return@onPreviewKeyEvent false
+                    if (event.type == KeyEventType.KeyDown) {
+                        focus.moveFocus(if (event.isShiftPressed) FocusDirection.Previous else FocusDirection.Next)
+                    }
+                    true
+                },
+            readOnly = fields.isSaving,
+            textStyle = exactStyle(),
+            label = { Text("Other lines") },
+            keyboardOptions = EXACT,
+            inputTransformation = remember(fields, guard) { guard.guard.then(fields.whileEditing) },
+            lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 4, maxHeightInLines = 12),
+        )
+    }
 }
