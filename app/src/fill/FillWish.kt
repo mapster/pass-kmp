@@ -39,9 +39,9 @@ enum class FilledValue { USERNAME, PASSWORD, OLD_PASSWORD }
 /**
  * Which field gets which value of [filled], as far as that has them. All fields for a new password get the same.
  *
- * What the user typed is never replaced, but Android doesn't tell of that, see [LoginForm.typedUsername]. The user name
- * must be the one that was saved, so then that takes the place of what is there. The old password is only known when
- * one was replaced.
+ * For a login that was just saved, a user name that is known to be typed stays, see [LoginForm.typedUsername]. But
+ * Android gives a fill nothing of what was typed, so at a fill that is always null, and the user name that was saved
+ * takes the place of the one in the form. The old password is only known when one was replaced.
  */
 fun <Id> LoginForm<Id>.placesFor(filled: Filled): Map<Id, FilledValue> = buildMap {
     fun put(field: Id?, value: FilledValue, isThere: Boolean) {

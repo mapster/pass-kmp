@@ -75,7 +75,7 @@ class FillActivity : SheetActivity() {
                 is Stage.Shown -> FillScreen(stage.model, stage.appName, onCancel = ::finish)
                 is Stage.New -> NewLoginScreen(
                     stage.login, stage.appName, isFilling = true, stage.hasUsernameField,
-                    onDiscard = stage.login::close,
+                    stage.hasOldPasswordField, onDiscard = stage.login::close,
                 )
                 Stage.Reading, is Stage.Over -> {}
             }
@@ -130,7 +130,12 @@ class FillActivity : SheetActivity() {
 internal sealed interface Stage {
     data object Reading : Stage
     class Shown(val model: FillModel, val appName: String) : Stage
-    class New(val login: NewLogin, val appName: String, val hasUsernameField: Boolean) : Stage
+    class New(
+        val login: NewLogin,
+        val appName: String,
+        val hasUsernameField: Boolean,
+        val hasOldPasswordField: Boolean,
+    ) : Stage
 
     /** With what to fill in, if anything. */
     class Over(val done: Done?) : Stage
@@ -191,7 +196,11 @@ internal class OneFill : ViewModel() {
         this.login = login
         login.showIn(this)
         phone.newLogins.add(login)
-        mutableStage.value = Stage.New(login, appName, hasUsernameField = wish.form.username != null)
+        // Beside fields for a new password, the other one is for the old.
+        mutableStage.value = Stage.New(
+            login, appName, hasUsernameField = wish.form.username != null,
+            hasOldPasswordField = wish.form.password != null,
+        )
         return login.savedIn(this)?.let { Done(wish, appName, it) }
     }
 

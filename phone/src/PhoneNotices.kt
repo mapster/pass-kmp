@@ -93,6 +93,8 @@ internal class PhoneNotices(private val context: Context) {
             .setSmallIcon(ICON)
             .setContentTitle(notice.title)
             .setContentText(notice.text)
+            // It may have two lines.
+            .setStyle(Notification.BigTextStyle().bigText(notice.text))
             // It opens the app when there is no such draft.
             .setContentIntent(opening(SaveActivity.intent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)))
             .setDeleteIntent(swiping)
@@ -103,7 +105,7 @@ internal class PhoneNotices(private val context: Context) {
             .setShowWhen(false)
             // Android waits for 10 seconds otherwise.
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        if (notice == KeepAliveNotice.PIN) {
+        if (notice.isPinShown) {
             val icon = Icon.createWithResource(context, ICON)
             builder.addAction(Notification.Action.Builder(icon, "Forget PIN", swiping).build())
         }

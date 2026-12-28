@@ -133,6 +133,9 @@ and a program on your computer serves it. The phone reaches it through the cable
   the PIN.
   - *If it can't be swiped away, or comes back by itself:* a fault worth reporting.
 - [ ] Unlock again. In the notification, **Forget PIN** does the same.
+- [ ] Unlock again, begin a **New entry**, type a password, and go home without saving. The notification, opened up, has
+  one more line: "A password isn't saved yet. Tap to open it." Swipe it away: the PIN is forgotten, and a notification
+  "Unsaved password" is left. Tap that. What you typed is still there. Discard it.
 - [ ] Copy a password from the list, and paste it in another app. After 45 seconds it can't be pasted.
 - [ ] Copy one, turn the screen off, and wait for 2 minutes. Turn it on, unlock, and paste: it is gone. It may only have
   been cleared as the screen went on, since the phone sleeps. That is known.
@@ -187,9 +190,14 @@ Nobody has tried this. The names in Chrome are from
 - [ ] `signup.html`: tap **New password** and then **New password…**. Give it a name, such as `personal/made-in-chrome`, and
   choose **Save and fill**. All three fields are filled in, and Android doesn't ask to save it when you send the form.
 - [ ] `change.html`: tap a field for the new password, **New password…**, choose `personal/made-in-chrome`, and **Update and
-  fill**, with the key. The old and the new password are filled in.
+  fill**, with the key. Before that, the sheet says that the old password is filled in too. Both are then in the form.
 - [ ] `login.html`: type a user name and a password by hand, and send it. Android asks whether to save it. Say yes: the app
-  opens with what you typed, and it can be saved.
+  opens with what you typed, as a new entry. It has no **Generate**. Below, it offers the entries of this site.
+- [ ] There, choose `personal/example.com`, unless the user name that you typed is `alice`. The sheet says which user
+  the password is for. **Update**, with the key: it asks, as that entry is for `alice`. **Save as another** goes back
+  to the new entry, and nothing was replaced. **Update anyway** would do it.
+- [ ] Go home without saving, open the app, and choose **Settings**, **Quit**. It asks about that login first, and ends
+  once you have saved or discarded it.
 - [ ] Tap **Search in pass…**, and go home while it asks for the key. Nothing asks for it any more, also not in the app.
 
 ### 1.8 Firefox

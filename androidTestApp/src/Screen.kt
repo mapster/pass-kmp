@@ -97,10 +97,43 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
 
     /** Types [text] with a keyboard, into the field that has the focus. Waits until one has it. */
     fun type(text: String) {
-        val _ = waitFor("a field with the focus") { nodes().firstOrNull { it.isEditable && it.isFocused } }
+        val _ = focusedField()
         val events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray())
         for (event in checkNotNull(events) { "A keyboard can't type that" }) press(event)
     }
+
+    /**
+     * Types as [type] does, and doesn't return before the field has all of it. Android drops keys while no window has
+     * the focus, as when the keyboard comes or goes. When something is missing, all of the field is typed again. A
+     * field that shows dots only tells how many there are.
+     */
+    fun typeAll(text: String) {
+        val before = focusedText()
+        type(text)
+        repeat(TYPING_TRIES) {
+            val end = SystemClock.uptimeMillis() + TYPING_MILLIS
+            while (SystemClock.uptimeMillis() < end) {
+                if (focusedText().isAsTyped(before, text)) return
+                Thread.sleep(PAUSE_MILLIS)
+            }
+            val _ = focusedField().performAction(
+                AccessibilityNodeInfo.ACTION_SET_TEXT,
+                Bundle().apply { putCharSequence(ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "") },
+            )
+            waitFor("an empty field") { if (focusedText().isEmpty()) Unit else null }
+            type(before + text)
+        }
+        error("The field doesn't take what is typed. It has ${focusedText().length} letters")
+    }
+
+    private fun focusedField() =
+        waitFor("a field with the focus") { nodes().firstOrNull { it.isEditable && it.isFocused } }
+
+    private fun focusedText(): String = focusedField().run { if (isShowingHintText) "" else text?.toString().orEmpty() }
+
+    /** Where in [before] it was typed depends on where the field was tapped. */
+    private fun String.isAsTyped(before: String, typed: String) =
+        length == before.length + typed.length && (typed in this || all { it == DOT })
 
     /** Puts [text] in the field with [label] at once, as an accessibility service does. */
     fun fill(label: String, text: String) {
@@ -256,5 +289,10 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
         const val SETTLING_MILLIS = 700L
         const val KEYBOARD_MILLIS = 3000L
         const val SUGGESTION_MILLIS = 10_000L
+        const val TYPING_MILLIS = 2000L
+        const val TYPING_TRIES = 4
+
+        /** What Android shows for each letter of a password. */
+        const val DOT = '\u2022'
     }
 }

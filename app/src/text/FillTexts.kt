@@ -4,6 +4,7 @@ import no.rosbach.pass.app.fill.FillQuestion
 import no.rosbach.pass.app.fill.Filled
 import no.rosbach.pass.app.fill.FormKind
 import no.rosbach.pass.app.fill.RememberedChoice
+import no.rosbach.pass.app.fill.SaveProblem
 import no.rosbach.pass.app.fill.isInsecure
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.site.AppId
@@ -88,6 +89,19 @@ fun Filled.message(target: FillTarget, appName: String, hasUsernameField: Boolea
     "The entry has no login, so only the password was filled in.".takeIf { username == null && hasUsernameField },
     "Remembered for ${target.shownName(appName)}.".takeIf { isRemembered },
 ).joinToString(" ").ifEmpty { null }
+
+/** Whose password would go in an entry that is updated, when that is known. */
+fun updateForNote(username: String): String = "This password is for the user ${username.forDisplay()}."
+
+/** What to know before the password of an entry is replaced by that of another user. */
+fun SaveProblem.OtherUser.text(): String {
+    val ours = ours.forDisplay()
+    val theirs = theirs?.forDisplay() ?: return "This entry has no login, so it may not be for the user $ours."
+    return "This entry is for the user $theirs, but the password is for $ours."
+}
+
+/** That the form gets the password that is replaced, too. */
+const val OLD_PASSWORD_NOTE: String = "The password that the entry has now is filled in too, as the old one."
 
 /** What a [NewLogin][no.rosbach.pass.app.fill.NewLogin] has done, once it is saved. */
 fun Filled.savedMessage(): String =

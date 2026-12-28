@@ -17,8 +17,10 @@ import no.rosbach.pass.app.store.ClonedStore.Companion.revokedKey
 import no.rosbach.pass.app.store.ClonedStore.Companion.testKey
 import no.rosbach.pass.app.text.message
 import no.rosbach.pass.app.text.savedMessage
+import no.rosbach.pass.app.text.text
 import no.rosbach.pass.cardsim.ManualTap
 import no.rosbach.pass.cardsim.TestKey
+import no.rosbach.pass.core.OpenedEntry
 import no.rosbach.pass.core.errors.EntryAlreadyExists
 import no.rosbach.pass.core.errors.EntryChanged
 import no.rosbach.pass.core.errors.EntryNotFound
@@ -158,21 +160,224 @@ class NewLoginTest {
         begin(SITE, typed = "typed", username = "bob")
         assertEquals("$SHOP/bob", draft.draft.name)
         assertEquals("bob", draft.draft.login)
+        // Its name doesn't say whose it is. So it can be chosen, but nobody has done that.
         assertEquals(listOf(clone.name(SHOP)), model.existing)
-        // Its name doesn't say whose it is, so it may be this very one.
-        assertEquals(clone.name(SHOP), open.updates)
-        model.choose(null)
         assertNull(open.updates)
         model.save()
         val _ = saved()
         assertContains(clone.listed, "$SHOP/bob")
         assertTrue(before.contentEquals(clone.paths.store.resolve("$SHOP.gpg").toFile().readBytes()))
 
-        // That one is certainly for another user.
-        begin(SITE, typed = "typed", username = "bob")
-        assertEquals(clone.name("$SHOP/bob"), open.updates)
+        // That one is for this very user.
+        for (username in listOf("bob", "Bob ")) {
+            begin(SITE, typed = "typed", username = username)
+            assertEquals(clone.name("$SHOP/bob"), open.updates)
+        }
+        begin(SITE, typed = "typed")
+        assertNull(open.updates)
+        assertEquals(setOf(clone.name(SHOP), clone.name("$SHOP/bob")), model.existing.toSet())
         begin(SITE)
         assertNull(open.updates)
+    }
+
+    /** With what was typed by `bob`, up to the question about whose entry it is. */
+    private suspend fun updateAsBob(entry: String): SaveProblem.OtherUser {
+        begin(SITE, typed = "typed", username = "bob")
+        model.update(clone.name(entry))
+        tap()
+        return assertIs<SaveProblem.OtherUser>(problem())
+    }
+
+    private suspend fun contentOf(entry: String): String {
+        phone.hold(checkNotNull(clone.reader.card))
+        return clone.content(entry).also { phone.remove() }
+    }
+
+    @Test
+    fun `the entry of another user is only updated after a question that names both`() = runBlocking {
+        start()
+        val commits = clone.history()
+        val question = updateAsBob(SHOP)
+        assertEquals(SaveProblem.OtherUser(theirs = "alice", ours = "bob"), question)
+        assertEquals("This entry is for the user alice, but the password is for bob.", question.text())
+        assertEquals(NewLoginState.Open(clone.name(SHOP), question, isBusy = false), state)
+        assertEquals(commits, clone.history())
+        assertEquals(emptyList(), clone.associations.of(SITE))
+        // Nothing else answers it.
+        model.confirmExpired()
+        assertEquals(question, open.problem)
+
+        // What is saved is what is there when the user says yes.
+        model.editor.typePassword("typed again".toCharArray(), draft.passwordNumber)
+        model.updateAnyway()
+        val filled = saved()
+        assertEquals("alice" to "typed again", filled.username to filled.password?.concatToString())
+        assertEquals("pw", filled.oldPassword?.concatToString())
+        assertEquals("typed again\nlogin: alice\nrecovery: 1234\n", contentOf(SHOP))
+    }
+
+    @Test
+    fun `the entry of another user stays as it is when it is saved as another`() = runBlocking {
+        start()
+        val _ = updateAsBob(SHOP)
+        model.choose(null)
+        assertEquals(NewLoginState.Open(updates = null, problem = null, isBusy = false), state)
+        assertEquals("$SHOP/bob" to "bob", draft.draft.name to draft.draft.login)
+        // It was wiped, so there is nothing to say yes to.
+        model.updateAnyway()
+        assertFalse(open.isBusy)
+        model.save()
+        assertEquals("$SHOP/bob", saved().entry.path)
+        assertEquals("pw\nlogin: alice\nrecovery: 1234\n", contentOf(SHOP))
+        assertEquals("typed\nlogin: bob\nurl: https://example.com\n", contentOf("$SHOP/bob"))
+    }
+
+    @Test
+    fun `an entry without a login is asked about too, and one with the same login isn't`() = runBlocking {
+        start()
+        val question = updateAsBob(BANK)
+        assertEquals(SaveProblem.OtherUser(theirs = null, ours = "bob"), question)
+        assertEquals("This entry has no login, so it may not be for the user bob.", question.text())
+        model.updateAnyway()
+        val filled = saved()
+        assertNull(filled.username)
+        assertEquals("typed", contentOf(BANK).trim())
+
+        begin(SITE, typed = "typed", username = "ALICE")
+        model.update(clone.name(SHOP))
+        tap()
+        assertEquals("alice", saved().username)
+
+        // Nobody knows whose it is, so there is nothing to compare.
+        begin(SITE, typed = "typed more")
+        model.update(clone.name(SHOP))
+        tap()
+        assertEquals("alice", saved().username)
+    }
+
+    @Test
+    fun `a user name that was only suggested is asked about by nobody, and one that the user gives is`() = runBlocking {
+        start()
+        begin()
+        model.editor.change { it.copy(name = "personal/other.com/carol") }
+        model.save()
+        val _ = saved()
+
+        val starts = listOf<suspend () -> Unit>({ begin(SITE, isChange = true) }, { begin(SITE, typed = "typed") })
+        for (start in starts) {
+            start()
+            assertEquals("carol", draft.draft.login)
+            assertNull(model.knownUsername(draft))
+            model.update(clone.name(SHOP))
+            tap()
+            assertEquals("alice", saved().username)
+        }
+        begin(SITE, isChange = true)
+        model.editor.change { it.copy(login = "dave") }
+        assertEquals("dave", model.knownUsername(draft))
+        model.update(clone.name(SHOP))
+        tap()
+        assertEquals(SaveProblem.OtherUser(theirs = "alice", ours = "dave"), problem())
+    }
+
+    @Test
+    fun `every way out of a question wipes what was decrypted, and keeps the draft`() = runBlocking {
+        start()
+        val ways = listOf<() -> Unit>(
+            { model.dismiss() }, { assertTrue(model.back()) }, { model.leave() }, { model.choose(null) },
+            { model.choose(clone.name(BANK)) },
+        )
+        for (way in ways) {
+            val _ = updateAsBob(SHOP)
+            val secrets = decrypted()
+            assertEquals(listOf("pw", "pw"), secrets.map { it.concatToString() })
+            way()
+            assertNull(open.problem)
+            assertTrue(secrets.all { it.isWiped() })
+            assertEquals("typed", password())
+            model.updateAnyway()
+            assertFalse(open.isBusy)
+        }
+        val _ = updateAsBob(SHOP)
+        val secrets = decrypted()
+        model.close()
+        assertTrue(secrets.all { it.isWiped() })
+    }
+
+    @Test
+    fun `leaving it at the question about an expired key wipes what was decrypted`() = runBlocking {
+        start(recipients = listOf(testKey, expiringKey))
+        clone.clock.time += 2.days
+        begin(SITE, isChange = true)
+        val made = password()
+        model.update(clone.name(SHOP))
+        tapAfterPin()
+        assertIs<SaveProblem.Expired>(problem())
+        val secrets = decrypted()
+        assertEquals(2, secrets.size)
+        model.leave()
+        assertTrue(secrets.all { it.isWiped() })
+        assertEquals(NewLoginState.Open(clone.name(SHOP), problem = null, isBusy = false), state)
+        assertEquals(made, password())
+        // One more tap, and the same question.
+        model.update(clone.name(SHOP))
+        tap()
+        assertIs<SaveProblem.Expired>(problem())
+        model.confirmExpired()
+        assertEquals(made, saved().password?.concatToString())
+    }
+
+    /** What a question about an update holds: the old password for the form, and that of the entry itself. */
+    private fun decrypted(): List<CharArray> {
+        fun Any?.field(name: String): Any? =
+            this?.javaClass?.getDeclaredField(name)?.apply { isAccessible = true }?.get(this)
+        val opened = model.field("updater").field("open").field("opened") as OpenedEntry?
+        return listOf(model.field("values").field("oldPassword") as CharArray?, opened?.entry?.password).filterNotNull()
+    }
+
+    private fun CharArray.isWiped() = isNotEmpty() && all { it == '\u0000' }
+
+    /** As when quitting: what is in use, until there is none. */
+    private fun NewLogins.askAboutAll(): List<NewLogin> =
+        generateSequence { inUse?.also(NewLogin::close) }.toList()
+
+    private suspend fun another(typed: String? = null): NewLogin = NewLogin.begin(
+        filling, NEW_SITE, "Shop", isChange = false, typed?.let { TypedLogin(NEW_SITE, "bob", it.toCharArray()) },
+    )
+
+    @Test
+    fun `quitting asks about a login that is behind a newer one that nobody has seen`() = runBlocking {
+        start()
+        val logins = NewLogins(clone.scope)
+        assertNull(logins.inUse)
+        val typed = another("typed").also(logins::add)
+        val untouched = another().also(logins::add)
+        assertEquals(untouched, logins.latest)
+        assertEquals(typed, logins.inUse)
+        assertEquals(listOf(typed), logins.askAboutAll())
+        assertEquals(untouched, logins.latest)
+        logins.closeAll()
+        assertNull(logins.latest)
+    }
+
+    @Test
+    fun `quitting asks about all that may be in use, one after the other`() = runBlocking {
+        start()
+        val logins = NewLogins(clone.scope)
+        val typed = another("typed").also(logins::add)
+        val untouched = another().also(logins::add)
+        val shown = another().also(logins::add)
+        assertEquals(typed, logins.inUse)
+        shown.showPassword(true)
+        assertEquals(shown, logins.inUse)
+        // Saved is as good as discarded.
+        shown.save()
+        clone.until { shown.state.value is NewLoginState.Saved }
+        assertEquals(typed, logins.inUse)
+        untouched.copyPassword()
+        assertEquals(listOf(untouched, typed), logins.askAboutAll())
+        logins.closeAll()
+        shown.close()
     }
 
     @Test

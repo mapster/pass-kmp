@@ -17,6 +17,7 @@ import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.card.CardUse
 import no.rosbach.pass.app.edit.Draft
 import no.rosbach.pass.app.edit.EditorPhase
+import no.rosbach.pass.app.edit.EditorState
 import no.rosbach.pass.app.edit.EntryEditor
 import no.rosbach.pass.app.quick.EntryTask
 import no.rosbach.pass.app.quick.EntryTasks
@@ -59,6 +60,12 @@ sealed interface SaveProblem {
 
     /** The entry that was to be updated couldn't be decrypted. */
     data class NotOpened(val error: CopyError) : SaveProblem
+
+    /**
+     * The entry that was to be updated has the login [theirs], or none when that is null, and the password is for
+     * [ours]. [NewLogin.updateAnyway] goes on, and [NewLogin.choose] with null makes a new entry of it instead.
+     */
+    data class OtherUser(val theirs: String?, val ours: String) : SaveProblem
 }
 
 /**
@@ -69,6 +76,10 @@ sealed interface SaveProblem {
  * **[save]** makes a new entry, which needs neither the PIN nor the card. **[update]** changes only the password of an
  * entry. That is decrypted first, so that it is the version that the user has now, and all else in it stays as it is.
  * So that needs both. When any of it fails, the draft is still here, and nothing has been replaced.
+ *
+ * The password of one user never gets into the entry of another by itself. When [knownUsername] tells whom it is for,
+ * and the decrypted entry has another login or none, [SaveProblem.OtherUser] asks first. What was decrypted for a question is wiped
+ * with every way out of that, also when the user goes to something else.
  *
  * What is saved is remembered for [target], as the user saw that. It is pushed right away when the card is there, see
  * [Sending], and otherwise with the next use of it. A change that is recorded but isn't in the files yet is saved.
@@ -84,6 +95,7 @@ class NewLogin private constructor(
     updates: EntryName?,
     /** Whether the user has typed the password in the other app. */
     val isTyped: Boolean,
+    private val isUsernameTyped: Boolean,
     password: CharArray,
 ) : AutoCloseable {
     private val card = filling.card
@@ -197,6 +209,13 @@ class NewLogin private constructor(
             isOut || draft.draft != begun || !isAsMade()
         }
 
+    /**
+     * Whom the password in [draft] is for, as the user has said, in the other app or here. Null when nobody has: a
+     * name that was only suggested says nothing.
+     */
+    fun knownUsername(draft: EditorState): String? =
+        draft.username.takeIf { isUsernameTyped || draft.draft.login != begun.login }
+
     /** Whether the password is the one that was made here, and not one that the user has typed over it. */
     private fun isAsMade(): Boolean {
         val password = editor.password()
@@ -247,15 +266,14 @@ class NewLogin private constructor(
         if (isClosed || isBusy() || !draft.canSave) return
         updates = null
         forgetProblem()
-        hold(Values(draft.draft.login.trim().ifEmpty { null }, editor.password(), oldPassword = null))
+        hold(Values(draft.username, editor.password(), oldPassword = null))
         editor.save()
         refresh()
     }
 
     /** Has the password of [entry] replaced by the one in the draft, for which it is decrypted. As [save] otherwise. */
     fun update(entry: EntryName): Unit = synchronized(lock) {
-        val draft = editor.state.value ?: return
-        if (isClosed || isBusy() || !draft.hasPassword || draft.passwordProblem != null) return
+        if (isClosed || isBusy() || editor.state.value?.canUpdate != true) return
         updates = entry
         forgetProblem()
         waiting = Reading(entry)
@@ -273,6 +291,15 @@ class NewLogin private constructor(
             filling.store.confirmExpired(question.keys.map { it.keyId }.toSet())
             saveUpdate()
         }
+        refresh()
+    }
+
+    /** Answers [SaveProblem.OtherUser] with yes, and saves the password as it is in the draft now. */
+    fun updateAnyway(): Unit = synchronized(lock) {
+        if (isClosed || isBusy() || problem !is SaveProblem.OtherUser) return
+        if (editor.state.value?.canUpdate != true) return
+        problem = null
+        saveUpdate()
         refresh()
     }
 
@@ -322,14 +349,16 @@ class NewLogin private constructor(
         override fun onSuccess() = refresh()
     }
 
-    /** Takes over [opened]. */
+    /** Takes over [opened], and saves it unless that is for someone else. */
     private fun replaceIn(opened: OpenedEntry, entry: EntryName) {
-        val username = opened.entry.login?.trim()?.ifEmpty { null }
+        val theirs = opened.entry.login?.trim()?.ifEmpty { null }
         val old = opened.entry.password.copyOf()
-        hold(Values(username, CharArray(0), old))
+        hold(Values(theirs, CharArray(0), old))
         updater.discard()
         check(updater.edit(opened, entry))
-        saveUpdate()
+        val ours = editor.state.value?.let(::knownUsername)
+        if (ours == null || ours.equals(theirs, ignoreCase = true)) saveUpdate()
+        else problem = SaveProblem.OtherUser(theirs, ours)
     }
 
     /** Saves what [updater] has, with the password as it is in the draft now. */
@@ -401,7 +430,8 @@ class NewLogin private constructor(
     private fun currentState(): NewLoginState {
         val saved = saved
         return when {
-            saved == null -> NewLoginState.Open(updates, currentProblem(), isBusy())
+            // While it goes on, there is nothing to answer yet.
+            saved == null -> isBusy().let { NewLoginState.Open(updates, if (it) null else currentProblem(), it) }
             sending.state == Sending.State.LOOKING -> NewLoginState.Open(updates, problem = null, isBusy = true)
             sending.state == Sending.State.SHOWN -> NewLoginState.Sending(saved.entry)
             else -> NewLoginState.Saved(saved)
@@ -442,13 +472,16 @@ class NewLogin private constructor(
 
     /**
      * To be called when the user goes to something else, and this can't be seen any more. It asks for nothing then, and
-     * the password is hidden. The draft stays. What only waits for the change to be sent is done.
+     * the password is hidden. The draft stays, but not a question about an update, as that has the decrypted entry.
+     * What only waits for the change to be sent is done.
      */
     fun leave(): Unit = synchronized(lock) {
         editor.hide()
         if (isClosed || sending.stop()) return
         waiting = null
         tasks.stop()
+        // Otherwise it is being saved already.
+        if (updater.state.value.let { it != null && it.phase != EditorPhase.Saving }) forgetProblem()
         refresh()
     }
 
@@ -477,7 +510,10 @@ class NewLogin private constructor(
         /**
          * For a form in an app that calls itself [appName]. With [isChange], it wants the password that is used until
          * now too. [typed] is what the user typed there, and belongs to this from here on. Without it, a password is
-         * made as the last one was. When there is an entry that it seems to be for, that is suggested for an update.
+         * made as the last one was.
+         *
+         * An update is chosen beforehand for what was typed only when the name of an entry has that very user. For an
+         * [isChange] without that, it is the entry that the form is most likely for.
          *
          * Waits for the list of sites. When this is cancelled, [typed] is wiped.
          */
@@ -494,13 +530,21 @@ class NewLogin private constructor(
                 val matches = filling.matches(target)
                 val username = typed?.username?.trim()?.ifEmpty { null }
 
-                /** Whether [match] may be the very login. A name doesn't always tell. */
-                fun isSame(match: FillMatch) = matcher.loginOf(match.entry).let { it == null || it == username } ||
-                    username == null
+                /** Whether the name of [match] says that it is the very login. */
+                fun isVery(match: FillMatch) =
+                    username != null && matcher.loginOf(match.entry).equals(username, ignoreCase = true)
+
+                /** Whether it may be. A name doesn't always tell. */
+                fun isSame(match: FillMatch) =
+                    username == null || matcher.loginOf(match.entry) == null || isVery(match)
                 // For a site, a guess is worse than a new entry. For an app there is nothing better.
                 val same = matches.filter { isSame(it) && (target !is FillTarget.Website || !it.isGuess) }
-                    .sortedByDescending { username != null && matcher.loginOf(it.entry) == username }
-                    .map { it.entry }
+                    .sortedByDescending(::isVery)
+                val updates = when {
+                    typed != null -> same.firstOrNull(::isVery)
+                    isChange -> same.firstOrNull()
+                    else -> null
+                }
                 val suggested = matcher.suggest(
                     target, appName, username, filling.store.listing.value.names,
                     filling.settings.current.value.activeProfile,
@@ -510,9 +554,10 @@ class NewLogin private constructor(
                 isTaken = true
                 return NewLogin(
                     filling, target, suggested,
-                    existing = same + (matches.map { it.entry } - same.toSet()),
-                    updates = if (isChange || typed != null) same.firstOrNull() else null,
+                    existing = (same + (matches - same.toSet())).map { it.entry },
+                    updates = updates?.entry,
                     isTyped = typed != null,
+                    isUsernameTyped = username != null,
                     password,
                 )
             } finally {
@@ -521,8 +566,14 @@ class NewLogin private constructor(
         }
 
         private val FillMatch.isGuess: Boolean get() = why == FillMatch.Why.GUESS
+
+        /** Whether an entry can get the password of this draft. */
+        private val EditorState.canUpdate: Boolean get() = hasPassword && passwordProblem == null
     }
 }
+
+/** The user name in the draft, or null when it has none. */
+private val EditorState.username: String? get() = draft.login.trim().ifEmpty { null }
 
 /**
  * All drafts for sites and apps that are neither saved nor discarded, the latest last. They outlive their windows. What
@@ -533,7 +584,15 @@ class NewLogins(private val scope: CoroutineScope) {
     val all: StateFlow<List<NewLogin>> = mutableAll.asStateFlow()
 
     /** The one to go back to, or null when there is none. */
-    val latest: NewLogin? get() = all.value.lastOrNull { it.state.value.isOpen }
+    val latest: NewLogin? get() = open.lastOrNull()
+
+    /**
+     * The latest one that the user should be asked about before it goes away, see [NewLogin.mayBeInUse], or null. It
+     * may be behind a newer one that nobody has seen. Whoever quits asks again until there is none.
+     */
+    val inUse: NewLogin? get() = open.lastOrNull { it.mayBeInUse }
+
+    private val open: List<NewLogin> get() = all.value.filter { it.state.value.isOpen }
 
     fun add(login: NewLogin) {
         mutableAll.update { it + login }

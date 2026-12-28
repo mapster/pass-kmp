@@ -72,7 +72,11 @@ class NewLoginScreenTest {
             model = runBlocking { NewLogin.begin(fixture.filling, target, "Shop", isChange, login) }
             runPhoneTest(phone) {
                 setContent {
-                    phone.Screen { NewLoginScreen(model, "Shop", isFilling, hasUsernameField = true) { discarded++ } }
+                    phone.Screen {
+                        NewLoginScreen(
+                            model, "Shop", isFilling, hasUsernameField = true, hasOldPasswordField = isChange,
+                        ) { discarded++ }
+                    }
                 }
                 block()
             }
@@ -141,13 +145,18 @@ class NewLoginScreenTest {
     fun `an update says what it replaces, asks for the key, and can be a new entry instead`() =
         test(target = SITE, typed = "typed") {
             onNodeWithText("Save the login for example.com").assertIsDisplayed()
+            // It may be the entry of someone else, so that isn't chosen beforehand.
+            onNode(field("Name")).assertExists()
+            assertEquals("$SHOP/bob", model.editor.state.value?.draft?.name)
+            onNodeWithText("Or replace the password of an entry:").assertExists()
+            click(SHOP)
             onNodeWithText(SHOP).assertIsDisplayed()
             onNodeWithText("Only the password of this entry is replaced. Its other lines stay as they are.")
                 .assertIsDisplayed()
+            onNodeWithText("This password is for the user bob.").assertIsDisplayed()
             onNode(field("Name")).assertDoesNotExist()
             click("Save as another")
             onNode(field("Name")).assertExists()
-            assertEquals("$SHOP/bob", model.editor.state.value?.draft?.name)
             click(SHOP)
             click("Update")
             awaitText(HOLD)
@@ -158,9 +167,41 @@ class NewLoginScreenTest {
             awaitText(HOLD)
             onNodeWithText(SHOP).assertIsDisplayed()
             tap.hold(fixture.simulated)
+            awaitText(OTHER_USER)
+            assertEquals("hunter2-example\nlogin: alice\nnote\n", fixture.content(SHOP))
+            onNodeWithText("Update").assertDoesNotExist()
+            click("Cancel")
+            onNodeWithText(OTHER_USER).assertDoesNotExist()
+            assertEquals(0, discarded)
+            click("Update")
+            awaitText(OTHER_USER)
+            click("Update anyway")
             awaitSaved()
             assertEquals("typed\nlogin: alice\nnote\n", fixture.content(SHOP))
         }
+
+    @Test
+    fun `the entry of another user can stay as it is, after the question`() = test(target = SITE, typed = "typed") {
+        click(SHOP)
+        click("Update")
+        awaitText(HOLD)
+        tap.hold(fixture.simulated)
+        awaitText(OTHER_USER)
+        click("Save as another")
+        onNodeWithText(OTHER_USER).assertDoesNotExist()
+        onNode(field("User name")).assertExists()
+        click("Save")
+        awaitSaved()
+        assertEquals("hunter2-example\nlogin: alice\nnote\n", fixture.content(SHOP))
+        assertEquals("typed\nlogin: bob\nurl: https://example.com\n", fixture.content("$SHOP/bob"))
+    }
+
+    @Test
+    fun `what was typed isn't replaced by a made password`() = test(typed = "typed") {
+        onNodeWithText("Copy").assertExists()
+        onNodeWithText("Generate").assertDoesNotExist()
+        onNodeWithText("Generate again").assertDoesNotExist()
+    }
 
     @Test
     fun `a password that is in use is only discarded after a question`() {
@@ -225,6 +266,13 @@ class NewLoginScreenTest {
             test(phone(), target = SITE, isChange = true) {
                 val update = assertReachable()
                 assertTrue(update.containsAll(listOf("Update and fill", "Save as another", "Cancel")), "$update")
+                val hint = onNodeWithText("The password that the entry has now is filled in too, as the old one.")
+                reveal(hint)
+                hint.assertIsDisplayed()
+                // An entry that isn't there yet has no old one.
+                click("Save as another")
+                hint.assertDoesNotExist()
+                click(SHOP)
                 val held = fixture.changeAndHang(OTHER, "work/renamed")
                 click("Update and fill")
                 awaitText(HOLD)
@@ -234,6 +282,15 @@ class NewLoginScreenTest {
                 click("Fill now")
                 awaitSaved()
                 held.countDown()
+            }
+            test(phone(), target = SITE, typed = "typed") {
+                click(SHOP)
+                click("Update")
+                awaitText(HOLD)
+                tap.hold(fixture.simulated)
+                awaitText(OTHER_USER)
+                val question = assertReachable()
+                assertTrue(question.containsAll(listOf("Update anyway", "Save as another", "Cancel")), "$question")
             }
             test(phone(), recipients = listOf(EditFixture.testKey, EditFixture.expiredKey), typed = "typed") {
                 click("Save")
@@ -249,6 +306,7 @@ class NewLoginScreenTest {
     private companion object {
         const val SHOP = "personal/example.com"
         const val OTHER = "work/other"
+        const val OTHER_USER = "This entry is for the user alice, but the password is for bob."
         const val HOLD = "Hold your YubiKey to the back of the phone, or plug it in."
         val BROWSER = AppId("com.android.chrome", "a".repeat(64))
         val SITE = FillTarget.Website("example.com", isSecure = true, BROWSER)

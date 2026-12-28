@@ -28,6 +28,7 @@ import no.rosbach.pass.app.fill.NewLogin
 import no.rosbach.pass.app.fill.NewLoginState
 import no.rosbach.pass.app.fill.SaveProblem
 import no.rosbach.pass.app.quick.QuickPhase
+import no.rosbach.pass.app.text.OLD_PASSWORD_NOTE
 import no.rosbach.pass.app.text.SENDING_CHANGES
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.insecureNote
@@ -36,6 +37,8 @@ import no.rosbach.pass.app.text.newLoginTitle
 import no.rosbach.pass.app.text.question
 import no.rosbach.pass.app.text.renewHint
 import no.rosbach.pass.app.text.savedForNote
+import no.rosbach.pass.app.text.text
+import no.rosbach.pass.app.text.updateForNote
 import no.rosbach.pass.ui.components.AskedFor
 import no.rosbach.pass.ui.components.Buttons
 import no.rosbach.pass.ui.components.ErrorText
@@ -53,9 +56,10 @@ import no.rosbach.pass.ui.edit.showsName
 
 /**
  * One draft of a login for a site or an app, which calls itself [appName], in a small window over that. With
- * [isFilling], the form there gets it once it is saved, and with [hasUsernameField], the user name too. [onDiscard] is
- * when the user doesn't want it, and has said so if the password may be in use. When [NewLogin.state] has come to an
- * end, this shows nothing, and whoever shows this is to go.
+ * [isFilling], the form there gets it once it is saved, and with [hasUsernameField], the user name too. With
+ * [hasOldPasswordField], it gets the password that an update replaces. [onDiscard] is when the user doesn't want it,
+ * and has said so if the password may be in use. When [NewLogin.state] has come to an end, this shows nothing, and
+ * whoever shows this is to go.
  */
 @Composable
 fun NewLoginScreen(
@@ -63,6 +67,7 @@ fun NewLoginScreen(
     appName: String,
     isFilling: Boolean,
     hasUsernameField: Boolean,
+    hasOldPasswordField: Boolean,
     onDiscard: () -> Unit,
 ) {
     val title = remember(model, appName) { model.target.newLoginTitle(appName, model.isTyped) }
@@ -106,7 +111,9 @@ fun NewLoginScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Title(title)
-                    val sheet = Sheet(model, state, shown, appName, isFilling, hasUsernameField, guard)
+                    val sheet = Sheet(
+                        model, state, shown, appName, isFilling, hasUsernameField, hasOldPasswordField, guard,
+                    )
                     when {
                         isLeaving && !state.isBusy ->
                             Leaving(model.isTyped, onKeep = { isLeaving = false }, onDiscard)
@@ -150,6 +157,7 @@ private class Sheet(
     private val appName: String,
     private val isFilling: Boolean,
     private val hasUsernameField: Boolean,
+    private val hasOldPasswordField: Boolean,
     private val guard: PinGuard,
 ) {
     @Composable
@@ -169,10 +177,12 @@ private class Sheet(
         } else {
             PinSubject(updates.path.forDisplay())
             PlainText("Only the password of this entry is replaced. Its other lines stay as they are.")
+            model.knownUsername(draft)?.let { PlainText(updateForNote(it)) }
         }
         Password(fields)
         if (isFilling) model.target.insecureNote()?.let { ErrorText(it) }
         if (isFilling && hasUsernameField) NoteText("The user name is filled in too, in place of what is there.")
+        if (isFilling && hasOldPasswordField && updates != null) NoteText(OLD_PASSWORD_NOTE)
         NoteText(savedForNote(model.target, appName, model.isRemembered))
         Problem()
         Answers(fields, onCancel)
@@ -187,8 +197,9 @@ private class Sheet(
                 Text(if (draft.isPasswordShown) "Hide" else "Show")
             }
             TextButton({ fields.push(); model.copyPassword() }, enabled = draft.hasPassword) { Text("Copy") }
-            TextButton({ model.generateAgain() }, enabled = !state.isBusy) {
-                Text(if (model.isTyped) "Generate" else "Generate again")
+            // The site has the typed one already, and there would be no way back to it.
+            if (!model.isTyped) {
+                TextButton({ model.generateAgain() }, enabled = !state.isBusy) { Text("Generate again") }
             }
         }
         model.copyError.collectAsState().value?.let { ErrorText(it.message()) }
@@ -203,12 +214,13 @@ private class Sheet(
         }
         is SaveProblem.NotSaved -> ErrorText(problem.error.message())
         is SaveProblem.NotOpened -> ErrorText(problem.error.message())
+        is SaveProblem.OtherUser -> ErrorText(problem.text())
     }
 
     @Composable
     private fun Answers(fields: DraftFields, onCancel: () -> Unit) {
         val updates = state.updates
-        val isAsking = state.problem is SaveProblem.Expired
+        val canUpdate = draft.hasPassword && draft.passwordProblem == null && !state.isBusy
         if (state.isBusy) {
             val working = model.phase.collectAsState().value as? QuickPhase.Working
             PlainText(
@@ -218,9 +230,14 @@ private class Sheet(
         }
         Buttons {
             when {
-                isAsking -> OutlinedButton({ guard.rest(); fields.push(); model.confirmExpired() }) {
-                    Text("Encrypt anyway")
+                state.problem is SaveProblem.OtherUser -> {
+                    OutlinedButton({ guard.rest(); fields.push(); model.updateAnyway() }, enabled = canUpdate) {
+                        Text("Update anyway")
+                    }
+                    SaveAsAnother()
                 }
+                state.problem is SaveProblem.Expired ->
+                    OutlinedButton({ guard.rest(); fields.push(); model.confirmExpired() }) { Text("Encrypt anyway") }
                 updates == null -> Button(
                     onClick = { guard.rest(); fields.push(); model.save() },
                     enabled = draft.canSave && !state.isBusy,
@@ -228,17 +245,19 @@ private class Sheet(
                 else -> {
                     Button(
                         onClick = { guard.rest(); fields.push(); model.update(updates) },
-                        enabled = draft.hasPassword && draft.passwordProblem == null && !state.isBusy,
+                        enabled = canUpdate,
                     ) { Text(if (isFilling) "Update and fill" else "Update") }
-                    TextButton({ guard.rest(); model.choose(null) }, enabled = !state.isBusy) {
-                        Text("Save as another")
-                    }
+                    SaveAsAnother()
                 }
             }
             // What is being saved may be saved already.
             if (!state.isBusy) TextButton(onCancel) { Text("Cancel") }
         }
     }
+
+    @Composable
+    private fun SaveAsAnother() =
+        TextButton({ guard.rest(); model.choose(null) }, enabled = !state.isBusy) { Text("Save as another") }
 
     /** Instead of a new entry. The names are there in full, as the user has to know which one it is. */
     @Composable

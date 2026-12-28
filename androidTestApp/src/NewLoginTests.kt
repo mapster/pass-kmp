@@ -165,10 +165,10 @@ fun TestPhone.`a typed login is saved after the question of Android`() {
     setUpToFill()
     openNativeForm()
     screen.tap(NativeFormActivity.USER)
-    screen.type("bob")
+    screen.typeAll("bob")
     screen.hideKeyboard()
     screen.tap(NativeFormActivity.PASSWORD)
-    screen.type(TYPED)
+    screen.typeAll(TYPED)
     screen.hideKeyboard()
     screen.tap(NativeFormActivity.LOG_IN)
     agreeToSave()
@@ -202,14 +202,19 @@ fun TestPhone.`a typed login is saved after the question of Android`() {
     tapKey(TYPED)
     screen.hideKeyboard()
     screen.tap(TYPED)
-    screen.type("x")
+    screen.typeAll("x")
     screen.hideKeyboard()
     screen.tap(NativeFormActivity.LOG_IN)
     agreeToSave("Update")
-    screen.waitFor(name)
-    screen.screenshot("save-update")
+    // The name of that entry doesn't say whose it is, so the user has to choose it.
+    screen.waitFor("User name")
+    screen.screenshot("save-or-update")
     val typed = draftPassword()
     check(typed.length == TYPED.length + 1) { "It is not what was typed" }
+    screen.scrollTo(name)
+    screen.tap(name)
+    screen.waitFor("This password is for the user bob.")
+    screen.screenshot("save-update")
     screen.tap("Update")
     tapKey { screen.isGone("Update") }
     openNativeForm()
@@ -226,11 +231,11 @@ fun TestPhone.`a typed login on two pages has the user name of the first`() {
         WELCOME,
     ) {
         screen.tap("Web user")
-        screen.type("dave")
+        screen.typeAll("dave")
         screen.hideKeyboard()
         screen.tap("Next")
         screen.tap("Web password")
-        screen.type(TYPED)
+        screen.typeAll(TYPED)
         screen.hideKeyboard()
         screen.tap("Send")
         agreeToSave()
@@ -270,6 +275,57 @@ fun TestPhone.`the notification leads back to an unsaved login`() {
     }
 }
 
+/** Leaves the sheet for a new password with the home button. With a [name], it was seen, and is to be saved as that. */
+private fun TestPhone.leaveNewPassword(name: String?) = withPages("login" to form(SIGN_UP_FIELDS)) {
+    takeSuggestion("Web user", NEW_PASSWORD)
+    screen.waitFor("Save and fill")
+    if (name != null) {
+        screen.tap("Show")
+        screen.fill("Name", name)
+        screen.waitFor(name)
+    }
+    screen.home()
+    screen.isGone("Save and fill")
+}
+
+fun TestPhone.`Quit asks about each login that is not saved and may be in use`() {
+    setUpToFill()
+    val [older, newer] = listOf("a", "b").map { newName() + it }
+    leaveNewPassword(older)
+    leaveNewPassword(newer)
+    // It is the latest, but nobody has seen it.
+    leaveNewPassword(name = null)
+    waitUntil("the notification is there") { notices() == listOf("YubiKey PIN remembered") }
+    val _ = run("cmd statusbar expand-notifications")
+    screen.waitFor("Swipe away to forget it.\nA password isn't saved yet. Tap to open it.")
+    screen.screenshot("notification-with-draft")
+    val _ = run("cmd statusbar collapse")
+
+    openApp()
+    screen.tap("Settings")
+    screen.scrollTo("Quit")
+    screen.tap("Quit")
+    screen.waitFor(newer)
+    screen.screenshot("quit-with-draft")
+    screen.tap("Cancel")
+    screen.tap("Discard")
+    screen.waitFor(older)
+    screen.home()
+    screen.isGone(older)
+    Thread.sleep(2000)
+    check(process() != null) { "The app has ended, and the login is lost" }
+
+    openApp()
+    screen.scrollTo("Quit")
+    screen.tap("Quit")
+    screen.waitFor(older)
+    screen.tap("Save")
+    waitUntil("the app has ended") { process() == null }
+    openApp()
+    screen.tap(older.substringAfter('/'))
+    screen.waitFor("Unlock")
+}
+
 /** Looks at all files of the app, and at what Android tells of it. */
 private fun TestPhone.checkNowhere(secret: String, moment: String) {
     val directories = listOfNotNull(application.dataDir, application.getExternalFilesDir(null))
@@ -301,7 +357,7 @@ fun TestPhone.`nothing of either is in a file or the log or dumpsys activity`() 
     }
     openNativeForm()
     screen.tap(NativeFormActivity.PASSWORD)
-    screen.type(TYPED)
+    screen.typeAll(TYPED)
     screen.hideKeyboard()
     screen.tap(NativeFormActivity.LOG_IN)
     agreeToSave()

@@ -382,11 +382,11 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
     /**
      * Ends the app and its process, as Quit does on the desktop, see [Quitting.quit]. So the next start is a new one.
      * Only on the main thread, as the others below. A login for another app that may be in use is shown first, as the
-     * user has to say what to do with that.
+     * user has to say what to do with that. [SaveActivity] then comes back here, until there is none.
      */
     fun quit() {
-        if (newLogins.latest?.mayBeInUse != true) return quitting.quit()
-        context.startActivity(SaveActivity.intent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        if (newLogins.inUse == null) return quitting.quit()
+        context.startActivity(SaveActivity.quitting(context))
     }
 
     /** The user keeps the draft, and so the app goes on. */

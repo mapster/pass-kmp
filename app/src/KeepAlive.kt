@@ -65,10 +65,10 @@ fun isPinHidden(card: CardAccess, settings: StateFlow<Settings>): Flow<Boolean> 
 data class KeepAlive(val pin: Boolean, val clipboardUntil: Instant?, val unsaved: Boolean) {
     val isNeeded: Boolean get() = notice != null
 
-    /** The one thing that the notification says, or null when it isn't needed. */
+    /** What the notification says, or null when it isn't needed. With the PIN, it tells of a draft too. */
     val notice: KeepAliveNotice?
         get() = when {
-            pin -> KeepAliveNotice.PIN
+            pin -> if (unsaved) KeepAliveNotice.PIN_AND_DRAFT else KeepAliveNotice.PIN
             clipboardUntil != null -> KeepAliveNotice.COPY
             unsaved -> KeepAliveNotice.DRAFT
             else -> null
@@ -82,8 +82,13 @@ data class KeepAlive(val pin: Boolean, val clipboardUntil: Instant?, val unsaved
 /** What the notification can say. It tells nothing that is from the store. */
 enum class KeepAliveNotice(val title: String, val text: String) {
     PIN("YubiKey PIN remembered", "Swipe away to forget it."),
+    PIN_AND_DRAFT(PIN.title, PIN.text + "\nA password isn't saved yet. Tap to open it."),
     COPY("Copied", "Cleared from the clipboard soon."),
     DRAFT("Unsaved password", "Open pass to save it."),
+    ;
+
+    /** Whether it says that the PIN is remembered. Swiping it away then forgets that, and only that. */
+    val isPinShown: Boolean get() = this == PIN || this == PIN_AND_DRAFT
 }
 
 /** Follows what the user would lose if the app ended now, with the drafts in all [editors]. */
@@ -206,7 +211,7 @@ class KeepAliveControl(
      */
     fun onSwiped(notice: KeepAliveNotice) {
         when (notice) {
-            KeepAliveNotice.PIN -> forgetPin()
+            KeepAliveNotice.PIN, KeepAliveNotice.PIN_AND_DRAFT -> forgetPin()
             KeepAliveNotice.COPY -> clearClipboard()
             KeepAliveNotice.DRAFT -> return
         }
@@ -254,7 +259,7 @@ class KeepAliveControl(
     }
 
     private fun updateRules() {
-        val isPinShown = service != null && shown == KeepAliveNotice.PIN
+        val isPinShown = service != null && shown?.isPinShown == true
         mutableCanShowPin.value = isFollowing && isAllowed && (!needed.pin || isPinShown)
     }
 }

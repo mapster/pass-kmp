@@ -18,6 +18,7 @@ import kotlinx.coroutines.withTimeout
 import no.rosbach.pass.app.KeepAliveNotice.COPY
 import no.rosbach.pass.app.KeepAliveNotice.DRAFT
 import no.rosbach.pass.app.KeepAliveNotice.PIN
+import no.rosbach.pass.app.KeepAliveNotice.PIN_AND_DRAFT
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.copy.FakeClipboard
 import no.rosbach.pass.app.copy.SecretClipboard
@@ -178,11 +179,15 @@ class KeepAliveTest {
         }
         assertNull(notice(false, null, false))
         for (until in listOf(null, now)) {
-            for (unsaved in listOf(false, true)) assertEquals(PIN, notice(true, until, unsaved))
+            assertEquals(PIN, notice(true, until, unsaved = false))
+            assertEquals(PIN_AND_DRAFT, notice(true, until, unsaved = true))
         }
         for (unsaved in listOf(false, true)) assertEquals(COPY, notice(false, now, unsaved))
         assertEquals(DRAFT, notice(false, null, true))
         assertEquals("YubiKey PIN remembered" to "Swipe away to forget it.", PIN.title to PIN.text)
+        // One more line, and nothing of what it is.
+        assertEquals(PIN.title, PIN_AND_DRAFT.title)
+        assertEquals("${PIN.text}\nA password isn't saved yet. Tap to open it.", PIN_AND_DRAFT.text)
         assertEquals("Copied" to "Cleared from the clipboard soon.", COPY.title to COPY.text)
         assertEquals("Unsaved password" to "Open pass to save it.", DRAFT.title to DRAFT.text)
     }
@@ -284,6 +289,35 @@ class KeepAliveTest {
 
         assertRemembered(true)
         assertFalse(service.hasEnded)
+    }
+
+    @Test
+    fun `with the PIN, it also says that a password isn't saved, and swiping it away only forgets the PIN`() {
+        open()
+        unlock()
+        val service = startService()
+        edit(isDirty = true, otherEditor)
+        assertEquals(listOf(PIN, PIN_AND_DRAFT), service.shown)
+        assertTrue(control.canShowPin.value)
+        control.onFront(false)
+        pass(48.hours)
+        assertRemembered(true)
+
+        control.onSwiped(PIN_AND_DRAFT)
+        assertRemembered(false)
+        assertEquals(true, otherEditor.value?.isDirty)
+        assertEquals(listOf(PIN, PIN_AND_DRAFT, DRAFT), service.shown)
+        assertFalse(service.hasEnded)
+    }
+
+    @Test
+    fun `once it is saved, it only says that the PIN is remembered`() {
+        open()
+        edit(isDirty = true, otherEditor)
+        val service = startService()
+        unlock()
+        edit(isDirty = null, otherEditor)
+        assertEquals(listOf(DRAFT, PIN_AND_DRAFT, PIN), service.shown)
     }
 
     @Test
@@ -393,21 +427,21 @@ class KeepAliveTest {
         copy()
         val service = startService()
 
-        control.onSwiped(PIN)
+        control.onSwiped(PIN_AND_DRAFT)
         assertRemembered(false)
         assertEquals("secret", system.text)
-        assertEquals(listOf(PIN, COPY), service.shown)
+        assertEquals(listOf(PIN_AND_DRAFT, COPY), service.shown)
 
         control.onSwiped(COPY)
         settle()
         assertNull(system.text)
-        assertEquals(listOf(PIN, COPY, DRAFT), service.shown)
+        assertEquals(listOf(PIN_AND_DRAFT, COPY, DRAFT), service.shown)
 
         control.onSwiped(DRAFT)
         settle()
         assertTrue(editor.value?.isDirty == true)
         assertFalse(service.hasEnded)
-        assertEquals(listOf(PIN, COPY, DRAFT), service.shown, "it was swiped away")
+        assertEquals(listOf(PIN_AND_DRAFT, COPY, DRAFT), service.shown, "it was swiped away")
     }
 
     @Test
@@ -420,7 +454,7 @@ class KeepAliveTest {
         control.onSwiped(DRAFT)
         assertRemembered(true)
         assertEquals("secret", system.text)
-        assertEquals(listOf(PIN), service.shown)
+        assertEquals(listOf(PIN_AND_DRAFT), service.shown)
 
         forgetPin()
         settle()

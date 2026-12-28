@@ -116,7 +116,7 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
 - The simulated key of `androidTestApp` isn't at the phone until something holds it there. A self-test does so with
   `tapKey(…)`, which waits until the app asks for it, and `move(…)`, which can also take it away too soon.
 - Self-tests share one git server, so one that pushes must change an entry that no other reads. Android's clipboard
-  outlives a test: `setUp` empties it.
+  outlives a test: `setUp` empties it. The phone drops keys now and then: type with `typeAll` what must be complete.
 - For a person, `androidTestApp` has a yellow strip above every `ProtectedActivity`, with buttons that hold the
   simulated key and take it away. It is hidden while a self-test runs. To try the app by hand on a virtual phone: start
   `./kotlin run -m phoneServer -- <empty directory>`, install the app, `adb push` the server's `key.asc` to
@@ -149,6 +149,8 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
   the notification leads back, by `SaveActivity` without a number. Both activities are a `SheetActivity`.
 - Nothing is filled in before it is saved, and nothing is said to be saved before that. Whoever changes `NewLogin` must
   keep the draft through every failure. An update always decrypts the entry first, for its `EntryVersion`.
+- An update never puts a password in the entry of another user, or of nobody, without `SaveProblem.OtherUser`. Quit asks
+  about every login in `NewLogins.inUse`, one after the other.
 - What was typed goes from `onSaveRequest` to `SaveActivity` through `Handover`, and the intent only has a number.
   Android gives what is typed in `onSaveRequest` alone, never for a fill. It only asks when the *password* isn't what we
   filled in, as that is the only field in `Suggestions.saveInfo`.
