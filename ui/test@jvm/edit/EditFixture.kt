@@ -143,7 +143,8 @@ internal class EditFixture(
         )
         val suffixes = CompletableDeferred(PublicSuffixes.parse(sequenceOf("com", "example")))
         filling = Filling(
-            store, copier, card, usage, settings, associations, JustFilled(Clock.System, scope), suffixes, scope,
+            store, sync, copier, card, usage, settings, associations, JustFilled(Clock.System, scope), suffixes,
+            scope,
         )
     }
 
@@ -221,6 +222,16 @@ internal class EditFixture(
         commit()
         val _ = sync.now().throwIfError()
     }
+
+    /** Makes a commit that the server doesn't have. Until the latch is let go, that answers nobody. */
+    fun changeAndHang(from: String, to: String): CountDownLatch = runBlocking {
+        store.passwords.move(EntryName.parse(from).throwIfError(), EntryName.parse(to).throwIfError()).throwIfError()
+        store.refresh().throwIfError()
+        checkNotNull(store.sync).refresh()
+        CountDownLatch(1).also { held -> server.beforeCommand = { held.await() } }
+    }
+
+    val unpushed: Int? get() = store.sync?.state?.value?.unpushed
 
     /** Syncs, but not from the main window, which is what it sees of a sync in the background. */
     fun syncBehind(): Job = scope.launch { val _ = sync.now() }

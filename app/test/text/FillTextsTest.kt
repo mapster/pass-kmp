@@ -31,6 +31,11 @@ class FillTextsTest {
                 "This page isn't encrypted. Others on the network can read what you fill in.",
             question.text("Shop"),
         )
+        // One of which that isn't known is no better, but isn't said to be so.
+        assertEquals(
+            "This page may not be encrypted. Others on the network can read what you fill in.",
+            question.copy(target = target.copy(isSecure = null), isGuess = false).text("Shop"),
+        )
     }
 
     @Test

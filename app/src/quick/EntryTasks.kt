@@ -93,8 +93,10 @@ internal class EntryTasks(
                 asked != null -> QuickPhase.Pin(asked, running.task.entry)
                 failure?.retry?.isAnswered == false ->
                     QuickPhase.Pin(failure.retry, failure.task.entry, failure.error)
-                elsewhere != null -> QuickPhase.Pin(elsewhere, elsewhere.entry, elsewhere.error)
-                wanted != null -> QuickPhase.Tap(card.wantedFor?.findEntry?.invoke(), wanted.lastProblem)
+                elsewhere != null ->
+                    QuickPhase.Pin(elsewhere, elsewhere.entry, elsewhere.error, isElsewhere = true)
+                wanted != null ->
+                    QuickPhase.Tap(card.wantedFor?.findEntry?.invoke(), wanted.lastProblem, isTapElsewhere())
                 running != null -> copier.waitingFor.value?.let(QuickPhase::WaitingForCard)
                     ?: QuickPhase.Working(card.busySince.value)
                 failure != null -> QuickPhase.Failed(failure.error)

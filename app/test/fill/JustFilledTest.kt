@@ -3,8 +3,12 @@ package no.rosbach.pass.app.fill
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import no.rosbach.pass.app.Settings
+import no.rosbach.pass.app.copy.FakeClipboard
+import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.site.AppId
@@ -114,6 +118,22 @@ class JustFilledTest {
         justFilled.keep(SITE, NAME, late)
         scheduler.runCurrent()
         assertTrue(isWiped(late))
+    }
+
+    @Test
+    fun `a swipe wipes it, with what was copied`() {
+        val system = FakeClipboard()
+        val clipboard = SecretClipboard(system, MutableStateFlow(Settings()), scope, clock)
+        clipboard.copy("secret".toCharArray(), secret = true).throwIfError()
+        justFilled.keep(SITE, NAME, entry)
+        clearDecrypted(justFilled, clipboard)
+        assertTrue(isWiped(entry))
+        assertNull(system.text)
+        // Before the settings have been read, there is no clipboard.
+        val other = Entry.new("pw".toCharArray(), "alice", url = null)
+        justFilled.keep(SITE, NAME, other)
+        clearDecrypted(justFilled, null)
+        assertTrue(isWiped(other))
     }
 
     private fun advance(by: Duration) {

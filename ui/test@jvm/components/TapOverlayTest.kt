@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import no.rosbach.pass.app.quick.QuickPhase
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.errors.CardUnavailable
@@ -39,6 +40,9 @@ class TapOverlayTest {
     private val shop = EntryName.parse("personal/shop").throwIfError()
     private val phone = Phone()
     private val asked = CountedStops()
+    private var shownSince: StateFlow<Instant?> = cardSince
+    private val mustStay = MutableStateFlow(false)
+    private var purpose: String? = null
 
     private fun test(phone: Phone = this.phone, block: suspend ComposeUiTest.() -> Unit) = runPhoneTest(phone) {
         setContent { phone.Screen { Overlay() } }
@@ -47,7 +51,9 @@ class TapOverlayTest {
     }
 
     @Composable
-    private fun Overlay() = PinOverlay(phases, { phases.value }, asked, cardSince = cardSince) {
+    private fun Overlay() = PinOverlay(
+        phases, { phases.value }, asked, cardSince = shownSince, cardMustStay = mustStay, purpose = purpose,
+    ) {
         OutlinedTextField(remember { TextFieldState("What is under it") })
     }
 
@@ -146,11 +152,72 @@ class TapOverlayTest {
     }
 
     @Test
+    fun `while the screen itself wants the key to stay, that shows, and the phone vibrates after it`() = test {
+        phases.value = QuickPhase.Tap(shop, lastProblem = null)
+        settle()
+        cardSince.value = Clock.System.now()
+        phases.value = QuickPhase.Working(cardSince.value)
+        settle()
+        mustStay.value = true
+        phases.value = QuickPhase.Searching
+        settle()
+        onNodeWithText(KEEP).assertDoesNotExist()
+        cardSince.value = null
+        settle()
+        assertEquals(listOf(ContextClick), phone.vibrations)
+        mustStay.value = false
+        settle()
+        assertEquals(listOf(ContextClick, Confirm), phone.vibrations)
+    }
+
+    @Test
+    fun `it only says what it is for when it is for that`() {
+        purpose = "Fill in example.com"
+        test {
+            phases.value = QuickPhase.Tap(shop, lastProblem = null)
+            settle()
+            onNodeWithText("Fill in example.com").assertIsDisplayed()
+            // As another fill in the app, for something else.
+            phases.value = QuickPhase.Tap(shop, lastProblem = null, isElsewhere = true)
+            settle()
+            onNodeWithText("Fill in example.com").assertDoesNotExist()
+            cardSince.value = Clock.System.now()
+            phases.value = QuickPhase.Searching
+            settle()
+            onNodeWithText(KEEP).assertIsDisplayed()
+            onNodeWithText("personal/shop").assertIsDisplayed()
+            onNodeWithText("Fill in example.com").assertDoesNotExist()
+        }
+    }
+
+    @Test
     fun `nothing covers the screen while a key is used that nobody was asked for`() = test {
         cardSince.value = Clock.System.now()
         settle()
         onNodeWithText(KEEP).assertDoesNotExist()
         onNode(hasSetTextAction()).assertExists()
+    }
+
+    /** A flow of states only tells of the newest, so nobody hears of what has come and gone since it told the last. */
+    @Test
+    fun `a use of the key that is over before the screen hears of it doesn't stay on the screen`() {
+        val brief = object : StateFlow<Instant?> by cardSince {
+            @Volatile
+            var isInUse = false
+            override val value: Instant? get() = if (isInUse) Clock.System.now() else cardSince.value
+        }
+        shownSince = brief
+        test {
+            phases.value = QuickPhase.Tap(shop, lastProblem = null)
+            settle()
+            brief.isInUse = true
+            phases.value = QuickPhase.Searching
+            waitForIdle()
+            brief.isInUse = false
+            settle()
+            onNodeWithText(HOLD).assertDoesNotExist()
+            onNodeWithText(KEEP).assertDoesNotExist()
+        }
     }
 
     @Test

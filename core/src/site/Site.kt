@@ -131,10 +131,13 @@ data class AppId(val packageName: String, val certificate: String) {
     }
 }
 
-/** What a password is for. A host in it must be what [normalizedHost] gave. */
+/**
+ * What a password is for. A host in it must be what [normalizedHost] gave. `isSecure` is whether the page is encrypted,
+ * and null when that isn't known.
+ */
 sealed interface FillTarget {
     /** A site in [browser], which must be one that is trusted to say which site it shows. */
-    data class Website(val host: String, val isSecure: Boolean, val browser: AppId) : FillTarget {
+    data class Website(val host: String, val isSecure: Boolean?, val browser: AppId) : FillTarget {
         init {
             requireNormalized(host)
         }
@@ -143,7 +146,7 @@ sealed interface FillTarget {
     data class App(val id: AppId) : FillTarget
 
     /** An app that isn't a known browser says that it shows [host]. */
-    data class Claimed(val id: AppId, val host: String, val isSecure: Boolean) : FillTarget {
+    data class Claimed(val id: AppId, val host: String, val isSecure: Boolean?) : FillTarget {
         init {
             requireNormalized(host)
         }

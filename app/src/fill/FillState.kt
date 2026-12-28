@@ -8,8 +8,11 @@ import no.rosbach.pass.core.site.FillTarget
 
 /** What a [FillModel] shows, and in the end what came of it. */
 sealed interface FillState {
-    /** The user searches for the entry. For an empty [query], the entries for the site or app come first. */
-    data class Choosing(val hits: List<SearchHit>, val query: String) : FillState
+    /**
+     * The user searches for the entry. For an empty [query], the entries for the site or app come first. [hits] is null
+     * until it is known what there is, and in which order.
+     */
+    data class Choosing(val hits: List<SearchHit>?, val query: String) : FillState
 
     /** The user is asked whether to fill in [entry]. */
     data class Confirming(val entry: EntryName, val question: FillQuestion) : FillState
@@ -18,6 +21,12 @@ sealed interface FillState {
     data class Opening(val entry: EntryName, val phase: QuickPhase) : FillState
 
     data class Failed(val entry: EntryName, val error: CopyError) : FillState
+
+    /**
+     * [entry] is ready to be filled in. The key is still there, and that is used to push the changes that only this
+     * phone has. It is [Done] when they are pushed, and when they can't be.
+     */
+    data class Sending(val entry: EntryName) : FillState
 
     /** The end: this is to be filled in. */
     class Done(val filled: Filled) : FillState
@@ -28,7 +37,7 @@ sealed interface FillState {
 
 /**
  * Why the user is asked before [entry] is filled in for [target]: with [isGuess], since it may be the wrong one, and
- * with [isInsecure], since others can read what is sent to the site. At least one of them is so.
+ * with [isInsecure], since others can read what is sent to the site, or may be able to. At least one of them is so.
  */
 data class FillQuestion(
     val target: FillTarget,

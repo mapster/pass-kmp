@@ -125,6 +125,10 @@ in_phone "svc power stayon true; wm dismiss-keyguard
     for name in window_animation_scale transition_animation_scale animator_duration_scale; do
         settings put global \$name 0
     done" > /dev/null || fail "The virtual phone doesn't answer"
+# A new phone gets settings from Google in its first minutes, and Android ends every fill when those for autofill
+# change. Its Google app may also tell of the weather, which pushes the notifications of our app together.
+in_phone "cmd device_config set_sync_disabled_for_tests until_reboot
+    pm revoke com.google.android.googlequicksearchbox android.permission.POST_NOTIFICATIONS" > /dev/null || true
 
 ANDROID_SERIAL="$serial" PASSKMP_ANDROID_SESSION=1 PATH="$sdk/platform-tools:$PATH" setsid "$@" < /dev/null &
 command=$!

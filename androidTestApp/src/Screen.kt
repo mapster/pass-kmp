@@ -40,7 +40,10 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
     /** The same for what is offered to fill in, which the keyboard shows, or a menu at the field. */
     fun tapSuggestion(text: String) = tapAt(steadyPlaceOf(text, isWithKeyboard = true))
 
-    /** Whether that comes within 5 seconds. The keyboard now and then doesn't show what Android gives it. */
+    /**
+     * Whether that comes within 10 seconds. The keyboard now and then doesn't show what Android gives it. When it has
+     * only just started, Android shows a menu in place of that, some seconds late, and never again once it was closed.
+     */
     fun isSuggested(text: String): Boolean {
         val end = SystemClock.uptimeMillis() + SUGGESTION_MILLIS
         while (placeNow(text, isWithKeyboard = true) == null) {
@@ -128,8 +131,18 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
             Thread.sleep(PAUSE_MILLIS)
         }
         Thread.sleep(SETTLING_MILLIS)
-        back()
-        waitFor("the keyboard to go away") { if (hasKeyboard()) null else Unit }
+        var pressed = 0L
+        waitFor("the keyboard to go away") {
+            if (!hasKeyboard()) return@waitFor Unit
+            // It may come back, as when another window goes that was over the field. Until then, this is only for the
+            // keyboard, so not again too soon: it could be on its way, and the next one would leave the screen.
+            val now = SystemClock.uptimeMillis()
+            if (now - pressed > KEYBOARD_MILLIS) {
+                back()
+                pressed = now
+            }
+            null
+        }
     }
 
     fun home() = press(KeyEvent.KEYCODE_HOME)
@@ -242,6 +255,6 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
         /** For what moves or fades in. */
         const val SETTLING_MILLIS = 700L
         const val KEYBOARD_MILLIS = 3000L
-        const val SUGGESTION_MILLIS = 5000L
+        const val SUGGESTION_MILLIS = 10_000L
     }
 }

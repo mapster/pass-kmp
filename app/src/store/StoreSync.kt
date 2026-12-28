@@ -156,6 +156,45 @@ class StoreSync(
     }
 
     /**
+     * Whether there are changes here that the remote may not have, and that it is worth trying to push now. As for
+     * [inBackground], it isn't in a conflict, nor soon after an attempt that failed. So a server that can't be reached
+     * is only waited for once in a while.
+     */
+    internal val hasUnsent: Boolean
+        get() {
+            val sync = store.sync ?: return false
+            val state = sync.state.value
+            return isUnfinished(state) && state.conflicts.isEmpty() &&
+                (state.lastError == null || sync.isStale(interval()))
+        }
+
+    /**
+     * Pushes what [hasUnsent] tells of, while someone waits for that with the card in their hand. Otherwise as
+     * [afterChange]. Whoever waits can stop doing so at any time, and should let this go on: it ends by itself when the
+     * card is gone.
+     */
+    internal suspend fun sendChanges() {
+        val sync = store.sync ?: return
+        if (!hasUnsent || !card.pinCached.value) return
+        card.isPresent().ifError { return }
+        syncing.withLock {
+            if (hasUnsent && card.pinCached.value) { val _ = unattended(sync, ANY_AGE) }
+        }
+    }
+
+    /** Whether a sync runs, or would by [inBackground] if a card was there, so that it is good for one to stay. */
+    val isWanted: Boolean
+        get() = syncing.isLocked || card.pinCached.value && store.sync?.let(::isDue) == true
+
+    /** Syncs as [inBackground], and returns once no sync runs any more, whoever has begun it. */
+    suspend fun finishDue() {
+        syncing.withLock {}
+        inBackground()
+        // Another one may have come first.
+        syncing.withLock {}
+    }
+
+    /**
      * Makes a change to the store with [make], which runs on `Dispatchers.IO`. When it was recorded, also if that is
      * with a [GitIoFailure], see [PassService], [changeNote] tells about it, and the entries and the unpushed commits
      * are up to date when this returns. Call [afterChange] after that, when nobody waits any more.

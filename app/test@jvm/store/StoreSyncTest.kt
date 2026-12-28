@@ -584,6 +584,69 @@ class StoreSyncTest {
         }
 
     @Test
+    fun `what is unsent is sent for a fill, but not without a PIN, after an error, or in a conflict`() = runBlocking {
+        start()
+        val _ = sync.now().throwIfError()
+        assertFalse(sync.hasUnsent)
+        quietly { sync.sendChanges() }
+        change("mine")
+        assertTrue(sync.hasUnsent)
+        forgetPin()
+        quietly { sync.sendChanges() }
+        assertEquals(0, prompts.get())
+
+        cachePin()
+        val key = server.acceptedKey
+        server.acceptedKey = null
+        sync.sendChanges()
+        assertIs<AuthenticationRejected>(lastError())
+        server.acceptedKey = key
+        assertFalse(sync.hasUnsent)
+        quietly { sync.sendChanges() }
+
+        clock.time += 11.minutes
+        cachePin()
+        assertTrue(sync.hasUnsent)
+        sync.sendChanges()
+        assertTrue(isPushed("mine"))
+
+        change("both")
+        commit("personal/example.com", "mine", "both", content = "theirs")
+        sync.sendChanges()
+        assertEquals(1, store.sync?.state?.value?.conflicts?.size)
+        clock.time += 11.minutes
+        assertFalse(sync.hasUnsent)
+    }
+
+    @Test
+    fun `after a fill, a sync that is due or runs is wanted, and waited for`() = runBlocking {
+        start()
+        assertTrue(sync.isWanted, "it is due")
+        forgetPin()
+        assertFalse(sync.isWanted, "nobody asks for the PIN for it")
+        quietly { sync.finishDue() }
+        cachePin()
+        sync.finishDue()
+        assertNull(lastError())
+        assertFalse(sync.isWanted)
+        quietly { sync.finishDue() }
+
+        val reached = CompletableDeferred<Unit>()
+        server.beforeCommand = {
+            reached.complete(Unit)
+            release.await()
+        }
+        val running = async(Dispatchers.Default) { sync.now() }
+        reached.await()
+        assertTrue(sync.isWanted, "it needs the key")
+        val waiting = async(start = CoroutineStart.UNDISPATCHED) { sync.finishDue() }
+        assertTrue(waiting.isActive)
+        release.countDown()
+        val _ = running.await().throwIfError()
+        waiting.await()
+    }
+
+    @Test
     fun `a sync doesn't clear the note of a change that failed like the last one while it ran`() = runBlocking {
         start()
         val lock = paths.store.resolve(".git/index.lock")

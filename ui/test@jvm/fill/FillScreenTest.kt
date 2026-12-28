@@ -134,8 +134,8 @@ class FillScreenTest {
             awaitText(HOLD)
             tap.hold(fixture.simulated)
             await { model.state.value is FillState.Done }
-            // It is about to close.
-            onNodeWithText("Fill in example.com").assertDoesNotExist()
+            // It is about to close. The card may be in use for a moment more.
+            await { onAllNodesWithText("Fill in example.com").fetchSemanticsNodes().isEmpty() }
         }
 
     @Test
@@ -160,6 +160,40 @@ class FillScreenTest {
                 onNodeWithText("Fill in example.com").assertExists()
             }
         }
+    }
+
+    @Test
+    fun `while the changes are sent, it says to keep the key there, and can be told to fill in now`() {
+        for (phone in phones) {
+            test(phone()) {
+                val held = fixture.changeAndHang(BANK, "work/other")
+                awaitText(HOLD)
+                tap.hold(fixture.simulated)
+                awaitText("Sending your changes to the server. Keep the key there.")
+                onNodeWithText("Fill in example.com").assertExists()
+                onNodeWithText(HOLD).assertDoesNotExist()
+                assertEquals(listOf("Fill now"), assertReachable())
+                click("Fill now")
+                await { model.state.value is FillState.Done }
+                assertEquals(1, fixture.unpushed)
+                held.countDown()
+                await { fixture.unpushed == 0 }
+                assertEquals(0, cancelled)
+            }
+        }
+    }
+
+    @Test
+    fun `what another fill asks for isn't said to be for this one`() = test(target = APP, start = null) {
+        awaitText("bank")
+        onNodeWithText("Fill in \"Shop\" (com.example.android)").assertIsDisplayed()
+        FillModel(fixture.filling, SITE, FormKind.LOGIN, EntryName.parse(SHOP).throwIfError()).use {
+            awaitText(HOLD)
+            onNodeWithText(SHOP).assertIsDisplayed()
+            onNodeWithText("Fill in \"Shop\" (com.example.android)").assertDoesNotExist()
+        }
+        awaitText("bank")
+        onNodeWithText("Fill in \"Shop\" (com.example.android)").assertIsDisplayed()
     }
 
     @Test

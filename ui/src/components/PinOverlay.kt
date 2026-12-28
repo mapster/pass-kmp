@@ -161,7 +161,8 @@ internal interface AskedFor {
  * the choice is only remembered here. On one with a tap, the [TapOverlay] shows in the same place while the card is
  * waited for, and then until it is read, which [cardSince] tells: since when it is in use.
  *
- * [purpose] is what an entry is opened for, in both, and [tapNote] is what else to know before the card is brought.
+ * [purpose] is what an entry is opened for, in both. It doesn't show for what is asked for elsewhere in the app, which
+ * has another. [tapNote] is what else to know before the card is brought. For [cardMustStay], see [tapStep].
  * Without [LocalIsAsking], neither shows, and only typing is kept away.
  */
 @Composable
@@ -174,6 +175,7 @@ internal fun PinOverlay(
     subject: String? = null,
     keyboard: PinKeyboard? = null,
     cardSince: StateFlow<Instant?> = NOT_IN_USE,
+    cardMustStay: StateFlow<Boolean> = NOT_NEEDED,
     purpose: String? = null,
     tapNote: String? = null,
     content: @Composable (PinGuard) -> Unit,
@@ -186,7 +188,7 @@ internal fun PinOverlay(
     val shown = current as? QuickPhase.Pin
     val isAsking = LocalIsAsking.current
     val pin = pins.current?.takeIf { isAsking && it.prompt === shown?.prompt }
-    val tap = if (device.hasTap && isAsking) tapStep(phases, cardSince) else null
+    val tap = if (device.hasTap && isAsking) tapStep(phases, cardSince, cardMustStay) else null
     val canStop = tap !is TapStep.Keep || asked.canStopUse(current)
     var isKeyboardChosen by remember { mutableStateOf(false) }
     val typing = keyboard ?: PinKeyboard(isKeyboardChosen) { isKeyboardChosen = it }
@@ -281,7 +283,7 @@ internal fun PinOverlay(
                 if (it.isFocused) focused = which else if (focused == which) focused = null
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                if (purpose != null && shown?.entry != null) Purpose(purpose)
+                if (purpose != null && shown?.entry != null && !shown.isElsewhere) Purpose(purpose)
                 PinEntry(
                     input = pin,
                     error = shown?.error?.message(),

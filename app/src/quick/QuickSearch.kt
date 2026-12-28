@@ -355,7 +355,10 @@ data class QuickState(
     val outdated: EntryName? = null,
 )
 
-/** What takes the place of the list, which only shows while [Searching]. */
+/**
+ * What takes the place of the list, which only shows while [Searching]. With `isElsewhere`, the user is asked for
+ * something else than what this window does, such as a sync or what another window has begun.
+ */
 sealed interface QuickPhase {
     data object Searching : QuickPhase
 
@@ -367,13 +370,18 @@ sealed interface QuickPhase {
      * from or unlocking, after [error] if there was one. [entry] is null while that is being searched for, or when it
      * is for something else in the app, which is a sync.
      */
-    data class Pin(val prompt: PinPrompt, val entry: EntryName? = null, val error: CopyError? = null) : QuickPhase
+    data class Pin(
+        val prompt: PinPrompt,
+        val entry: EntryName? = null,
+        val error: CopyError? = null,
+        val isElsewhere: Boolean = false,
+    ) : QuickPhase
 
     /**
      * The PIN is known, and the user is to bring the card, which only a phone asks for. [lastProblem] is why the last
      * try didn't do, or null when there was none. [entry] is as in [Pin].
      */
-    data class Tap(val entry: EntryName?, val lastProblem: CardIoError?) : QuickPhase
+    data class Tap(val entry: EntryName?, val lastProblem: CardIoError?, val isElsewhere: Boolean = false) : QuickPhase
 
     /** [since] is when the card was last connected to, or null when it isn't in use now. */
     data class Working(val since: Instant?) : QuickPhase

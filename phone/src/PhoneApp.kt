@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.util.Log
+import android.view.autofill.AutofillId
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -41,9 +42,11 @@ import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.cancelAtEnd
 import no.rosbach.pass.app.closeAtEnd
 import no.rosbach.pass.app.copy.SecretClipboard
+import no.rosbach.pass.app.fill.FillOffer
 import no.rosbach.pass.app.fill.Filling
 import no.rosbach.pass.app.fill.JustFilled
 import no.rosbach.pass.app.fill.Offers
+import no.rosbach.pass.app.fill.clearDecrypted
 import no.rosbach.pass.app.isPinHidden
 import no.rosbach.pass.app.keepAlive
 import no.rosbach.pass.app.notices.Notices
@@ -53,7 +56,6 @@ import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.phone.card.KeyListener
 import no.rosbach.pass.phone.fill.FillActivity
-import no.rosbach.pass.phone.fill.FillOffer
 import no.rosbach.pass.phone.fill.FillSettings
 import no.rosbach.pass.phone.fill.loadPublicSuffixes
 import kotlin.time.Clock
@@ -87,9 +89,7 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
         start = { KeepAliveService.start(context) },
         forgetPin = { forgetPin() },
         clearClipboard = {
-            // Any swipe is for all that is decrypted.
-            justFilled.clear()
-            secrets.value?.clearNow()
+            clearDecrypted(justFilled, secrets.value)
         },
         onFailure = { e -> logFailure("The app can't stay in the background", e) },
     )
@@ -116,7 +116,7 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
     }
 
     /** What the suggestions in other apps stand for. */
-    internal val offers = Offers<FillOffer>(Clock.System, TimeWithSleep)
+    internal val offers = Offers<FillOffer<AutofillId>>(Clock.System, TimeWithSleep)
 
     private val mutableFilling = MutableStateFlow<Filling?>(null)
 
@@ -270,6 +270,25 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
         fillScreens.value--
     }
 
+    /**
+     * That another app is about to get what it asked for, and the screen that [keys] is of to go. When a sync is due, a
+     * key that is plugged in can be used for that for at most [SYNCING_TIME] more.
+     *
+     * **Over NFC there is no sync after a fill:** Android only gives us the key while a screen of ours is in front, and
+     * a fill isn't delayed for getting changes. Those come with the next sync in the app. What must not wait for that
+     * was sent before the answer, see `FillModel`.
+     */
+    internal fun onFilled(keys: KeyListener) {
+        val filling = filling.value ?: return
+        if (!filling.isSyncWanted) return
+        keys.letLinger()
+        val sync = scope.launch { filling.finishSync() }
+        val _ = ui.launch {
+            val _ = withTimeoutOrNull(SYNCING_TIME) { sync.join() }
+            keys.endLingering()
+        }
+    }
+
     internal fun onMainStarted() {
         visibleMains++
     }
@@ -308,8 +327,8 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
                 val models = StoreModels.create(next, app, secrets, scope)
                 mutableMain.value = models.main
                 mutableFilling.value = Filling(
-                    next.store, models.copier, app.card, models.usage, app.settings, app.associations, justFilled,
-                    suffixes, scope,
+                    next.store, next.sync, models.copier, app.card, models.usage, app.settings, app.associations,
+                    justFilled, suffixes, scope,
                 )
                 val _ = scope.launch { tellAbout(next.store) }
             }
@@ -379,5 +398,6 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
         val CLOSING_TIME = 8.seconds
 
         val LISTENING_END_TIME = 1.seconds
+        val SYNCING_TIME = 30.seconds
     }
 }

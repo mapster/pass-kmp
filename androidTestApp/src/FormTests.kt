@@ -1,11 +1,15 @@
 package no.rosbach.pass.test
 
+import android.content.Intent
+import android.os.SystemClock
 import android.view.autofill.AutofillManager
 import kotlinx.coroutines.runBlocking
+import no.rosbach.pass.app.text.SEARCH_IN_PASS
+import no.rosbach.pass.app.text.SENDING_CHANGES
 import no.rosbach.pass.phone.fill.FillActivity
 import no.rosbach.pass.phone.fill.PassAutofillService
 
-private const val SEARCH = "Search in pass…"
+private const val SEARCH = SEARCH_IN_PASS
 private const val ENTRY = "personal/example.com"
 private const val PASSWORD = "pw-$ENTRY"
 private const val INSECURE = "This page isn't encrypted. Others on the network can read what you fill in."
@@ -26,15 +30,22 @@ private fun TestPhone.setUpToFill(isPinForgotten: Boolean = false) {
     if (isPinForgotten) runBlocking { application.phone.app.card.clearPin().join() }
 }
 
+/** Opens an empty form. Without the flag it could be the last one, as going back doesn't end that. */
+private fun TestPhone.openForm(intent: Intent) = open(intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))
+
+private fun TestPhone.openNativeForm() = openForm(Intent(application, NativeFormActivity::class.java))
+
 /**
  * Taps the field, and then what is offered there. When the keyboard doesn't show it, a user closes that and taps the
  * field again. [look] is before the second tap.
  */
 private fun TestPhone.takeSuggestion(field: String, suggestion: String, look: () -> Unit = {}) {
     screen.tap(field)
-    if (!screen.isSuggested(suggestion)) {
-        screen.hideKeyboard()
-        screen.tap(field)
+    repeat(2) {
+        if (!screen.isSuggested(suggestion)) {
+            screen.hideKeyboard()
+            screen.tap(field)
+        }
     }
     screen.waitFor(suggestion)
     look()
@@ -59,7 +70,7 @@ private fun TestPhone.agree() {
 
 fun TestPhone.`a native form is filled with one PIN and one tap`() {
     setUpToFill(isPinForgotten = true)
-    open<NativeFormActivity>()
+    openNativeForm()
     takeSuggestion(NativeFormActivity.USER, SEARCH) { screen.screenshot("fill-suggestions") }
     screen.waitFor("Search")
     screen.screenshot("fill-search")
@@ -76,10 +87,30 @@ fun TestPhone.`a native form is filled with one PIN and one tap`() {
     check(FillActivity::class.java.name !in application.filledActivities) { "The search was offered to autofill" }
 }
 
+/** As with a keyboard that shows no suggestions, or that has only just started. Android then has a menu for them. */
+fun TestPhone.`without a keyboard for it the suggestions are in a menu at the field`() {
+    setUpToFill()
+    val keyboard = run("settings get secure default_input_method").trim()
+    try {
+        val _ = run("ime disable $keyboard")
+        openNativeForm()
+        screen.tap(NativeFormActivity.USER)
+        Thread.sleep(MENU_MILLIS)
+        screen.screenshot("fill-menu")
+        screen.tapSuggestion(SEARCH)
+        chooseEntry()
+        tapKey(PASSWORD)
+        screen.waitFor("alice")
+    } finally {
+        val _ = run("ime enable $keyboard")
+        val _ = run("ime set $keyboard")
+    }
+}
+
 /** After the first one. So the PIN is still there when the user goes from one app to another. */
 fun TestPhone.`the next one needs only a tap`() {
     setUpToFill(isPinForgotten = true)
-    open<NativeFormActivity>()
+    openNativeForm()
     takeSuggestion(NativeFormActivity.USER, SEARCH)
     chooseEntry()
     typePin()
@@ -89,12 +120,101 @@ fun TestPhone.`the next one needs only a tap`() {
     // Longer than Android keeps a process that nothing shows of in front.
     Thread.sleep(AWAY_MILLIS)
 
-    open<NativeFormActivity>()
+    // Another app than the first, so that nothing of that is there any more. Its site has nothing remembered.
+    withPages("login" to page("<form>$USER_FIELD<br>$PASSWORD_FIELD</form>")) {
+        takeSuggestion("Web user", SEARCH)
+        chooseEntry()
+        agree()
+        // Without the PIN.
+        tapKey("The page has alice and $PASSWORD")
+    }
+
+    screen.home()
+    openNativeForm()
     screen.waitFor(NativeFormActivity.PASSWORD)
     // It was remembered.
     takeSuggestion(NativeFormActivity.PASSWORD, ENTRY)
     tapKey(PASSWORD)
     screen.waitFor("alice")
+}
+
+/** Each time with an entry of its own, as the server keeps them. */
+fun TestPhone.`a password that was made here goes to the server with a fill`() {
+    setUpToFill()
+    screen.tap("New entry")
+    screen.hideKeyboard()
+    screen.fill("Name", "client-b/made-${SystemClock.elapsedRealtime()}")
+    screen.fill("Password", "made-here")
+    screen.tap("Save")
+    waitUntil("it is saved") { application.phone.main.value?.syncState?.value?.unpushed == 1 }
+    screen.home()
+
+    openNativeForm()
+    takeSuggestion(NativeFormActivity.USER, SEARCH)
+    chooseEntry()
+    tapKey {
+        waitUntil("the change is sent, or the form is filled in") {
+            SENDING_CHANGES in screen.texts() || "alice" in screen.texts()
+        }
+        screen.screenshot("fill-sending")
+        screen.waitFor(PASSWORD)
+        // It waited for that.
+        check(isAllPushed()) { "The server doesn't have the change" }
+    }
+    screen.waitFor("alice")
+}
+
+fun TestPhone.`a fill that is left asks for nothing in the app`() {
+    setUpToFill()
+    openNativeForm()
+    takeSuggestion(NativeFormActivity.USER, SEARCH)
+    chooseEntry()
+    screen.waitFor(TestPhone.HOLD_KEY)
+    screen.home()
+    screen.isGone(TestPhone.HOLD_KEY)
+    // Android can take a while to stop what can't be seen any more.
+    waitUntil("nothing asks for the key") { application.phone.app.card.wanted.value == null }
+    openApp()
+    screen.waitFor("Settings")
+    Thread.sleep(1000)
+    check(TestPhone.HOLD_KEY !in screen.texts()) { "The app asks for the key" }
+    // A fill of its own still does.
+    unlock()
+    tapKey("alice")
+}
+
+/** Android keeps showing what the last process has offered. */
+fun TestPhone.`a suggestion from before the app ended opens the search`() {
+    setUp()
+    fillOtherApps()
+    // Once, so that the entry is offered.
+    openNativeForm()
+    takeSuggestion(NativeFormActivity.USER, SEARCH)
+    chooseEntry()
+    tapKey(PASSWORD)
+    screen.back()
+
+    // Without a PIN nothing keeps the app.
+    openApp()
+    screen.tap("Settings")
+    screen.scrollTo("Forget PIN")
+    screen.tap("Forget PIN")
+    screen.tap("← Back")
+    leave()
+    openNativeForm()
+    takeSuggestion(NativeFormActivity.USER, ENTRY) {
+        endInBackground()
+        // Android keeps the service for some seconds after the last answer.
+        waitUntil("the app has ended") {
+            if (process() != null) { val _ = run("am kill ${application.packageName}") }
+            process() == null
+        }
+    }
+    // Neither the PIN nor the key: the entry isn't known any more.
+    screen.waitFor("Search")
+    chooseEntry()
+    typePin()
+    tapKey(PASSWORD)
 }
 
 /** Shows what is in the fields, which the screen has only as dots, or not at all when they are in a frame. */
@@ -118,7 +238,7 @@ private fun page(content: String) = "<body style='padding-top: 120px'>$content<p
 
 private fun TestPhone.withPages(vararg pages: Pair<String, String>, block: (FormServer) -> Unit) =
     FormServer(pages.toMap()).use { server ->
-        open(WebFormActivity.intent(application, server.url(pages.first().first)))
+        openForm(WebFormActivity.intent(application, server.url(pages.first().first)))
         block(server)
     }
 
@@ -174,7 +294,7 @@ fun TestPhone.`a frame from another site gets nothing`() {
 
 fun TestPhone.`cancelling leaves the form as it was`() {
     setUpToFill()
-    open<NativeFormActivity>()
+    openNativeForm()
     screen.tap(NativeFormActivity.USER)
     screen.type("bob")
 
@@ -207,3 +327,6 @@ fun TestPhone.`cancelling leaves the form as it was`() {
 }
 
 private const val AWAY_MILLIS = 20_000L
+
+/** Android draws the menu a moment after it has the answer. */
+private const val MENU_MILLIS = 3000L

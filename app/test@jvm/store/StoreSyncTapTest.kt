@@ -236,7 +236,8 @@ class StoreSyncTapTest {
                     phone.remove()
                 }
                 phone.hold(simulator)
-                until { model.browser.state.value.phase == QuickPhase.Tap(null, CardUnavailable(REMOVED)) }
+                val again = QuickPhase.Tap(null, CardUnavailable(REMOVED), isElsewhere = true)
+                until { model.browser.state.value.phase == again }
             }
             until { model.browser.state.value.phase is QuickPhase.Tap }
             cancel()
@@ -332,7 +333,7 @@ class StoreSyncTapTest {
     /** Runs [block] while a sync waits for the tap, which [phase] has to say, and ends that with [back]. */
     private suspend fun whileAnotherWaits(phase: () -> QuickPhase, back: () -> Boolean, block: () -> Unit) {
         val sync = clone.scope.async { clone.sync.now() }
-        until { phase() == QuickPhase.Tap(entry = null, lastProblem = null) }
+        until { phase() == QuickPhase.Tap(entry = null, lastProblem = null, isElsewhere = true) }
         block()
         assertTrue(back())
         assertEquals(PinEntryCancelled.err(), sync.result())
@@ -346,10 +347,10 @@ class StoreSyncTapTest {
         val browser = model().browser
         browser.select(clone.name(OLD))
         val sync = clone.scope.async { clone.sync.now() }
-        until { browser.state.value.phase == QuickPhase.Tap(entry = null, lastProblem = null) }
+        until { browser.state.value.phase == QuickPhase.Tap(entry = null, lastProblem = null, isElsewhere = true) }
 
         browser.copy(EntryField.PASSWORD)
-        assertEquals(QuickPhase.Tap(entry = null, lastProblem = null), browser.state.value.phase)
+        assertEquals(QuickPhase.Tap(entry = null, lastProblem = null, isElsewhere = true), browser.state.value.phase)
         assertTrue(browser.back())
 
         assertEquals(PinEntryCancelled.err(), sync.result())

@@ -9,16 +9,21 @@ import android.service.autofill.Field
 import android.service.autofill.FillResponse
 import android.service.autofill.InlinePresentation
 import android.service.autofill.Presentations
+import android.view.autofill.AutofillId
 import android.view.inputmethod.InlineSuggestionsRequest
 import android.widget.RemoteViews
 import android.widget.inline.InlinePresentationSpec
 import androidx.autofill.inline.UiVersions
 import androidx.autofill.inline.v1.InlineSuggestionUi
+import no.rosbach.pass.app.fill.FillOffer
+import no.rosbach.pass.app.fill.FillWish
 import no.rosbach.pass.app.fill.Offers
+import no.rosbach.pass.app.text.SEARCH_IN_PASS
 import no.rosbach.pass.app.text.suggestionText
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.phone.MainActivity
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.random.Random
 
 /**
  * What Android shows at a field: some entries, and the search. All it gets are the names of entries, which are no
@@ -28,8 +33,8 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 internal class Suggestions(
     private val context: Context,
-    private val offers: Offers<FillOffer>,
-    private val wish: FillWish,
+    private val offers: Offers<FillOffer<AutofillId>>,
+    private val wish: FillWish<AutofillId>,
     private val inline: InlineSuggestionsRequest?,
 ) {
     /** For the best of [entries], which come first, and then the search. */
@@ -44,7 +49,7 @@ internal class Suggestions(
 
     private fun suggestion(index: Int, entry: EntryName?): Dataset {
         val text = entry?.suggestionText()
-        val [title, login] = (text?.title ?: SEARCH) to text?.login
+        val [title, login] = (text?.title ?: SEARCH_IN_PASS) to text?.login
         val menu = RemoteViews(context.packageName, android.R.layout.simple_list_item_1).apply {
             setTextViewText(android.R.id.text1, listOfNotNull(title, login).joinToString("\n"))
         }
@@ -81,9 +86,12 @@ internal class Suggestions(
 
     private companion object {
         const val MOST = 4
-        const val SEARCH = "Search in pass…"
 
-        /** Two with the same number would be one for Android. */
-        val nextRequest = AtomicInteger()
+        /**
+         * Two with the same number would be one for Android, and the older one would do nothing any more. It also knows
+         * those of a process that has ended, which may still be on the screen. So this doesn't begin at the same number
+         * each time.
+         */
+        val nextRequest = AtomicInteger(Random.nextInt())
     }
 }

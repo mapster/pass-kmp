@@ -42,7 +42,8 @@ internal fun ErrorText(text: String, modifier: Modifier = Modifier) = Text(
 )
 
 @Composable
-internal fun PlainText(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium)
+internal fun PlainText(text: String, modifier: Modifier = Modifier) =
+    Text(text, modifier, style = MaterialTheme.typography.bodyMedium)
 
 /** Less important than [PlainText]. */
 @Composable

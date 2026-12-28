@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import no.rosbach.pass.app.fill.FillModel
 import no.rosbach.pass.app.fill.FillState
 import no.rosbach.pass.app.quick.QuickPhase
+import no.rosbach.pass.app.text.SEARCH_IN_PASS
+import no.rosbach.pass.app.text.SENDING_CHANGES
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.message
 import no.rosbach.pass.app.text.rememberedNote
@@ -86,6 +88,7 @@ fun FillScreen(model: FillModel, appName: String, onCancel: () -> Unit) {
         canGoBack = true,
         keyboard = PinKeyboard(model.settings.collectAsState().value.pinKeyboard, model::choosePinKeyboard),
         cardSince = model.cardBusySince,
+        cardMustStay = model.isCardNeeded,
         purpose = purpose,
         // Android tells no app of a key that was there before this window.
         tapNote = "If it is there already, take it away first.",
@@ -105,7 +108,7 @@ fun FillScreen(model: FillModel, appName: String, onCancel: () -> Unit) {
                     Button({ guard.rest(); model.confirm() }) {
                         Text(if (state.question.isInsecure) "Fill in anyway" else "Fill in")
                     }
-                    TextButton(model::chooseAnother) { Text(SEARCH) }
+                    TextButton(model::chooseAnother) { Text(SEARCH_IN_PASS) }
                     TextButton(leave) { Text("Cancel") }
                 }
             }
@@ -117,9 +120,13 @@ fun FillScreen(model: FillModel, appName: String, onCancel: () -> Unit) {
                 ErrorText(state.error.message(), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 Buttons {
                     Button({ guard.rest(); model.confirm() }) { Text("Try again") }
-                    TextButton(model::chooseAnother) { Text(SEARCH) }
+                    TextButton(model::chooseAnother) { Text(SEARCH_IN_PASS) }
                     TextButton(leave) { Text("Cancel") }
                 }
+            }
+            is FillState.Sending -> Message(purpose, state.entry) {
+                PlainText(SENDING_CHANGES, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                Buttons { Button({ model.fillNow() }) { Text("Fill now") } }
             }
             is FillState.Done, FillState.Cancelled -> {}
         }
@@ -196,8 +203,10 @@ private fun Search(
         if (!isLow) above()
         LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 480.dp)) {
             if (isLow) item { above() }
-            if (state.hits.isEmpty()) item { Box(Modifier.padding(16.dp)) { PlainText("Nothing found.") } }
-            items(state.hits, key = { it.name.path }) { hit ->
+            val hits = state.hits
+            // Nothing is said before that is known.
+            if (hits?.isEmpty() == true) item { Box(Modifier.padding(16.dp)) { PlainText("Nothing found.") } }
+            items(hits.orEmpty(), key = { it.name.path }) { hit ->
                 HitRow(hit, isSelected = false, profileWidth = 120.dp, minHeight = 48.dp) {
                     guard.rest()
                     model.choose(hit.name)
@@ -207,8 +216,6 @@ private fun Search(
         if (!isLow) Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) { cancel() }
     }
 }
-
-private const val SEARCH = "Search in pass…"
 
 /** As in the main window, below this it is a turned phone. */
 private val LOW = 480.dp

@@ -20,10 +20,9 @@ class FillTargetTest {
         assertEquals(FillTarget.Website("example.com", isSecure = true, browser), target(browser, "example.com"))
         assertEquals(FillTarget.Claimed(fake, "example.com", isSecure = true), target(fake, "example.com"))
         assertEquals(FillTarget.App(browser), target(browser, host = null, isSecure = null))
-        // Not known is no better than not encrypted.
         for (isSecure in listOf(false, null)) {
             assertEquals(
-                FillTarget.Website("example.com", isSecure = false, browser), target(browser, "example.com", isSecure),
+                FillTarget.Website("example.com", isSecure, browser), target(browser, "example.com", isSecure),
             )
         }
     }

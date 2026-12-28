@@ -20,6 +20,12 @@ import kotlin.time.Duration.Companion.seconds
 interface CardListening {
     fun start()
     fun stop()
+
+    /**
+     * In place of [stop], which then comes later: it hears of nothing more, but what is plugged in now can still be
+     * used. That isn't possible over NFC.
+     */
+    fun linger()
 }
 
 /**
@@ -32,19 +38,47 @@ class FrontScreen {
     private val screens = mutableListOf<CardListening>()
     private var hasEnded = false
 
+    /** The one that may [linger][CardListening.linger] once it has left, and whether it does by now. */
+    private var staying: CardListening? = null
+    private var isLingering = false
+
     fun isInFront(screen: CardListening): Boolean = screens.lastOrNull() === screen
 
     fun came(screen: CardListening) {
         if (hasEnded || isInFront(screen)) return
+        // First, as both may have the same card.
+        endLingering()
         screens.lastOrNull()?.stop()
         screens.remove(screen)
         screens += screen
         screen.start()
     }
 
+    /**
+     * Has [screen] [linger][CardListening.linger] when it leaves next, unless another one listens then. That ends with
+     * [endLingering], which must follow, or when a screen comes.
+     */
+    fun letLinger(screen: CardListening) {
+        endLingering()
+        if (!hasEnded) staying = screen
+    }
+
+    /** Ends what [letLinger] allowed, whether or not [screen] has left by now. */
+    fun endLingering(screen: CardListening) {
+        if (staying === screen) endLingering()
+    }
+
+    private fun endLingering() {
+        val last = staying.takeIf { isLingering }
+        staying = null
+        isLingering = false
+        last?.stop()
+    }
+
     /** For the end of the app: the one in front stops, and no other starts. */
     fun end() {
         hasEnded = true
+        endLingering()
         val last = screens.lastOrNull()
         screens.clear()
         last?.stop()
@@ -53,8 +87,14 @@ class FrontScreen {
     fun left(screen: CardListening) {
         val wasInFront = isInFront(screen)
         if (!screens.remove(screen) || !wasInFront) return
+        val next = screens.lastOrNull()
+        if (screen === staying && next == null) {
+            isLingering = true
+            return screen.linger()
+        }
+        endLingering(screen)
         screen.stop()
-        screens.lastOrNull()?.start()
+        next?.start()
     }
 }
 

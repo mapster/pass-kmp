@@ -130,9 +130,14 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
 - To fill in other apps, `PassAutofillService` only offers names, and `FillActivity` does all that needs the user, with
   `FillModel` of `app`. Its answer goes to `callingPackage`, so it ends when the form is said to be of another app,
   and a suggestion's `PendingIntent` only has a number. The one place where a password leaves is `FillActivity.dataset`.
+- A fill never fails or waits for getting changes. Only what isn't pushed may hold it up, for at most 10 seconds and
+  while the key is there (`FillModel`). A fill that is left asks for nothing any more: `FillModel.leave`.
+- `QuickPhase.isElsewhere` tells a prompt of this window from that of another. Say what a prompt is for only when it is
+  this window's own.
 - `FormReader` only trusts the host that a *field* has itself, never that of the page around it, as a frame of another
   site is within that. `app/test/fill/Forms.kt` has what Android really gives; record more there, rather than guess.
-- For the self-tests, `NativeFormActivity` and `WebFormActivity` stand for other apps, in a process of their own.
+- For the self-tests, `NativeFormActivity` and `WebFormActivity` stand for other apps, in a process and in tasks of
+  their own. Open them with `openForm`, which gives an empty form each time.
   `FormServer` has their pages. `PhoneApplication.isOurs` says no for them, and only for those of the test app.
 - Hosts are only compared as `normalizedHost()` gives them, and which entry belongs to a site is only decided in
   `EntryMatcher`. `scripts/update-fill-data.sh` updates the Public Suffix List and the certificates in `Browsers.kt`.

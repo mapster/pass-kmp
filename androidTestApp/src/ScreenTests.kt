@@ -61,12 +61,7 @@ fun TestPhone.`an entry is found and copied with one tap and edited and pushed`(
     tapKey("Synced just now")
     screen.isGone("1 commit not pushed yet")
     screen.screenshot("sync-done")
-    // What was pushed last, and what was committed last, as git keeps them.
-    fun commits(directory: String) = application.noBackupFilesDir.walkTopDown()
-        .filter { it.isFile && it.parentFile?.path.orEmpty().endsWith("/.git/refs/$directory") }.map(File::readText)
-        .toSet()
-    val pushed = commits("remotes/origin")
-    check(pushed.size == 1 && pushed == commits("heads")) { "The server doesn't have the change" }
+    check(isAllPushed()) { "The server doesn't have the change" }
 
     screen.back()
     screen.tap("vpn")
@@ -407,4 +402,13 @@ fun TestPhone.`a person can hold the simulated key to the phone`() {
     screen.hideKeyboard()
     screen.tap("Take key away")
     screen.waitFor("Hold key")
+}
+
+/** Whether what was pushed last is what was committed last, as git keeps them. */
+fun TestPhone.isAllPushed(): Boolean {
+    fun commits(directory: String) = application.noBackupFilesDir.walkTopDown()
+        .filter { it.isFile && it.parentFile?.path.orEmpty().endsWith("/.git/refs/$directory") }.map(File::readText)
+        .toSet()
+    val pushed = commits("remotes/origin")
+    return pushed.size == 1 && pushed == commits("heads")
 }

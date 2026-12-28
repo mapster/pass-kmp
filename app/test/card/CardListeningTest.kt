@@ -14,6 +14,10 @@ class CardListeningTest {
         override fun stop() {
             log += "-$name"
         }
+
+        override fun linger() {
+            log += "~$name"
+        }
     }
 
     private val front = FrontScreen()
@@ -65,6 +69,53 @@ class CardListeningTest {
         front.left(main)
         front.left(main)
         assertEquals(listOf("+main", "-main"), logged())
+    }
+
+    @Test
+    fun `what is plugged in stays for a while after a screen that asked for it`() {
+        front.came(fill)
+        front.letLinger(fill)
+        front.left(fill)
+        assertEquals(listOf("+fill", "~fill"), logged())
+        front.endLingering(main)
+        assertEquals(emptyList(), logged(), "that is another one")
+        front.endLingering(fill)
+        front.endLingering(fill)
+        assertEquals(listOf("-fill"), logged())
+
+        // It was only for once, and not when it is over before the screen goes.
+        front.came(fill)
+        front.left(fill)
+        front.came(fill)
+        front.letLinger(fill)
+        front.endLingering(fill)
+        front.left(fill)
+        assertEquals(listOf("+fill", "-fill", "+fill", "-fill"), logged())
+    }
+
+    @Test
+    fun `it goes before the next screen listens, and at the end of the app`() {
+        fun linger() {
+            front.came(fill)
+            front.letLinger(fill)
+            front.left(fill)
+        }
+        linger()
+        front.came(main)
+        front.endLingering(fill)
+        assertEquals(listOf("+fill", "~fill", "-fill", "+main"), logged())
+
+        // With another one still there, that listens by itself.
+        linger()
+        assertEquals(listOf("-main", "+fill", "-fill", "+main"), logged())
+        front.left(main)
+        linger()
+        front.came(fill)
+        assertEquals(listOf("-main", "+fill", "~fill", "-fill", "+fill"), logged())
+        front.letLinger(fill)
+        front.left(fill)
+        front.end()
+        assertEquals(listOf("~fill", "-fill"), logged())
     }
 
     @Test

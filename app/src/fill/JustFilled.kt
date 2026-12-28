@@ -3,6 +3,7 @@ package no.rosbach.pass.app.fill
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import no.rosbach.pass.app.Deadline
+import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.core.Entry
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.site.FillTarget
@@ -70,4 +71,10 @@ class JustFilled(
     private companion object {
         val KEPT_FOR = 2.minutes
     }
+}
+
+/** For a swipe on the notification that tells of either: any is for all that is decrypted. */
+fun clearDecrypted(justFilled: JustFilled, clipboard: SecretClipboard?) {
+    justFilled.clear()
+    clipboard?.clearNow()
 }

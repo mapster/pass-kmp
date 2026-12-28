@@ -10,6 +10,7 @@ import no.rosbach.pass.app.UsageFile
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.copy.EntryCopier
 import no.rosbach.pass.app.store.StoreSession
+import no.rosbach.pass.app.store.StoreSync
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.site.AppId
 import no.rosbach.pass.core.site.FillTarget
@@ -22,6 +23,7 @@ import kotlin.time.Duration
  */
 class Filling(
     internal val store: StoreSession,
+    internal val sync: StoreSync,
     internal val copier: EntryCopier,
     internal val card: CardAccess,
     internal val usage: UsageFile,
@@ -31,6 +33,12 @@ class Filling(
     private val suffixes: Deferred<PublicSuffixes>,
     internal val scope: CoroutineScope,
 ) {
+    /** Whether it is good for a key to stay at the phone after a fill, for [finishSync]. */
+    val isSyncWanted: Boolean get() = sync.isWanted
+
+    /** Syncs if that is due and the key is there, and waits for a sync that runs. Never asks for the PIN. */
+    suspend fun finishSync() = sync.finishDue()
+
     /** The entries for [target], best first, by nothing but their names. See [EntryMatcher]. */
     suspend fun matches(target: FillTarget): List<FillMatch> {
         val matcher = EntryMatcher(suffixes.await())
@@ -48,12 +56,10 @@ class Filling(
 }
 
 /**
- * What [form] in [app] is for. Only a browser that is trusted to say so gives a [FillTarget.Website]. When it isn't
- * known whether the page is encrypted, it counts as one that isn't.
+ * What [form] in [app] is for. Only a browser that is trusted to say so gives a [FillTarget.Website].
  */
 fun fillTarget(app: AppId, form: LoginForm<*>, browsers: Browsers): FillTarget {
     val host = form.host ?: return FillTarget.App(app)
-    val isSecure = form.isSecure == true
-    return if (browsers.isTrusted(app)) FillTarget.Website(host, isSecure, app)
-    else FillTarget.Claimed(app, host, isSecure)
+    return if (browsers.isTrusted(app)) FillTarget.Website(host, form.isSecure, app)
+    else FillTarget.Claimed(app, host, form.isSecure)
 }

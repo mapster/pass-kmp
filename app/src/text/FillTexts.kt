@@ -33,18 +33,25 @@ fun RememberedChoice.shownName(): String {
     return listOfNotNull(site, app).joinToString(" in ")
 }
 
+/** What opens the search, in a suggestion and in our own window. */
+const val SEARCH_IN_PASS: String = "Search in pass…"
+
+/** While a fill waits for the changes that only this phone has. */
+const val SENDING_CHANGES: String = "Sending your changes to the server. Keep the key there."
+
 /** Everything that the user must know before a yes. */
 fun FillQuestion.text(appName: String): String {
     val what = if (form == FormKind.USERNAME_ONLY) "user name" else "password"
-    val [whose, app] = when (target) {
-        is FillTarget.Website -> target.host to target.browser
-        is FillTarget.Claimed -> target.host to target.id
+    val [whose, app, isSecure] = when (target) {
+        is FillTarget.Website -> Triple(target.host, target.browser, target.isSecure)
+        is FillTarget.Claimed -> Triple(target.host, target.id, target.isSecure)
         // It has no site, so the user has to know the entry.
-        is FillTarget.App -> entry.path to target.id
+        is FillTarget.App -> Triple(entry.path, target.id, null)
     }
     return listOfNotNull(
         "Fill the $what for ${whose.forDisplay()} in ${app.shownName(appName)}?".takeIf { isGuess },
-        "This page isn't encrypted. Others on the network can read what you fill in.".takeIf { isInsecure },
+        (if (isSecure == false) "This page isn't encrypted." else "This page may not be encrypted.")
+            .plus(" Others on the network can read what you fill in.").takeIf { isInsecure },
     ).joinToString("\n")
 }
 

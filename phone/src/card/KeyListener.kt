@@ -39,6 +39,9 @@ import kotlin.time.Duration.Companion.milliseconds
  * It listens whether or not a card is wanted. Otherwise Android would open the web page that a YubiKey tells phones to
  * open. For the same reason, a key that is still at the phone when the activity goes is ignored until it has been away.
  * So the next activity doesn't hear of it before the user has taken it away, and holds it there again.
+ *
+ * Only a key in the USB port can still be used when the activity has gone, see [letLinger]. Android gives an app no NFC
+ * key while none of its screens is in front.
  */
 class KeyListener(private val activity: ComponentActivity, private val slot: CardSlot) {
     private val nfc: Nfc? = NfcAdapter.getDefaultAdapter(activity)?.let(::Nfc)
@@ -64,6 +67,10 @@ class KeyListener(private val activity: ComponentActivity, private val slot: Car
             nfc?.stop()
             usb?.stop()
         }
+
+        override fun linger() {
+            nfc?.stop()
+        }
     }
 
     init {
@@ -74,6 +81,11 @@ class KeyListener(private val activity: ComponentActivity, private val slot: Car
             },
         )
     }
+
+    /** Leaves a key that is plugged in where it is when the activity goes next, until [endLingering]. */
+    internal fun letLinger() = front.letLinger(listening)
+
+    internal fun endLingering() = front.endLingering(listening)
 
     private fun resume() {
         // First, so that nothing is missed that comes or goes from the first look on.
@@ -126,6 +138,8 @@ class KeyListener(private val activity: ComponentActivity, private val slot: Car
         }
 
         fun stop() {
+            // It may have stopped before the USB port.
+            if (!isOn) return
             isOn = false
             slot.removed(this)
             // Before the reader mode ends, as another app could hear of it from then on.

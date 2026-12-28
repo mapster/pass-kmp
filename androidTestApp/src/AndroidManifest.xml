@@ -105,16 +105,18 @@
                     android:value="Shows that the PIN of a security key is remembered, until the user swipes that away. Also keeps the app until it has cleared a copied password from the clipboard, and while a new password isn't saved."/>
         </service>
 
-        <!-- Only for the self-tests. -->
+        <!-- Only for the self-tests. Those in :forms have tasks of their own, as other apps do. -->
         <activity android:exported="false" android:name="no.rosbach.pass.test.FormActivity"/>
         <activity
                 android:exported="false"
                 android:name="no.rosbach.pass.test.NativeFormActivity"
-                android:process=":forms"/>
+                android:process=":forms"
+                android:taskAffinity="no.rosbach.pass.test.native"/>
         <activity
                 android:exported="false"
                 android:name="no.rosbach.pass.test.WebFormActivity"
-                android:process=":forms"/>
+                android:process=":forms"
+                android:taskAffinity="no.rosbach.pass.test.web"/>
         <activity
                 android:exported="false"
                 android:name="no.rosbach.pass.test.FailingActivity"
