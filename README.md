@@ -1,7 +1,8 @@
 # pass-kmp
 
 An app for the stores of [pass](https://www.passwordstore.org/), "the standard unix password manager", whose key is on a
-YubiKey. It needs no gpg, git or ssh on the computer: it talks to the YubiKey and to the git host by itself.
+YubiKey. It needs no gpg, git or ssh: it talks to the YubiKey and to the git host by itself. There is one for the
+computer, and one for the phone.
 
 It is under development, and is written in Kotlin Multiplatform with Compose.
 
@@ -33,6 +34,16 @@ On **Linux**, with Sway in mind:
 
 The YubiKey must have RSA keys for encryption and authentication in its OpenPGP application, and `pcscd` must be running.
 
+On **Android** 13 or later, with the YubiKey over NFC or in the USB port, but [so far](#what-doesnt-yet) only tried with a
+simulated one:
+
+- The same store and history, with adding, editing, conflicts and sync, on screens made for a phone.
+- Filling in logins in browsers and other apps. An entry is offered by the name of the site or app, and a tap of the
+  YubiKey fills it in.
+- New passwords for new accounts, and new ones for those you have. Each is saved before it is filled in. When you have
+  typed a login yourself, Android asks whether to save it.
+- The PIN is remembered until you swipe its notification away, or for as long as you choose.
+
 ## What doesn't, yet
 
 - **It is new, and changes to a store have only been tried with simulated YubiKeys, and by automated tests.** Before you
@@ -42,7 +53,8 @@ The YubiKey must have RSA keys for encryption and authentication in its OpenPGP 
 - Rules for generated passwords for each site.
 - **macOS and Windows are untested.** The code for them is there, but has never run on either. That goes for the hotkey, and
   for forgetting the PIN, too. See [below](#macos-and-windows).
-- The Android app is only an empty window.
+- **The Android app has never been used with a real YubiKey, or in Chrome or Firefox**, only on a virtual phone with a
+  simulated key. The [manual test](./docs/manual-test-android.md) begins with what can't harm anything.
 - One-time passwords, and YubiKeys whose keys aren't RSA.
 - `swaylock` alone doesn't make the app forget the PIN. `loginctl lock-session` does.
 - **Clipboard managers under Sway keep the passwords that you copy** in their history. The app marks them as secret, but
@@ -93,6 +105,19 @@ first, as that `passkmp` may be the one that starts.
 **The packages are for your own computers.** The project has no licence yet, and [packaging/copyright](./packaging/copyright)
 lists what the packages contain from others, which has conditions for passing it on.
 
+### On the phone
+
+`scripts/build-apk.sh <directory>` builds the Android app and signs it with a key of your own, on a YubiKey or in a file.
+[docs/android-signing-key.md](./docs/android-signing-key.md) says how to make that key. It needs an Android SDK with
+build-tools, and a JDK. Then connect the phone, with USB debugging turned on, and run
+`adb -s <serial number> install -r <directory>/passkmp_*.apk`. `adb devices` shows the number. The first start asks for
+the same as on the computer. To have it fill in logins, use the switch in its settings, and choose another autofill
+service in the settings of Chrome.
+
+An update must be signed with the same key. Uninstalling the app deletes its copy of the store, and with it all changes
+that weren't pushed. The APK is for your own phones, too: [docs/dependencies-android.md](./docs/dependencies-android.md)
+says what it contains.
+
 ### macOS and Windows
 
 None of this has ever run there.
@@ -116,7 +141,9 @@ The project is built with the [Kotlin Toolchain](https://kotlin-toolchain.org/la
 
 - [/desktopApp](./desktopApp) contains the desktop (JVM) application.
 - [/quick](./quick) contains the `passkmp` command for Linux, which opens the desktop app's windows without a delay.
-- [/androidApp](./androidApp) contains the Android application.
+- [/androidApp](./androidApp) contains the Android application, and [/phone](./phone) what it does.
+- [/androidTestApp](./androidTestApp) is the same with a simulated YubiKey, and with the tests that run on a phone.
+  [/phoneServer](./phoneServer) is the git server for it.
 - [/ui](./ui) holds the Compose UI that the applications share. [src](./ui/src) is for common code; a sibling
   `src@<platform>` folder (for example `src@android`) holds code compiled only for the platform named in the folder.
 - [/app](./app) holds what the applications do, without any UI.
@@ -127,14 +154,12 @@ The `kotlin` (macOS/Linux) and `kotlin.bat` (Windows) scripts in the project roo
 the Kotlin Toolchain: they download the pinned toolchain version on first use, so no separate installation is required.
 Build the whole project with `./kotlin build`.
 
-The version of the packages is in [packaging/version](./packaging/version).
+The version of the packages is in [packaging/version](./packaging/version). The Android apps have it in their
+`module.yaml` too, and `scripts/check-manifests.py` checks that it is the same.
 
 ### Running
 
-Run each module from the command line:
-
-- Android app: `./kotlin run -m androidApp`
-- Desktop app: `./kotlin run -m desktopApp`
+The desktop app runs with `./kotlin run -m desktopApp`.
 
 Started again, the desktop app asks the one that runs to open its window, or the popup with
 `./kotlin run -m desktopApp -- --quick`. With `-- --background`, it opens nothing.
@@ -144,5 +169,7 @@ Set `PASSKMP_HOME` to a directory of its own when you try something out, so that
 ### Testing
 
 Run the project's tests with `./kotlin test`, or `./kotlin test -m <module>` for a single module. [AGENTS.md](./AGENTS.md)
-says how to run those that need a private display. What takes a person with a YubiKey is in
-[docs/manual-test-desktop.md](./docs/manual-test-desktop.md).
+says how to run those that need a private display. `scripts/android-selftest.sh` tests the Android app on a virtual phone
+that it starts and ends, and needs an SDK with an emulator in `ANDROID_SDK_ROOT`. What takes a person with a YubiKey is in
+[docs/manual-test-desktop.md](./docs/manual-test-desktop.md) and
+[docs/manual-test-android.md](./docs/manual-test-android.md).

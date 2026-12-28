@@ -7,6 +7,16 @@ Comment:
  The sources of the libraries are on Maven Central and in Google's Maven repository, under the names and versions of
  the jars. The sources of Java are at https://github.com/adoptium/jdk25u, under the version that
  /usr/lib/passkmp/lib/runtime/release names.
+ .
+ The Android app isn't in this package. It contains most of these libraries too, but not Java, Skiko, logback and
+ dbus-java. What only the Android app has is:
+ .
+  * yubikit-android, by Yubico: Apache-2.0
+  * androidx.autofill, and other parts of androidx, by The Android Open Source Project: Apache-2.0
+  * the Public Suffix List, by Mozilla and contributors: MPL-2.0, whose text is at https://mozilla.org/MPL/2.0/. The
+    list is at https://publicsuffix.org/list/.
+ .
+ docs/dependencies-android.md in the source has all of it, and what the app must carry before it is passed on.
 
 Files: usr/lib/passkmp/*
 Copyright: 1993-2026 Oracle and/or its affiliates, and others

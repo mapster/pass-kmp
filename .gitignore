@@ -7,3 +7,7 @@
 **/xcshareddata/WorkspaceSettings.xcsettings
 xcuserdata
 /.mcp.json
+# Keys that sign the Android app. None belongs here, see docs/android-signing-key.md.
+*.keystore
+*.jks
+keystore.properties

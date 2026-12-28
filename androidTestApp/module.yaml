@@ -6,12 +6,16 @@ dependencies:
   - //cardsim
   - //git # for another clone, of what was pushed
   - $libs.yubikit.android # with slf4j, which a self-test asks where it logs
+  - $libs.bouncycastle.pgp # what a test key is
 
 settings:
   android:
     applicationId: no.rosbach.pass.test
     namespace: no.rosbach.pass.test
     minSdk: 33 # as androidApp
+    # As in packaging/version, 0.4.0 is 400. Android only updates to a code that isn't lower.
+    versionCode: 400
+    versionName: 0.4.0
     resourcePackaging:
       # As androidApp.
       excludes:

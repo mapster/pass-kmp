@@ -4,7 +4,7 @@
 The toolchain doesn't merge the manifest or resources of a library, so both apps have their own copies. They may only
 differ in what is listed below. Nothing may be exported but the launcher activity and the autofill service. And
 androidApp must never get `cardsim` or `gitsim`, the simulated card and git server. Both must ask Android about the
-browsers that `Browsers.kt` trusts, or they couldn't be told from others.
+browsers that `Browsers.kt` trusts, or they couldn't be told from others. Both have the version in packaging/version.
 
 With --apk, it also looks into a release build of androidApp, where the libraries have added theirs. That needs --aapt2.
 """
@@ -170,6 +170,19 @@ def check_dependencies():
                     problems.append(f"androidApp must not depend on {match[1]}, which {module} does")
 
 
+def check_versions():
+    """That both apps have the version in packaging/version, as the toolchain can't read it from there."""
+    version = (ROOT / "packaging/version").read_text().strip()
+    major, minor, patch = map(int, version.split("."))
+    if minor > 99 or patch > 99:
+        problems.append(f"packaging/version: {version} has no versionCode, as that has two digits for each part")
+    wanted = {"versionName": version, "versionCode": str(major * 10000 + minor * 100 + patch)}
+    for app in APPS:
+        found = dict(re.findall(r"^    (version\w+): (\S+)", (ROOT / app / "module.yaml").read_text(), re.MULTILINE))
+        if found != wanted:
+            problems.append(f"{app}/module.yaml: it must have {wanted} for packaging/version, and has {found}")
+
+
 def classes_in(dex):
     """The descriptors of the classes that are in a dex file, without those that are only named there."""
     def numbers(offset, count=1):
@@ -249,6 +262,7 @@ def main():
     check_browsers()
     check_files()
     check_dependencies()
+    check_versions()
     if options.apk:
         check_apk(options.apk, options.aapt2)
     for problem in problems:

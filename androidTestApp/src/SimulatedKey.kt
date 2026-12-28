@@ -33,7 +33,10 @@ class SimulatedKey(private val file: File) {
     /** What the app looks for cards with. */
     val connector = ManualTap()
 
-    private val card by lazy { SoftwareOpenPgpCard(TestKey.loadSecret(file.readBytes())) }
+    /** That of the card, for a self-test that needs another. It counts until the key is first held to the phone. */
+    var pin = TestPhone.PIN
+
+    private val card by lazy { SoftwareOpenPgpCard(TestKey.loadSecret(file.readBytes()), pin) }
 
     private val mutableIsHeld = MutableStateFlow(false)
     val isHeld: StateFlow<Boolean> = mutableIsHeld.asStateFlow()

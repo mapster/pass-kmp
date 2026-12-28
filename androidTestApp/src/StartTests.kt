@@ -31,11 +31,11 @@ fun TestPhone.cloneUntilPin(url: String = storeUrl) {
 }
 
 /** From the first start until the entries show. The app has the PIN then, and remembers it. */
-fun TestPhone.setUp() {
+fun TestPhone.setUp(pin: String = TestPhone.PIN) {
     setUpUntilAddress()
     cloneUntilPin()
     screen.screenshot("setup-pin")
-    typePin()
+    typePin(pin)
     finishSetUp()
 }
 

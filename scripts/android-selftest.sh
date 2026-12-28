@@ -63,7 +63,7 @@ if [[ -z "${SELFTEST_DIR:-}" ]]; then
         ./kotlin build -m androidTestApp -m phoneServer
         cp "$(apks androidTestApp)" "$SELFTEST_DIR/app.apk"
     else
-        tools="$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 2> /dev/null | sort -V | tail -n 1)" ||
+        tools="$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d 2> /dev/null | sort -V | tail -n 1)" ||
             true
         [[ -x "$tools/apksigner" && -x "$tools/aapt2" ]] ||
             fail "The Android SDK in $ANDROID_SDK_ROOT has no build-tools"

@@ -25,19 +25,19 @@ private const val TYPED = "typed-by-hand-7413"
 private const val CHANGE_FIELDS = "<input name=currentPassword type=password placeholder='Old password'><br>" +
     "<input name=newPassword type=password placeholder='New one'><br>" +
     "<input name=confirmNewPassword type=password placeholder='Again'>"
-private const val SIGN_UP_FIELDS = "$USER_FIELD<br>" +
+internal const val SIGN_UP_FIELDS = "$USER_FIELD<br>" +
     "<input name=p1 type=password autocomplete=new-password placeholder='New one'><br>" +
     "<input name=p2 type=password autocomplete=new-password placeholder='Again'>"
 
 private val WELCOME = "welcome" to page("<p>Welcome</p>")
 
-private fun form(fields: String) = page("<form action=welcome>$fields<br><button>Send</button></form>")
+internal fun form(fields: String) = page("<form action=welcome>$fields<br><button>Send</button></form>")
 
 /** Each time another one, as the server keeps them. */
-private fun newName() = "client-b/new-${SystemClock.elapsedRealtime()}"
+internal fun newName() = "client-b/new-${SystemClock.elapsedRealtime()}"
 
 /** The password in the sheet, as the app has it. */
-private fun TestPhone.draftPassword(): String {
+internal fun TestPhone.draftPassword(): String {
     waitUntil("there is a draft") { application.phone.newLogins.latest != null }
     return checkNotNull(application.phone.newLogins.latest).editor.password().concatToString()
         .also { check(it.length > 10) { "That is no password" } }
@@ -65,31 +65,39 @@ private fun TestPhone.checkNotAskedToSave() {
     }
 }
 
-private val TestPhone.unpushed: Int? get() = application.phone.main.value?.syncState?.value?.unpushed
+internal val TestPhone.unpushed: Int? get() = application.phone.main.value?.syncState?.value?.unpushed
 
-private fun entryFile(store: File, name: String) = store.resolve("$name.gpg")
+internal fun entryFile(store: File, name: String) = store.resolve("$name.gpg")
 
-/** Clones the store as another device does, and checks that [name] is there as it is in the app. */
-private fun TestPhone.checkInAnotherClone(name: String) {
+/** Clones the store as another device does, whose key is the same. It has the PIN from the app. */
+internal fun TestPhone.anotherClone(directory: String): GitStoreRepository {
     val paths = AppPaths(application.noBackupFilesDir.toPath().resolve("passkmp"))
     val session = application.phone.app.card.session
-    val clone = application.cacheDir.resolve("another-clone")
     move(SimulatedKey.Move.HOLD)
-    runBlocking {
+    val clone = runBlocking {
         val identity = CardSshIdentity.read(session).throwIfError()
         val credentials = object : GitCredentialProvider {
             override fun sshSigners(remote: RemoteUrl) = listOf(CardSshSigner(session, identity)).ok()
         }
         val access = GitAccess(credentials, KnownHosts(paths.knownHosts))
         val remote = RemoteUrl.parse(storeUrl).throwIfError()
-        GitStoreRepository.clone(remote, clone.toPath(), CommitIdentity("test", "test@example.invalid"), access)
-            .throwIfError().close()
+        val target = application.cacheDir.resolve(directory).toPath()
+        GitStoreRepository.clone(remote, target, CommitIdentity("test", "test@example.invalid"), access).throwIfError()
     }
     move(SimulatedKey.Move.TAKE_AWAY)
-    val pushed = entryFile(clone, name)
-    check(pushed.isFile) { "The server doesn't have $name" }
-    check(pushed.readBytes().contentEquals(entryFile(paths.store.toFile(), name).readBytes())) { "It is another" }
+    return clone
 }
+
+/** Checks that [name] is on the server as it is in the app. */
+internal fun TestPhone.checkInAnotherClone(name: String, directory: String = "another-clone") {
+    val pushed = anotherClone(directory).use { entryFile(it.directory.toFile(), name) }
+    check(pushed.isFile) { "The server doesn't have $name" }
+    check(pushed.readBytes().contentEquals(entryFile(storeDirectory, name).readBytes())) { "It is another" }
+}
+
+/** Where the app has its copy of the store. */
+internal val TestPhone.storeDirectory: File
+    get() = AppPaths(application.noBackupFilesDir.toPath().resolve("passkmp")).store.toFile()
 
 fun TestPhone.`a new account gets a password that is saved and pushed with the next tap`() {
     setUpToFill()

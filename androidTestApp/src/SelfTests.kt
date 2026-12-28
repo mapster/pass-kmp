@@ -58,6 +58,7 @@ val selfTests: List<SelfTestFunction> = listOf(
     SelfTestFunction(TestPhone::`a typed login on two pages has the user name of the first`),
     SelfTestFunction(TestPhone::`the notification leads back to an unsaved login`),
     SelfTestFunction(TestPhone::`nothing of either is in a file or the log or dumpsys activity`),
+    SelfTestFunction(TestPhone::`from the setup to daily use and no secret is left anywhere`),
     SelfTestFunction(TestPhone::`a failure is logged without its message`),
     SelfTestFunction(TestPhone::`what libraries log goes nowhere`),
     SelfTestFunction(TestPhone::`Quit ends the app with the PIN and what was copied`, isOutside = true),

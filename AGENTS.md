@@ -37,6 +37,13 @@ locks the card if that has accepted a PIN from it.
 unpack it with `dpkg-deb -x`. `package-macos.sh`, `package-windows.ps1`, and all code for macOS and Windows, have never
 run.
 
+`scripts/build-apk.sh <directory>` builds and signs the release of `androidApp`. Try it only with a throwaway key in a
+temp directory, as `PASSKMP_SIGN=<file>`, or with `PASSKMP_SIGN=piv` and `PASSKMP_PKCS11` set to SoftHSM's library. Never
+let it load `libykcs11`, which is its default, as the owner's YubiKey may be plugged in. Never run `ykman`.
+
+A new version goes in `packaging/version` and in the `module.yaml` of both Android apps. `scripts/check-manifests.py`
+says what is missing.
+
 `scripts/install-local.sh` installs to `~/.local` when it gets no argument. Always give it a temp directory. An app
 installed by it takes the option above from the environment, as
 `JAVA_TOOL_OPTIONS=-Dsun.security.smartcardio.library=/nonexistent`.
@@ -77,7 +84,8 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
   with `scripts/ui-session.sh ./kotlin test -p jvm -m <module> --include-tag sway`, which sets it. All of those in
   `desktopApp` need `UI_SESSION_TIMEOUT=240`. `DesktopEndToEndTest` is the whole app, from setup to quitting.
 - In those, `xdotool` types only ASCII reliably. After closing a window, wait until it is gone before asking for it again.
-- What needs a real YubiKey, or a person, is in `docs/manual-test-desktop.md`. The owner does it, never an agent.
+- What needs a real YubiKey, or a person, is in `docs/manual-test-desktop.md`, `docs/manual-test-android.md` and
+  `docs/android-signing-key.md`. The owner does it, never an agent. When a text of a screen changes, look for it there.
 - Never use a real key or store in tests, fixtures or docs. Use test keys with
   `uid "pass-kmp test <test@example.invalid>"` and example entry names (`personal/example.com`).
 

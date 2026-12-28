@@ -9,6 +9,9 @@ settings:
     applicationId: no.rosbach.pass
     namespace: no.rosbach.pass
     minSdk: 33 # JGit calls InputStream.transferTo and readAllBytes
+    # As in packaging/version, 0.4.0 is 400. Android only updates to a code that isn't lower.
+    versionCode: 400
+    versionName: 0.4.0
     resourcePackaging:
       # The Bouncy Castle and MINA jars repeat these, which packaging rejects as duplicates.
       excludes:
