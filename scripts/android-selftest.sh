@@ -7,8 +7,8 @@
 #
 # A name may be a part of one, such as "autofill". Ends with 0 when all pass, and with 1 when one fails, after showing
 # why, and what the app logged. When the session fails or takes too long, it ends as android-session.sh does, with 125
-# or 124, and after a signal with 128 and its number. ANDROID_SESSION_TIMEOUT is the limit for all of them, here 1200
-# by default, as one alone takes more than 5 minutes. See android-session.sh, which says what else is needed.
+# or 124, and after a signal with 128 and its number. ANDROID_SESSION_TIMEOUT is the limit for all of them, here 2400
+# by default, as a full run takes nearly half an hour. See android-session.sh, which says what else is needed.
 #
 # SELFTEST_VARIANT=release      tests the release build, signed with a key that is made for it and deleted. It also
 #                               builds the release of androidApp, and checks what is in it. Needs build-tools in the
@@ -79,7 +79,7 @@ if [[ -z "${SELFTEST_DIR:-}" ]]; then
         rm "$SELFTEST_DIR/key"
     fi
     session=(scripts/android-session.sh)
-    export ANDROID_SESSION_TIMEOUT="${ANDROID_SESSION_TIMEOUT:-1200}"
+    export ANDROID_SESSION_TIMEOUT="${ANDROID_SESSION_TIMEOUT:-2400}"
     # In a session that is there already, such as for several runs, that phone does.
     [[ "${PASSKMP_ANDROID_SESSION:-}" != 1 ]] || session=()
     # In the background, as bash would only see a signal after it.
