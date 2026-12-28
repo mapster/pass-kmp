@@ -33,10 +33,11 @@ export PATH="$HOME/Android/Sdk/platform-tools:$PATH"
 adb devices -l
 ```
 
-It lists the devices, each with its serial number first and `model:` further on. Then set the number of your phone:
+It lists the devices, each with its serial number first and `model:` further on. Then set the serial
+number of the line with your phone, not one that begins with `emulator-`:
 
 ```sh
-PHONE=0000000000   # the serial number of the line with your phone, not one that begins with emulator-
+PHONE=0000000000
 adb -s "${PHONE:?}" shell getprop ro.product.model
 ```
 
@@ -204,8 +205,8 @@ Nobody has tried this. The names in Chrome are from
   both are then in the form.
 - [ ] Send it. The site refuses that password. On the page that says so, tap **New password…** again. The sheet now has a
   choice for the old password, with **The one from before** chosen, and says why. **Update and fill**, with the key. Send
-  it: this time it says "Welcome". The address of that page begins with `old=` and the password from `signup.html`, and not
-  with the one that was refused.
+  it: this time it says "Welcome". Look at what comes after `old=` in the address of that page. It is the
+  same as in the address of the page that refused, so the one from before was sent, and not the one that was refused.
   - *If there is no choice:* more than 10 minutes have passed, or you have left the main window of the app since, swiped
     its notification away, or used **Forget PIN**. Each of these wipes the password from before.
 - [ ] `login.html`: type a user name and a password by hand, and send it. Android asks whether to save it. Say yes: the app
@@ -457,11 +458,11 @@ computer with `pass` can:
   pass git log --oneline -- test/phone.gpg
   ```
 
-- [ ] Take the number at the beginning of the line **below** the change that you want to go back from, and look at what the
-  entry was then. It needs the YubiKey.
+- [ ] Take the number at the beginning of the line **below** the change that you want to go back from, put it in place of
+  the zeros, and look at what the entry was then. It needs the YubiKey.
 
   ```sh
-  COMMIT=0000000   # that number
+  COMMIT=0000000
   pass git show "${COMMIT:?}:test/phone.gpg" | gpg -d
   ```
 
@@ -518,10 +519,10 @@ after 2 minutes.
 ## The log
 
 It has no passwords, logins or PINs of the app, and only what the app itself logged. Read it before you pass it on, all the
-same: it can have the names of entries.
+same: it can have the names of entries. For the test app, the first line is `APP=no.rosbach.pass.test`.
 
 ```sh
-APP=no.rosbach.pass   # or no.rosbach.pass.test
+APP=no.rosbach.pass
 adb -s "${PHONE:?}" logcat -d --uid="$(adb -s "${PHONE:?}" shell cmd package list packages -U "$APP" |
     sed -n "s/^package:$APP uid://p" | tr -d '\r')" > ~/passkmp-log.txt
 ```

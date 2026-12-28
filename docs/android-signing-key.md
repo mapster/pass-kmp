@@ -49,10 +49,11 @@ the YubiKey that the part is for**:
 ykman list
 ```
 
-It prints one line, with the serial number at the end. It is also printed on most YubiKeys. Compare it, and then:
+It prints one line, with the serial number at the end. It is also printed on most YubiKeys. Compare it, and then
+set it, with your number in place of this one:
 
 ```sh
-KEY=12345678   # your number here
+KEY=12345678
 ```
 
 The commands say `"${KEY:?}"`, so that they stop when you have forgotten this.
