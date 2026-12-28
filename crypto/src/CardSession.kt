@@ -143,13 +143,11 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
         mutex.withLock { withContext(Dispatchers.IO) { openAndRun(block) }.outcome }
 
     /**
-     * As the other one, but with [awaitTap] the user is asked for the card, if there is a tap, and asked again when it
-     * is lost. That is for when they are waiting for this. After [stopWaiting] the result is [PinEntryCancelled].
+     * As [withCard], but the user is asked for the card, if there is a tap, and asked again when it is lost. That is
+     * for when they are waiting for this. After [stopWaiting] the result is [PinEntryCancelled].
      */
-    suspend fun <R> withCard(
-        awaitTap: Boolean,
-        block: (OpenPgpCard, CardInfo) -> R,
-    ): Outcome<R, AwaitCardError> = mutex.withLock { openUntilDone(connector.tap.takeIf { awaitTap }, block) }
+    suspend fun <R> withBroughtCard(block: (OpenPgpCard, CardInfo) -> R): Outcome<R, AwaitCardError> =
+        mutex.withLock { openUntilDone(connector.tap, block) }
 
     private suspend fun <R> openUntilDone(
         tap: CardTap?,
@@ -168,6 +166,7 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
             }
         } finally {
             mutableWanted.value = null
+            tap?.over()
         }
     }
 
@@ -203,6 +202,7 @@ class CardSession(private val connector: CardConnector, private val pinProvider:
             }
         } finally {
             mutableWanted.value = null
+            tap?.over()
         }
     }
 

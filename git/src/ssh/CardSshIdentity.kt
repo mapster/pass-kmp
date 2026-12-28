@@ -50,7 +50,7 @@ data class CardSshIdentity(val fingerprint: Fingerprint, val publicKey: SshPubli
 
         /** As [read], but asks the user for the card if they bring it, see [CardSession.withCard]. */
         suspend fun readWhenBrought(session: CardSession): Outcome<CardSshIdentity, ChooseCardError> =
-            session.withCard(awaitTap = true, ::readFrom).ifError { return it.err() }
+            session.withBroughtCard(::readFrom).ifError { return it.err() }
 
         private fun readFrom(card: OpenPgpCard, info: CardInfo): Outcome<CardSshIdentity, SshIdentityError> {
             val fingerprint = info.authenticationFingerprint ?: return NoAuthenticationKey.err()

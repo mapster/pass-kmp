@@ -43,6 +43,12 @@ interface CardTap {
     suspend fun await()
 
     /**
+     * That what [await] was called for is over, with or without a card: also when nobody wanted it any more after that
+     * had returned, so that it was never opened. Before anything else asks for a card.
+     */
+    fun over() {}
+
+    /**
      * What is wrong with a card that is there, but that [await] doesn't return for. The user is told that while they
      * are waited for. Null when nothing is, as always where that can't be known.
      */

@@ -71,7 +71,7 @@ class CardAccess(
     private val mutableUse = MutableStateFlow<CardUse?>(null)
 
     private val observed = ObservedCardConnector(
-        connector, clock, onTap = ::beforeTap, onNoCard = { mutableUse.value = null },
+        connector, clock, onTap = ::beforeTap, onOver = { mutableUse.value = null },
         onClosed = {
             mutableUse.value = null
             checkPin()

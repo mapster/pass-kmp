@@ -11,9 +11,13 @@ import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.throwIfError
+import no.rosbach.pass.crypto.CardSession
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.crypto.card.CardTransport
 import no.rosbach.pass.crypto.card.ResponseApdu
+import no.rosbach.pass.crypto.pin.Pin
+import no.rosbach.pass.crypto.pin.PinProvider
+import no.rosbach.pass.crypto.pin.PinRequest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -80,17 +84,29 @@ class ObservedCardConnectorTest {
         assertNull(connector.busySince.value)
     }
 
-    @Test
-    fun `it tells when a wait leads to no connection`() = runBlocking {
-        var missing = 0
-        val phone = ManualTap()
-        val connector = ObservedCardConnector(phone, clock, onNoCard = { missing++ })
-        val waiting = launch(start = CoroutineStart.UNDISPATCHED) { checkNotNull(connector.tap).await() }
-        assertEquals(0, missing)
-        waiting.cancelAndJoin()
-        assertEquals(1, missing)
+    private val nobody = object : PinProvider {
+        override suspend fun requestPin(request: PinRequest): Pin? = null
+    }
 
-        assertIs<Outcome.Err<*>>(connector.open())
-        assertEquals(2, missing)
+    @Test
+    fun `it tells when what a card was waited for is over, however that ends`() = runBlocking {
+        var over = 0
+        val phone = ManualTap()
+        val connector = ObservedCardConnector(phone, clock, onOver = { over++ })
+        val session = CardSession(connector, nobody)
+        val waiting = launch(start = CoroutineStart.UNDISPATCHED) {
+            val _ = session.withBroughtCard { _, _ -> }
+        }
+        assertEquals(0, over)
+        waiting.cancelAndJoin()
+        assertEquals(1, over)
+
+        val broken = object : CardConnector by phone {
+            override fun open() = CardUnavailable(CardUnavailableReason.NO_SERVICE).err()
+        }
+        phone.holdSomethingElse()
+        val failing = CardSession(ObservedCardConnector(broken, clock, onOver = { over++ }), nobody)
+        assertIs<Outcome.Err<*>>(failing.withBroughtCard { _, _ -> })
+        assertEquals(2, over)
     }
 }

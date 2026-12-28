@@ -533,11 +533,11 @@ class CardSessionTapTest {
     }
 
     @Test
-    fun `withCard only waits for a tap when it is told to`() = runBlocking {
+    fun `only withBroughtCard waits for a tap`() = runBlocking {
         assertEquals(CardUnavailable(NO_CARD).err(), session.withCard { _, info -> info.serial })
         assertEquals(0, phone.awaits)
 
-        val read = async { session.withCard(awaitTap = true) { card, info -> card.info().map { info.serial } } }
+        val read = async { session.withBroughtCard { card, info -> card.info().map { info.serial } } }
         untilWanted()
         var commands = 0
         removeAt { ++commands == 3 }
@@ -548,14 +548,14 @@ class CardSessionTapTest {
         assertEquals(0, requests.size)
 
         phone.remove()
-        val stopped = async { session.withCard(awaitTap = true) { _, info -> info.serial } }
+        val stopped = async { session.withBroughtCard { _, info -> info.serial } }
         untilWanted()
         session.stopWaiting()
         assertEquals(PinEntryCancelled.err(), stopped.await())
 
         phone.hold(card)
         removeAt { true }
-        val lost = async { session.withCard(awaitTap = true) { _, info -> info.serial } }
+        val lost = async { session.withBroughtCard { _, info -> info.serial } }
         untilWanted(REMOVED)
         session.stopWaiting()
         assertEquals(PinEntryCancelled.err(), lost.await())

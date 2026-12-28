@@ -221,7 +221,7 @@ class MainTapTest {
     fun `what can't be stopped has no Cancel, and back does nothing`() = test {
         click("Settings")
         // Nobody knows who wants it.
-        val using = fixture.scope.launch { val _ = fixture.card.session.withCard(awaitTap = true) { _, _ -> } }
+        val using = fixture.scope.launch { val _ = fixture.card.session.withBroughtCard { _, _ -> } }
         awaitText(HOLD)
         holdAndRead()
         onNodeWithText("Cancel").assertDoesNotExist()

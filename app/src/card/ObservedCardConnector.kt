@@ -1,6 +1,5 @@
 package no.rosbach.pass.app.card
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,14 +18,14 @@ import kotlin.time.Instant
 /**
  * Opens cards with [delegate] and tells when one is in use. Connections must come one at a time, as they do from a
  * `CardSession`. [onClosed] is called after each connection is closed, on the thread that closed it. [onTap] is called
- * before each wait for a tap, in the coroutine that waits. When that didn't lead to a connection, as the wait was
- * cancelled or there was no card after all, [onNoCard] is called.
+ * before each wait for a tap, in the coroutine that waits. [onOver] is called when what it was for is over, however
+ * that ended, also when there never was a connection.
  */
 class ObservedCardConnector(
     private val delegate: CardConnector,
     private val clock: Clock,
     private val onTap: suspend () -> Unit = {},
-    private val onNoCard: () -> Unit = {},
+    private val onOver: () -> Unit = {},
     private val onClosed: () -> Unit = {},
 ) : CardConnector {
     private val since = MutableStateFlow<Instant?>(null)
@@ -40,12 +39,12 @@ class ObservedCardConnector(
             return object : CardTap {
                 override suspend fun await() {
                     onTap()
-                    try {
-                        tap.await()
-                    } catch (e: CancellationException) {
-                        onNoCard()
-                        throw e
-                    }
+                    tap.await()
+                }
+
+                override fun over() {
+                    tap.over()
+                    onOver()
                 }
 
                 override val trouble get() = tap.trouble
@@ -53,10 +52,7 @@ class ObservedCardConnector(
         }
 
     override fun open(): Outcome<CardTransport, CardUnavailable> {
-        val transport = delegate.open().ifError {
-            onNoCard()
-            return it.err()
-        }
+        val transport = delegate.open().ifError { return it.err() }
         since.value = clock.now()
         return ObservedTransport(transport).ok()
     }

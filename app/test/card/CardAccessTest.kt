@@ -1,6 +1,7 @@
 package no.rosbach.pass.app.card
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -10,6 +11,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -28,6 +30,8 @@ import no.rosbach.pass.core.errors.PinEntryCancelled
 import no.rosbach.pass.core.errors.WrongPin
 import no.rosbach.pass.core.map
 import no.rosbach.pass.core.ok
+import no.rosbach.pass.crypto.card.CardConnector
+import no.rosbach.pass.crypto.card.CardTap
 import no.rosbach.pass.crypto.card.CardTransport
 import no.rosbach.pass.crypto.card.ResponseApdu
 import no.rosbach.pass.crypto.pin.Pin
@@ -579,6 +583,39 @@ class CardAccessTest {
 
         assertEquals(CardUnavailable(CardUnavailableReason.REMOVED).err(), use().await())
         assertNull(access.busySince.value)
+    }
+
+    @Test
+    fun `nothing is left to stop when a use is cancelled between the key and its opening`() = runBlocking {
+        lateinit var use: Job
+        var stops = 0
+        val slot = object : CardConnector {
+            override val tap = object : CardTap {
+                // The key is found, and at that moment the user goes to something else.
+                override suspend fun await() = use.cancel()
+            }
+
+            override fun open() = error("It isn't wanted any more")
+        }
+        val access = CardAccess(slot, settings, scope, clock)
+        use = launch(Dispatchers.Default + access.begin { stops++ }, CoroutineStart.LAZY) {
+            val _ = access.session.withBroughtCard { _, _ -> }
+        }
+        use.join()
+        assertTrue(use.isCancelled)
+        assertNull(access.use.value)
+        assertFalse(access.stopUse())
+        assertEquals(0, stops)
+
+        // The same with a PIN.
+        use = launch(Dispatchers.Default + access.begin { stops++ }, CoroutineStart.LAZY) {
+            val _ = access.session.withUnlockedCard(emptySet(), PinPurpose.DECRYPT) { _, _ -> }
+        }
+        use.start()
+        waitUntil { access.prompt.value != null }
+        assertNotNull(access.prompt.value).submit(Pin("123456".toCharArray()))
+        use.join()
+        assertNull(access.use.value)
     }
 
     @Test
