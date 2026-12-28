@@ -127,8 +127,8 @@ fun TestPhone.`a new account gets a password that is saved and pushed with the n
     checkInAnotherClone(name)
 }
 
-fun TestPhone.`a changed password replaces the old one with one tap`() {
-    setUpToFill()
+/** Makes an entry with the password `made-here`, and fills it in once, so that it is remembered. Returns its name. */
+private fun TestPhone.makeEntryOfForm(): String {
     val name = newName()
     openApp()
     screen.tap("New entry")
@@ -147,6 +147,12 @@ fun TestPhone.`a changed password replaces the old one with one tap`() {
         agree()
         tapKey("The page has nothing and made-here")
     }
+    return name
+}
+
+fun TestPhone.`a changed password replaces the old one with one tap`() {
+    setUpToFill()
+    val name = makeEntryOfForm()
     withPages("change" to form(CHANGE_FIELDS), WELCOME) {
         takeSuggestion("New one", NEW_PASSWORD)
         screen.waitFor(name)
@@ -160,6 +166,38 @@ fun TestPhone.`a changed password replaces the old one with one tap`() {
         checkNotAskedToSave()
     }
 }
+
+/** The site takes the second password, but still wants the old one from before the first. */
+fun TestPhone.`after a site refused a new password the old one is still there for another try`() {
+    setUpToFill()
+    val name = makeEntryOfForm()
+    val again = page("<p>Too long</p><form action=refused>$CHANGE_FIELDS<br><button>Send</button></form>")
+    withPages("change" to again, "refused" to again) {
+        fun change(choice: String?, old: String): String {
+            takeSuggestion("New one", NEW_PASSWORD)
+            screen.waitFor(name)
+            if (choice == null) check(BEFORE !in screen.texts()) { "There is nothing to choose yet" }
+            else screen.scrollTo(BEFORE)
+            screen.screenshot("change-password-again")
+            if (choice == NOW) screen.tap(NOW)
+            val password = draftPassword()
+            screen.scrollTo("Update and fill")
+            screen.tap("Update and fill")
+            tapKey("The page has $old and $password and $password")
+            screen.hideKeyboard()
+            screen.tap("Send")
+            screen.waitFor("The page has nothing and nothing and nothing")
+            return password
+        }
+        val _ = change(choice = null, old = "made-here")
+        val second = change(BEFORE, old = "made-here")
+        // The user knows that the site took that.
+        val _ = change(NOW, old = second)
+    }
+}
+
+private const val BEFORE = "The one from before"
+private const val NOW = "The one that the entry has now"
 
 fun TestPhone.`a typed login is saved after the question of Android`() {
     setUpToFill()

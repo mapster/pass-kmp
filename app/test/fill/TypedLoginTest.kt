@@ -119,6 +119,14 @@ class TypedLoginTest {
     }
 
     @Test
+    fun `it is told whether it was typed to log in`() {
+        fun isLogin(page: FillWish<*>) = assertNotNull(typedLogin(listOf(page)) { _, _ -> false }).isLogin
+        assertTrue(isLogin(page(FormKind.LOGIN, "alice", "pw")))
+        assertFalse(isLogin(page(FormKind.NEW_PASSWORD, new = "pw")))
+        assertFalse(isLogin(page(FormKind.CHANGE_PASSWORD, "alice", "old", "new")))
+    }
+
+    @Test
     fun `the user name of an earlier page counts when that is of the same site and app`() {
         val password = page(FormKind.LOGIN, password = "pw", target = site.copy(host = "login.example.com"))
         fun username(target: FillTarget) =

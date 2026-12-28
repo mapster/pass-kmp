@@ -2,12 +2,17 @@ package no.rosbach.pass.ui.fill
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,20 +23,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import no.rosbach.pass.app.edit.EditorState
 import no.rosbach.pass.app.fill.NewLogin
 import no.rosbach.pass.app.fill.NewLoginState
+import no.rosbach.pass.app.fill.OldPassword
 import no.rosbach.pass.app.fill.SaveProblem
 import no.rosbach.pass.app.quick.QuickPhase
+import no.rosbach.pass.app.text.OLD_PASSWORD_GONE
 import no.rosbach.pass.app.text.OLD_PASSWORD_NOTE
+import no.rosbach.pass.app.text.OLD_PASSWORD_REASON
 import no.rosbach.pass.app.text.SENDING_CHANGES
 import no.rosbach.pass.app.text.forDisplay
 import no.rosbach.pass.app.text.insecureNote
+import no.rosbach.pass.app.text.label
 import no.rosbach.pass.app.text.message
 import no.rosbach.pass.app.text.newLoginTitle
 import no.rosbach.pass.app.text.question
@@ -48,6 +59,7 @@ import no.rosbach.pass.ui.components.PinKeyboard
 import no.rosbach.pass.ui.components.PinOverlay
 import no.rosbach.pass.ui.components.PinSubject
 import no.rosbach.pass.ui.components.PlainText
+import no.rosbach.pass.ui.components.fingerHeight
 import no.rosbach.pass.ui.components.workingText
 import no.rosbach.pass.ui.edit.DraftFields
 import no.rosbach.pass.ui.edit.LineField
@@ -182,11 +194,37 @@ private class Sheet(
         Password(fields)
         if (isFilling) model.target.insecureNote()?.let { ErrorText(it) }
         if (isFilling && hasUsernameField) NoteText("The user name is filled in too, in place of what is there.")
-        if (isFilling && hasOldPasswordField && updates != null) NoteText(OLD_PASSWORD_NOTE)
+        if (isFilling && hasOldPasswordField && updates != null) {
+            val old = state.old
+            if (old == null) NoteText(OLD_PASSWORD_NOTE) else OldPasswords(old)
+        }
         NoteText(savedForNote(model.target, appName, model.isRemembered))
         Problem()
         Answers(fields, onCancel)
         if (updates == null && model.existing.isNotEmpty()) Existing()
+    }
+
+    /** The user has to know which one the site takes. */
+    @Composable
+    private fun OldPasswords(chosen: OldPassword) = Column(Modifier.selectableGroup()) {
+        PlainText("The old password is filled in too:")
+        for (old in OldPassword.entries) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fingerHeight()
+                    .selectable(old == chosen, enabled = !state.isBusy, role = Role.RadioButton) {
+                        guard.rest()
+                        model.chooseOld(old)
+                    },
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(old == chosen, onClick = null, enabled = !state.isBusy)
+                Text(old.label, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        NoteText(OLD_PASSWORD_REASON)
     }
 
     @Composable
@@ -215,6 +253,10 @@ private class Sheet(
         is SaveProblem.NotSaved -> ErrorText(problem.error.message())
         is SaveProblem.NotOpened -> ErrorText(problem.error.message())
         is SaveProblem.OtherUser -> ErrorText(problem.text())
+        is SaveProblem.Unsure -> PlainText(
+            problem.question.text(appName), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        SaveProblem.OldPasswordGone -> ErrorText(OLD_PASSWORD_GONE)
     }
 
     @Composable
@@ -230,6 +272,12 @@ private class Sheet(
         }
         Buttons {
             when {
+                state.problem is SaveProblem.Unsure -> {
+                    Button({ guard.rest(); fields.push(); model.confirmGuess() }, enabled = canUpdate) {
+                        Text(if (isFilling) "Fill in" else "Update anyway")
+                    }
+                    SaveAsAnother()
+                }
                 state.problem is SaveProblem.OtherUser -> {
                     OutlinedButton({ guard.rest(); fields.push(); model.updateAnyway() }, enabled = canUpdate) {
                         Text("Update anyway")

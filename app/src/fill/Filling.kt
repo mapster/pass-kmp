@@ -15,6 +15,7 @@ import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.site.AppId
 import no.rosbach.pass.core.site.FillTarget
 import no.rosbach.pass.core.site.PublicSuffixes
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 
 /**
@@ -29,10 +30,23 @@ class Filling(
     internal val usage: UsageFile,
     internal val settings: SettingsFile,
     internal val associations: Associations,
-    internal val justFilled: JustFilled,
+    internal val kept: KeptSecrets,
     private val suffixes: Deferred<PublicSuffixes>,
     internal val scope: CoroutineScope,
 ) {
+    internal val justFilled: JustFilled get() = kept.justFilled
+
+    /** The entry that each target got last, since the app started. */
+    private val lastFilled = ConcurrentHashMap<FillTarget, EntryName>()
+
+    /** That the form of [target] got the values of [entry]. */
+    internal fun filled(target: FillTarget, entry: EntryName) {
+        lastFilled[target] = entry
+    }
+
+    /** The entry of the last fill for exactly this [target], which the user is most likely logged in with, or null. */
+    internal fun lastFilled(target: FillTarget): EntryName? = lastFilled[target]
+
     /** Whether it is good for a key to stay at the phone after a fill, for [finishSync]. */
     val isSyncWanted: Boolean get() = sync.isWanted
 

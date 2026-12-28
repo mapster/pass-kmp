@@ -10,6 +10,7 @@ import android.service.autofill.SaveCallback
 import android.service.autofill.SaveRequest
 import android.widget.Toast
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,7 +37,9 @@ import kotlin.time.Duration.Companion.seconds
  * Android asks the user whether to save what they have typed, see [Suggestions]. After a yes, [SaveActivity] shows it.
  */
 class PassAutofillService : AutofillService() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** An exception that nobody expected ends no more than its answer, as the app may have a draft. */
+    private val onUncaught = CoroutineExceptionHandler { _, e -> logFailure("An answer to Android failed", e) }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + onUncaught)
     private val application get() = getApplication() as PhoneApplication
 
     /** Before it is asked anything, so that the first answer is there soon too. */

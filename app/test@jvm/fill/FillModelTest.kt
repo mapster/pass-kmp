@@ -51,7 +51,8 @@ class FillModelTest {
     private val phone = ManualTap()
     private val clone by lazy { ClonedStore(directory, phone) }
     private lateinit var usage: UsageFile
-    private lateinit var justFilled: JustFilled
+    private lateinit var kept: KeptSecrets
+    private val justFilled get() = kept.justFilled
     private lateinit var copier: EntryCopier
     private lateinit var filling: Filling
     private lateinit var model: FillModel
@@ -65,15 +66,15 @@ class FillModelTest {
         clone.answersPrompts = false
         phone.remove()
         usage = UsageFile(clone.paths, clone.clock)
-        justFilled = JustFilled(clone.clock, clone.scope)
-        clone.card.onForgotten(justFilled::clear)
+        kept = KeptSecrets(clone.clock, clone.scope)
+        clone.card.onForgotten(kept::clear)
         val clipboard = SecretClipboard(FakeClipboard(), clone.settings.current, clone.scope, clone.clock)
         copier = EntryCopier(clone.store, clone.card, clipboard, usage, clone.scope)
         filling = filling(suffixes)
     }
 
     private fun filling(suffixes: CompletableDeferred<PublicSuffixes>) = Filling(
-        clone.store, clone.sync, copier, clone.card, usage, clone.settings, clone.associations, justFilled, suffixes,
+        clone.store, clone.sync, copier, clone.card, usage, clone.settings, clone.associations, kept, suffixes,
         clone.scope,
     )
 

@@ -42,12 +42,14 @@ class SaveActivity : SheetActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val number = if (intent.hasExtra(NUMBER)) intent.getIntExtra(NUMBER, 0) else null
-        val isQuitting = intent.getBooleanExtra(QUITTING, false)
+        val isNewWindow = savedInstanceState == null
+        // When Android makes a window anew, the user had left it, and that ended the quitting.
+        val isQuitting = isNewWindow && intent.getBooleanExtra(QUITTING, false)
         if (number == null && !save.isStarted && phone.newLogins.toShow(isQuitting) == null) {
             startActivity(MainActivity.opening(this))
             return finish()
         }
-        save.start(application as PhoneApplication, number, isQuitting, isNewWindow = savedInstanceState == null)
+        save.start(application as PhoneApplication, number, isQuitting, isNewWindow)
 
         val _ = lifecycleScope.launch {
             val over = save.stage.first { it is SaveStage.Over } as SaveStage.Over

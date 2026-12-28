@@ -365,6 +365,7 @@ class FillModel(private val filling: Filling, val target: FillTarget, val form: 
             // It may have been forgotten since the card had it.
             if (!card.isPinCached()) justFilled.clear()
         }
+        filling.filled(target, choice.entry)
         // These outlive the screen.
         filling.scope.launch(Dispatchers.IO) {
             if (!isSameUse) filling.usage.record(choice.entry)

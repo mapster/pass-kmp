@@ -3,6 +3,7 @@ package no.rosbach.pass.app.text
 import no.rosbach.pass.app.fill.FillQuestion
 import no.rosbach.pass.app.fill.Filled
 import no.rosbach.pass.app.fill.FormKind
+import no.rosbach.pass.app.fill.OldPassword
 import no.rosbach.pass.app.fill.RememberedChoice
 import no.rosbach.pass.app.fill.SaveProblem
 import no.rosbach.pass.app.fill.isInsecure
@@ -102,6 +103,20 @@ fun SaveProblem.OtherUser.text(): String {
 
 /** That the form gets the password that is replaced, too. */
 const val OLD_PASSWORD_NOTE: String = "The password that the entry has now is filled in too, as the old one."
+
+val OldPassword.label: String
+    get() = when (this) {
+        OldPassword.BEFORE -> "The one from before"
+        OldPassword.NOW -> "The one that the entry has now"
+    }
+
+/** Why the user can choose the old password, soon after another change. */
+const val OLD_PASSWORD_REASON: String =
+    "If the site refused the last change, the old password is still the one from before."
+
+/** When the one from before was chosen, and is wiped by now. */
+const val OLD_PASSWORD_GONE: String = "The password from before isn't kept any more, so nothing was changed. " +
+    "It is only in the git history now. Update again to fill in the one that the entry has now."
 
 /** What a [NewLogin][no.rosbach.pass.app.fill.NewLogin] has done, once it is saved. */
 fun Filled.savedMessage(): String =

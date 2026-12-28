@@ -38,8 +38,16 @@ sealed interface NewLoginState {
     /**
      * The user sees the draft. It is to be saved as a new entry, or as the password of the entry [updates]. [problem]
      * is why it isn't saved. While it [isBusy], it is being saved, or the entry decrypted for that.
+     *
+     * [old] is which password the form gets as the old one, when the user can choose, see [NewLogin.chooseOld].
+     * Otherwise it is null, and the form gets the one that the entry has now.
      */
-    data class Open(val updates: EntryName?, val problem: SaveProblem?, val isBusy: Boolean) : NewLoginState
+    data class Open(
+        val updates: EntryName?,
+        val problem: SaveProblem?,
+        val isBusy: Boolean,
+        val old: OldPassword? = null,
+    ) : NewLoginState
 
     /** It is saved in [entry]. The key is still there, and that is used to push it. */
     data class Sending(val entry: EntryName) : NewLoginState
@@ -49,6 +57,15 @@ sealed interface NewLoginState {
 
     /** The end: the user doesn't want it. */
     data object Discarded : NewLoginState
+}
+
+/** Which password a form gets as the old one, soon after another change there. */
+enum class OldPassword {
+    /** The one that the entry had before that change, see [JustReplaced]. It is right when the site refused that. */
+    BEFORE,
+
+    /** The one that the entry has now. It is right when the site took that change. */
+    NOW,
 }
 
 /** Why a draft isn't saved. It is as it was. */
@@ -66,6 +83,12 @@ sealed interface SaveProblem {
      * [ours]. [NewLogin.updateAnyway] goes on, and [NewLogin.choose] with null makes a new entry of it instead.
      */
     data class OtherUser(val theirs: String?, val ours: String) : SaveProblem
+
+    /** The entry that was to be updated may be another one, as for a fill. Answered by [NewLogin.confirmGuess]. */
+    data class Unsure(val question: FillQuestion) : SaveProblem
+
+    /** [OldPassword.BEFORE] was chosen, but that is wiped by now. The entry is as it was. */
+    data object OldPasswordGone : SaveProblem
 }
 
 /**
@@ -78,8 +101,15 @@ sealed interface SaveProblem {
  * So that needs both. When any of it fails, the draft is still here, and nothing has been replaced.
  *
  * The password of one user never gets into the entry of another by itself. When [knownUsername] tells whom it is for,
- * and the decrypted entry has another login or none, [SaveProblem.OtherUser] asks first. What was decrypted for a question is wiped
- * with every way out of that, also when the user goes to something else.
+ * and the decrypted entry has another login or none, [SaveProblem.OtherUser] asks first. Without a login line, the user
+ * in the name of the entry counts as its login. What was decrypted for a question is wiped with every way out of that,
+ * also when the user goes to something else.
+ *
+ * An entry that is only a guess is never chosen beforehand. When the user chooses it, [SaveProblem.Unsure] asks as for
+ * a fill, before anything is decrypted, filled in or remembered.
+ *
+ * **When a site refuses the new password,** it still wants the one that the update has just replaced. So that is kept
+ * for the next change of the same entry there, see [JustReplaced] and [chooseOld].
  *
  * What is saved is remembered for [target], as the user saw that. It is pushed right away when the card is there, see
  * [Sending], and otherwise with the next use of it. A change that is recorded but isn't in the files yet is saved.
@@ -88,17 +118,25 @@ sealed interface SaveProblem {
  */
 class NewLogin private constructor(
     private val filling: Filling,
+    private val matcher: EntryMatcher,
     val target: FillTarget,
     suggested: SuggestedLogin,
     /** The entries that it may be an update of, best first. */
     val existing: List<EntryName>,
+    /** Those of them that may be for something else. */
+    private var guesses: Set<EntryName>,
     updates: EntryName?,
+    /** Whether the form wants the password that is used until now too. */
+    private val isChange: Boolean,
     /** Whether the user has typed the password in the other app. */
     val isTyped: Boolean,
+    /** Whether that was to log in, see [TypedLogin.isLogin]. */
+    private val isTypedToLogIn: Boolean,
     private val isUsernameTyped: Boolean,
     password: CharArray,
 ) : AutoCloseable {
     private val card = filling.card
+    private val replaced = filling.kept.justReplaced
     private val scope =
         CoroutineScope(filling.scope.coroutineContext + SupervisorJob(filling.scope.coroutineContext.job))
     private val generator = PasswordGenerator()
@@ -125,6 +163,9 @@ class NewLogin private constructor(
     private val lock = Any()
     private var updates: EntryName? = updates
     private var problem: SaveProblem? = null
+
+    /** What the user wants as the old password when there is a choice, for the entry [updates]. */
+    private var oldFrom = OldPassword.BEFORE
 
     /** What is being saved. */
     private var values: Values? = null
@@ -189,7 +230,7 @@ class NewLogin private constructor(
         scope.launch {
             merge(
                 editor.state, updater.state, card.prompt, card.wanted, filling.copier.waitingFor, card.busySince,
-                card.pinCached,
+                card.pinCached, replaced.changes,
             ).collect { refresh() }
         }
     }
@@ -255,28 +296,43 @@ class NewLogin private constructor(
     /** Whether to save it as the password of [entry], or as a new one when that is null. Saves nothing yet. */
     fun choose(entry: EntryName?): Unit = synchronized(lock) {
         if (isClosed || isBusy()) return
-        updates = entry
+        turnTo(entry)
         forgetProblem()
         refresh()
+    }
+
+    /** Only while holding [lock]. */
+    private fun turnTo(entry: EntryName?) {
+        if (entry != updates) oldFrom = OldPassword.BEFORE
+        updates = entry
     }
 
     /** Saves the draft as a new entry. Does nothing while something is being saved, or unless it can be. */
     fun save(): Unit = synchronized(lock) {
         val draft = editor.state.value ?: return
         if (isClosed || isBusy() || !draft.canSave) return
-        updates = null
+        turnTo(null)
         forgetProblem()
         hold(Values(draft.username, editor.password(), oldPassword = null))
         editor.save()
         refresh()
     }
 
-    /** Has the password of [entry] replaced by the one in the draft, for which it is decrypted. As [save] otherwise. */
+    /**
+     * Has the password of [entry] replaced by the one in the draft, for which it is decrypted. As [save] otherwise. One
+     * that is only a guess is asked about first.
+     */
     fun update(entry: EntryName): Unit = synchronized(lock) {
         if (isClosed || isBusy() || editor.state.value?.canUpdate != true) return
-        updates = entry
+        turnTo(entry)
         forgetProblem()
-        waiting = Reading(entry)
+        if (entry in guesses) {
+            // The sheet always says when the page isn't encrypted.
+            val question = FillQuestion(target, entry, FormKind.NEW_PASSWORD, isGuess = true, isInsecure = false)
+            problem = SaveProblem.Unsure(question)
+        } else {
+            waiting = Reading(entry, isOldFromBefore = oldFrom == OldPassword.BEFORE && replaced.has(target, entry))
+        }
         refresh()
     }
 
@@ -301,6 +357,22 @@ class NewLogin private constructor(
         problem = null
         saveUpdate()
         refresh()
+    }
+
+    /** Which password the form gets as the old one, when [NewLoginState.Open.old] says that there is a choice. */
+    fun chooseOld(from: OldPassword): Unit = synchronized(lock) {
+        if (isClosed || isBusy()) return
+        oldFrom = from
+        // What a question has was opened for the other choice.
+        forgetProblem()
+        refresh()
+    }
+
+    /** Answers [SaveProblem.Unsure] with yes, and goes on with the update. */
+    fun confirmGuess(): Unit = synchronized(lock) {
+        val entry = (problem as? SaveProblem.Unsure)?.question?.entry ?: return
+        guesses -= entry
+        update(entry)
     }
 
     /** Goes back to the draft from a question or an error. */
@@ -338,11 +410,12 @@ class NewLogin private constructor(
         values = next
     }
 
-    private inner class Reading(override val entry: EntryName) : EntryTask {
+    /** With [isOldFromBefore], the form gets the old password from [JustReplaced]. */
+    private inner class Reading(override val entry: EntryName, private val isOldFromBefore: Boolean) : EntryTask {
         override suspend fun run(): Outcome<*, CopyError> = filling.copier.open(entry) { opened ->
             synchronized(lock) {
                 // It may have been stopped after the last look at that.
-                if (tasks.isRunning(this)) replaceIn(opened, entry) else opened.entry.clear()
+                if (tasks.isRunning(this)) replaceIn(opened, entry, isOldFromBefore) else opened.entry.clear()
             }
         }
 
@@ -350,10 +423,16 @@ class NewLogin private constructor(
     }
 
     /** Takes over [opened], and saves it unless that is for someone else. */
-    private fun replaceIn(opened: OpenedEntry, entry: EntryName) {
-        val theirs = opened.entry.login?.trim()?.ifEmpty { null }
-        val old = opened.entry.password.copyOf()
-        hold(Values(theirs, CharArray(0), old))
+    private fun replaceIn(opened: OpenedEntry, entry: EntryName, isOldFromBefore: Boolean) {
+        val before = if (isOldFromBefore) replaced.copy(target, entry) else null
+        if (isOldFromBefore && isChange && before == null) {
+            opened.entry.clear()
+            problem = SaveProblem.OldPasswordGone
+            return
+        }
+        val login = opened.entry.login?.trim()?.ifEmpty { null }
+        val theirs = login ?: matcher.loginOf(entry)
+        hold(Values(login, CharArray(0), before ?: opened.entry.password.copyOf()))
         updater.discard()
         check(updater.edit(opened, entry))
         val ours = editor.state.value?.let(::knownUsername)
@@ -381,6 +460,8 @@ class NewLogin private constructor(
             val values = values ?: return
             this.values = null
             if (isClosed) return values.clear()
+            keepReplaced(entry, values)
+            filling.filled(target, entry)
             saved = Filled(
                 entry, values.username, values.password, isRemembered, isNew = true, oldPassword = values.oldPassword,
             )
@@ -398,6 +479,18 @@ class NewLogin private constructor(
             // When it can't be saved, the user is asked again, and the settings say why.
             val _ = filling.associations.remember(target, entry)
         }
+    }
+
+    /**
+     * Keeps the old password that the form gets, in case the site refuses the new one. So after another change with the
+     * one from before the first, it is still that. What was typed to log in replaces one that the site doesn't take.
+     */
+    private fun keepReplaced(entry: EntryName, values: Values) {
+        val old = values.oldPassword ?: return
+        if (isTypedToLogIn || old.contentEquals(values.password)) return
+        replaced.keep(target, entry, old.copyOf())
+        // It may have been forgotten since the card had it.
+        if (!card.isPinCached()) filling.kept.clear()
     }
 
     /**
@@ -431,12 +524,15 @@ class NewLogin private constructor(
         val saved = saved
         return when {
             // While it goes on, there is nothing to answer yet.
-            saved == null -> isBusy().let { NewLoginState.Open(updates, if (it) null else currentProblem(), it) }
+            saved == null -> isBusy().let { NewLoginState.Open(updates, if (it) null else currentProblem(), it, old) }
             sending.state == Sending.State.LOOKING -> NewLoginState.Open(updates, problem = null, isBusy = true)
             sending.state == Sending.State.SHOWN -> NewLoginState.Sending(saved.entry)
             else -> NewLoginState.Saved(saved)
         }
     }
+
+    private val old: OldPassword?
+        get() = updates?.let { entry -> oldFrom.takeIf { isChange && replaced.has(target, entry) } }
 
     /** Doesn't wait for the change to be sent any more, and returns whether it did. */
     @IgnorableReturnValue
@@ -496,6 +592,10 @@ class NewLogin private constructor(
             waiting = null
             tasks.stop()
             tasks.forgetFailure()
+            // The form never gets the new one.
+            updater.state.value?.takeIf { it.phase == EditorPhase.Saving }?.editing?.let { entry ->
+                values?.let { keepReplaced(entry, it) }
+            }
             editor.close()
             updater.close()
             values?.clear()
@@ -512,8 +612,9 @@ class NewLogin private constructor(
          * now too. [typed] is what the user typed there, and belongs to this from here on. Without it, a password is
          * made as the last one was.
          *
-         * An update is chosen beforehand for what was typed only when the name of an entry has that very user. For an
-         * [isChange] without that, it is the entry that the form is most likely for.
+         * An update is chosen beforehand for what was typed only when the name of an entry has that very user, and for
+         * an [isChange] without that only when there is no other entry for the site. When there are several, it is the
+         * one that [target] got last, or the only one that is remembered for it. A guess never is.
          *
          * Waits for the list of sites. When this is cancelled, [typed] is wiped.
          */
@@ -537,12 +638,17 @@ class NewLogin private constructor(
                 /** Whether it may be. A name doesn't always tell. */
                 fun isSame(match: FillMatch) =
                     username == null || matcher.loginOf(match.entry) == null || isVery(match)
-                // For a site, a guess is worse than a new entry. For an app there is nothing better.
-                val same = matches.filter { isSame(it) && (target !is FillTarget.Website || !it.isGuess) }
-                    .sortedByDescending(::isVery)
+                val [guesses, certain] = matches.partition { it.why == FillMatch.Why.GUESS }
+                val same = certain.filter(::isSame).sortedByDescending(::isVery)
+
+                /** The one of these that the user most likely means, or null when nobody can tell. */
+                fun List<FillMatch>.clearest(): FillMatch? {
+                    val last = filling.lastFilled(target)
+                    return find { it.entry == last } ?: filter { it.why == FillMatch.Why.REMEMBERED }.singleOrNull()
+                }
                 val updates = when {
-                    typed != null -> same.firstOrNull(::isVery)
-                    isChange -> same.firstOrNull()
+                    typed != null -> certain.filter(::isVery).run { clearest() ?: singleOrNull() }
+                    isChange -> certain.run { clearest() ?: singleOrNull()?.takeIf { guesses.isEmpty() } }
                     else -> null
                 }
                 val suggested = matcher.suggest(
@@ -553,10 +659,13 @@ class NewLogin private constructor(
                     ?: PasswordGenerator().generate(filling.settings.current.value.generator.toOptions())
                 isTaken = true
                 return NewLogin(
-                    filling, target, suggested,
+                    filling, matcher, target, suggested,
                     existing = (same + (matches - same.toSet())).map { it.entry },
+                    guesses = guesses.map { it.entry }.toSet(),
                     updates = updates?.entry,
+                    isChange,
                     isTyped = typed != null,
+                    isTypedToLogIn = typed?.isLogin == true,
                     isUsernameTyped = username != null,
                     password,
                 )
@@ -564,8 +673,6 @@ class NewLogin private constructor(
                 if (!isTaken) typed?.clear()
             }
         }
-
-        private val FillMatch.isGuess: Boolean get() = why == FillMatch.Why.GUESS
 
         /** Whether an entry can get the password of this draft. */
         private val EditorState.canUpdate: Boolean get() = hasPassword && passwordProblem == null

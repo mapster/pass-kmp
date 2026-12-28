@@ -57,6 +57,7 @@ class NewLoginTest {
     private val copied = FakeClipboard()
     private lateinit var clipboard: SecretClipboard
     private lateinit var filling: Filling
+    private lateinit var kept: KeptSecrets
     private lateinit var model: NewLogin
 
     /** With the PIN remembered, and the card taken away again. */
@@ -67,9 +68,11 @@ class NewLoginTest {
         phone.remove()
         clipboard = SecretClipboard(copied, clone.settings.current, clone.scope, clone.clock)
         val usage = UsageFile(clone.paths, clone.clock)
+        kept = KeptSecrets(clone.clock, clone.scope)
+        clone.card.onForgotten(kept::clear)
         filling = Filling(
             clone.store, clone.sync, EntryCopier(clone.store, clone.card, clipboard, usage, clone.scope), clone.card,
-            usage, clone.settings, clone.associations, JustFilled(clone.clock, clone.scope),
+            usage, clone.settings, clone.associations, kept,
             CompletableDeferred(PublicSuffixes.parse(sequenceOf("com", "example"))), clone.scope,
         )
     }
@@ -690,6 +693,309 @@ class NewLoginTest {
         // It is known to the user already.
         begin(typed = "typed")
         assertTrue(model.mayBeInUse)
+    }
+
+    /** Changes the password of [SHOP] for the form of [SITE], and returns what the form got as the old one. */
+    private suspend fun changeShop(old: OldPassword? = null): String {
+        begin(SITE, isChange = true)
+        if (open.updates == null) model.choose(clone.name(SHOP))
+        if (old != null) model.chooseOld(old)
+        model.update(clone.name(SHOP))
+        tap()
+        return assertNotNull(saved().oldPassword).concatToString()
+    }
+
+    private fun replaced() = kept.justReplaced.copy(SITE, clone.name(SHOP))?.concatToString()
+
+    @Test
+    fun `another change of the same entry there begins with the old password from before the first`() = runBlocking {
+        start()
+        begin(SITE, isChange = true)
+        assertNull(open.old)
+        assertEquals("pw", changeShop())
+        val first = password(SHOP)
+        assertEquals("pw", replaced())
+
+        begin(SITE, isChange = true)
+        assertEquals(NewLoginState.Open(clone.name(SHOP), problem = null, isBusy = false, OldPassword.BEFORE), state)
+        // A new entry has no old password.
+        model.choose(null)
+        assertNull(open.old)
+        assertEquals("pw", changeShop())
+        // The site may refuse that one too.
+        assertEquals("pw", replaced())
+        assertEquals("pw", changeShop())
+
+        // The user knows that the last one was taken.
+        val third = password(SHOP)
+        assertNotEquals(first, third)
+        assertEquals(third, changeShop(OldPassword.NOW))
+        assertEquals(third, replaced())
+        assertEquals(third, changeShop())
+    }
+
+    /** The password that [entry] has now. */
+    private suspend fun password(entry: String) = contentOf(entry).lineSequence().first()
+
+    @Test
+    fun `the choice can be changed, and is only for that entry and that site`() = runBlocking {
+        start()
+        val _ = changeShop()
+        begin(SITE, isChange = true)
+        model.chooseOld(OldPassword.NOW)
+        assertEquals(OldPassword.NOW, open.old)
+        model.chooseOld(OldPassword.BEFORE)
+        assertEquals(OldPassword.BEFORE, open.old)
+        model.choose(clone.name(BANK))
+        assertNull(open.old)
+        model.choose(clone.name(SHOP))
+        assertEquals(OldPassword.BEFORE, open.old)
+
+        begin(SITE.copy(host = "www.example.com"), isChange = true)
+        model.choose(clone.name(SHOP))
+        assertNull(open.old)
+        // Without a field for it there is nothing to choose.
+        begin(SITE)
+        model.choose(clone.name(SHOP))
+        assertNull(open.old)
+    }
+
+    @Test
+    fun `the old password from before is wiped with the PIN, and the choice is gone`() = runBlocking {
+        start()
+        val _ = changeShop()
+        begin(SITE, isChange = true)
+        assertEquals(OldPassword.BEFORE, open.old)
+        clone.forgetPin()
+        assertNull(replaced())
+        clone.until { open.old == null }
+    }
+
+    @Test
+    fun `an old password that is wiped while the key is waited for changes nothing, and says so`() = runBlocking {
+        start()
+        val _ = changeShop()
+        val now = password(SHOP)
+        begin(SITE, isChange = true)
+        val made = password()
+        val commits = clone.history()
+        model.update(clone.name(SHOP))
+        untilTap()
+        kept.clear()
+        tap()
+        assertEquals(SaveProblem.OldPasswordGone, problem())
+        assertEquals(commits, clone.history())
+        assertEquals(made, password())
+        assertTrue(decrypted().isEmpty())
+        assertNull(open.old)
+        // Then it is what the sheet says.
+        model.update(clone.name(SHOP))
+        tap()
+        assertEquals(now, saved().oldPassword?.concatToString())
+    }
+
+    @Test
+    fun `nothing is kept of an update that failed, of a new entry, or when the PIN is forgotten`() = runBlocking {
+        start()
+        val _ = updateAsBob(SHOP)
+        assertNull(replaced())
+        model.dismiss()
+        assertNull(replaced())
+        begin(SITE)
+        model.editor.change { it.copy(login = "bob", name = "$SHOP/bob") }
+        model.save()
+        val entry = saved().entry
+        assertNull(kept.justReplaced.copy(SITE, entry))
+
+        // The PIN goes while the change is recorded.
+        val held = CountDownLatch(1)
+        val reached = CompletableDeferred<Unit>()
+        val holding = clone.scope.launch {
+            checkNotNull(clone.store.repository).exclusive {
+                reached.complete(Unit)
+                held.await()
+            }
+        }
+        reached.await()
+        begin(SITE, isChange = true)
+        model.update(clone.name(SHOP))
+        untilTap()
+        phone.hold(checkNotNull(clone.reader.card))
+        clone.until { clone.card.wanted.value == null && clone.card.busySince.value == null && !phoneIsAsked() }
+        clone.forgetPin()
+        held.countDown()
+        holding.join()
+        assertEquals("pw", saved().oldPassword?.concatToString())
+        assertNull(replaced())
+    }
+
+    @Test
+    fun `a typed new password may be refused too, and one that was typed to log in is right`() = runBlocking {
+        start()
+        begin(SITE, typed = "typed", username = "alice")
+        model.update(clone.name(SHOP))
+        tap()
+        val _ = saved()
+        assertEquals("pw", replaced())
+
+        kept.clear()
+        model.close()
+        val login = TypedLogin(SITE, "alice", "logged in".toCharArray(), isLogin = true)
+        model = NewLogin.begin(filling, SITE, "Shop", isChange = false, login)
+        model.update(clone.name(SHOP))
+        tap()
+        val _ = saved()
+        assertNull(replaced())
+    }
+
+    @Test
+    fun `what was replaced is kept also when the window goes while it is saved`() = runBlocking {
+        start()
+        val held = CountDownLatch(1)
+        val reached = CompletableDeferred<Unit>()
+        val holding = clone.scope.launch {
+            checkNotNull(clone.store.repository).exclusive {
+                reached.complete(Unit)
+                held.await()
+            }
+        }
+        reached.await()
+        begin(SITE, isChange = true)
+        model.update(clone.name(SHOP))
+        untilTap()
+        phone.hold(checkNotNull(clone.reader.card))
+        clone.until { clone.card.wanted.value == null && clone.card.busySince.value == null && !phoneIsAsked() }
+        assertTrue(open.isBusy)
+        model.close()
+        held.countDown()
+        holding.join()
+        // The form never got the new one.
+        assertEquals("pw", replaced())
+    }
+
+    @Test
+    fun `a guess is never chosen beforehand, and is asked about before anything is decrypted or remembered`() =
+        runBlocking {
+            start()
+            val app = FillTarget.App(AppId("com.example.evil", "c".repeat(64)))
+            begin(app, isChange = true)
+            assertNull(open.updates)
+            assertEquals(listOf(clone.name(SHOP)), model.existing)
+            model.choose(clone.name(SHOP))
+            model.update(clone.name(SHOP))
+            val question = assertIs<SaveProblem.Unsure>(problem())
+            assertEquals(
+                "Fill the password for $SHOP in \"Shop\" (com.example.evil)?", question.question.text("Shop"),
+            )
+            assertNull(clone.card.wanted.value)
+            assertFalse(open.isBusy)
+            // Nothing else answers it.
+            model.updateAnyway()
+            model.confirmExpired()
+            assertEquals(question, open.problem)
+            assertEquals(emptyList(), clone.associations.of(app))
+            assertTrue(model.back())
+            assertNull(open.problem)
+            model.confirmGuess()
+            assertFalse(open.isBusy)
+
+            model.update(clone.name(SHOP))
+            model.confirmGuess()
+            tap()
+            assertEquals("pw", saved().oldPassword?.concatToString())
+            // From then on, it was chosen for it.
+            clone.until { clone.associations.of(app) == listOf(clone.name(SHOP)) }
+            begin(app, isChange = true)
+            assertEquals(clone.name(SHOP), open.updates)
+            model.update(clone.name(SHOP))
+            untilTap()
+            // Not for another app.
+            begin(FillTarget.App(AppId("com.example.other", "c".repeat(64))), typed = "typed", username = "alice")
+            assertNull(open.updates)
+        }
+
+    /** Makes [entry] for `new.example`, without a word about it to anyone. */
+    private suspend fun make(entry: String, content: String = "pw\n") {
+        clone.commit(entry to content)
+        phone.hold(checkNotNull(clone.reader.card))
+        clone.syncNow()
+        phone.remove()
+    }
+
+    private suspend fun fill(entry: String) {
+        val fill = FillModel(filling, NEW_SITE, FormKind.LOGIN, clone.name(entry))
+        clone.until { fill.phase.value is QuickPhase.Tap }
+        phone.hold(checkNotNull(clone.reader.card))
+        clone.until { fill.state.value is FillState.Done }
+        fill.close()
+        phone.remove()
+    }
+
+    @Test
+    fun `with several entries for a site, only the one that was filled last or is remembered alone is chosen`() =
+        runBlocking {
+            start()
+            val [alice, bob] = listOf("alice", "bob").map { "personal/new.example/$it" }
+            make(alice)
+            begin(NEW_SITE, isChange = true)
+            assertEquals(clone.name(alice), open.updates)
+            make(bob)
+            begin(NEW_SITE, isChange = true)
+            assertNull(open.updates)
+            assertEquals(setOf(alice, bob), model.existing.map { it.path }.toSet())
+
+            clone.associations.remember(NEW_SITE, clone.name(alice)).throwIfError()
+            begin(NEW_SITE, isChange = true)
+            assertEquals(clone.name(alice), open.updates)
+            clone.associations.remember(NEW_SITE, clone.name(bob)).throwIfError()
+            begin(NEW_SITE, isChange = true)
+            assertNull(open.updates)
+
+            // The one that the user is most likely logged in with.
+            for (entry in listOf(alice, bob, alice)) {
+                fill(entry)
+                begin(NEW_SITE, isChange = true)
+                assertEquals(clone.name(entry), open.updates)
+            }
+            begin(NEW_SITE.copy(host = "www.new.example"), isChange = true)
+            assertNull(open.updates)
+        }
+
+    @Test
+    fun `of two entries that are named after the user, none is chosen for what they typed`() = runBlocking {
+        start()
+        make("personal/new.example/bob")
+        begin(typed = "typed", username = "bob")
+        assertEquals(clone.name("personal/new.example/bob"), open.updates)
+        make("work/new.example/bob")
+        begin(typed = "typed", username = "bob")
+        assertNull(open.updates)
+        assertEquals(2, model.existing.size)
+    }
+
+    @Test
+    fun `without a login line, the user in the name of the entry is whose it is`() = runBlocking {
+        start()
+        val alices = "personal/new.example/alice"
+        make(alices)
+        begin(typed = "typed", username = "Alice")
+        model.update(clone.name(alices))
+        tap()
+        // There is no line to fill in.
+        assertNull(saved().username)
+        assertEquals("typed", password(alices))
+
+        begin(typed = "typed", username = "bob")
+        model.update(clone.name(alices))
+        tap()
+        assertEquals(SaveProblem.OtherUser(theirs = "alice", ours = "bob"), problem())
+
+        // The line counts more than the name.
+        make("personal/new.example/carol", "pw\nlogin: dave\n")
+        begin(typed = "typed", username = "carol")
+        model.update(clone.name("personal/new.example/carol"))
+        tap()
+        assertEquals(SaveProblem.OtherUser(theirs = "dave", ours = "carol"), problem())
     }
 
     /** With the card there, for looking at the store. */

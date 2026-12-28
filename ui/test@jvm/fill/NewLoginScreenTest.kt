@@ -5,6 +5,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -12,12 +14,14 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import no.rosbach.pass.app.fill.NewLogin
 import no.rosbach.pass.app.fill.NewLoginState
 import no.rosbach.pass.app.fill.TypedLogin
 import no.rosbach.pass.cardsim.ManualTap
 import no.rosbach.pass.cardsim.TestKey
+import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.site.AppId
 import no.rosbach.pass.core.site.FillTarget
 import no.rosbach.pass.core.throwIfError
@@ -60,6 +64,7 @@ class NewLoginScreenTest {
         typed: String? = null,
         isFilling: Boolean = typed == null,
         isChange: Boolean = false,
+        isAgain: Boolean = false,
         recipients: List<TestKey> = listOf(EditFixture.testKey),
         block: ComposeUiTest.() -> Unit,
     ) {
@@ -68,6 +73,7 @@ class NewLoginScreenTest {
             fixture.start(SHOP to "hunter2-example\nlogin: alice\nnote\n", OTHER to "pw\n")
             tap.remove()
             runBlocking { fixture.settings.update { it.copy(activeProfile = "personal") }.throwIfError() }
+            if (isAgain) changeOnce(target)
             val login = typed?.let { TypedLogin(target, "bob", it.toCharArray()) }
             model = runBlocking { NewLogin.begin(fixture.filling, target, "Shop", isChange, login) }
             runPhoneTest(phone) {
@@ -84,6 +90,16 @@ class NewLoginScreenTest {
         } finally {
             fixture.close()
         }
+    }
+
+    /** Another change of [SHOP] for [target], before the one that shows. */
+    private fun changeOnce(target: FillTarget) = runBlocking {
+        val first = NewLogin.begin(fixture.filling, target, "Shop", isChange = true, typed = null)
+        first.update(EntryName.parse(SHOP).throwIfError())
+        tap.hold(fixture.simulated)
+        val _ = first.state.first { it is NewLoginState.Saved }
+        first.close()
+        tap.remove()
     }
 
     private fun ComposeUiTest.await(condition: () -> Boolean) {
@@ -196,6 +212,84 @@ class NewLoginScreenTest {
         assertEquals("typed\nlogin: bob\nurl: https://example.com\n", fixture.content("$SHOP/bob"))
     }
 
+    private fun ComposeUiTest.assertChosen(option: String, other: String) {
+        val node = onNodeWithText(option)
+        reveal(node)
+        node.assertIsDisplayed().assertIsSelected()
+        onNodeWithText(other).assertIsNotSelected()
+    }
+
+    @Test
+    fun `soon after another change, the user can choose which old password is filled in`() {
+        test(target = SITE, isChange = true, isAgain = true) {
+            onNodeWithText("If the site refused the last change, the old password is still the one from before.")
+                .assertExists()
+            onNodeWithText(OLD_FILLED_IN).assertDoesNotExist()
+            assertChosen(BEFORE, NOW)
+            click(NOW)
+            assertChosen(NOW, BEFORE)
+            click(BEFORE)
+            assertChosen(BEFORE, NOW)
+            click("Update and fill")
+            awaitText(HOLD)
+            tap.hold(fixture.simulated)
+            awaitSaved()
+            val filled = assertIs<NewLoginState.Saved>(model.state.value).filled
+            assertEquals("hunter2-example", filled.oldPassword?.concatToString())
+        }
+        // It isn't kept for the first one.
+        test(target = SITE, isChange = true) {
+            onNodeWithText(OLD_FILLED_IN).assertExists()
+            onNodeWithText(BEFORE).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `an old password that is gone by then is told of, and nothing is changed`() =
+        test(target = SITE, isChange = true, isAgain = true) {
+            click("Update and fill")
+            awaitText(HOLD)
+            fixture.forgetReplaced()
+            tap.hold(fixture.simulated)
+            awaitText(
+                "The password from before isn't kept any more, so nothing was changed. It is only in the git history " +
+                    "now. Update again to fill in the one that the entry has now.",
+            )
+            onNodeWithText(OLD_FILLED_IN).assertExists()
+            onNodeWithText(BEFORE).assertDoesNotExist()
+            onNodeWithText("Update and fill").assertExists()
+        }
+
+    @Test
+    fun `an entry that is only a guess is asked about as for a fill`() {
+        val app = FillTarget.App(AppId("com.example.evil", "c".repeat(64)))
+        val question = "Fill the password for $SHOP in \"Shop\" (com.example.evil)?"
+        test(target = app, isChange = true) {
+            onNode(field("Name")).assertExists()
+            click(SHOP)
+            onNodeWithText(question).assertDoesNotExist()
+            click("Update and fill")
+            awaitText(question)
+            onNodeWithText(HOLD).assertDoesNotExist()
+            onNodeWithText("Update and fill").assertDoesNotExist()
+            click("Cancel")
+            onNodeWithText(question).assertDoesNotExist()
+            click("Update and fill")
+            awaitText(question)
+            click("Fill in")
+            awaitText(HOLD)
+            tap.hold(fixture.simulated)
+            awaitSaved()
+        }
+        test(target = app, typed = "typed") {
+            click(SHOP)
+            click("Update")
+            awaitText(question)
+            click("Update anyway")
+            awaitText(HOLD)
+        }
+    }
+
     @Test
     fun `what was typed isn't replaced by a made password`() = test(typed = "typed") {
         onNodeWithText("Copy").assertExists()
@@ -283,6 +377,10 @@ class NewLoginScreenTest {
                 awaitSaved()
                 held.countDown()
             }
+            test(phone(), target = SITE, isChange = true, isAgain = true) {
+                val again = assertReachable()
+                assertTrue(again.containsAll(listOf(BEFORE, NOW, "Update and fill")), "$again")
+            }
             test(phone(), target = SITE, typed = "typed") {
                 click(SHOP)
                 click("Update")
@@ -307,6 +405,9 @@ class NewLoginScreenTest {
         const val SHOP = "personal/example.com"
         const val OTHER = "work/other"
         const val OTHER_USER = "This entry is for the user alice, but the password is for bob."
+        const val OLD_FILLED_IN = "The password that the entry has now is filled in too, as the old one."
+        const val BEFORE = "The one from before"
+        const val NOW = "The one that the entry has now"
         const val HOLD = "Hold your YubiKey to the back of the phone, or plug it in."
         val BROWSER = AppId("com.android.chrome", "a".repeat(64))
         val SITE = FillTarget.Website("example.com", isSecure = true, BROWSER)

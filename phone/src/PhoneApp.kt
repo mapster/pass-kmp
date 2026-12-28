@@ -49,7 +49,7 @@ import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.fill.AwayInSettings
 import no.rosbach.pass.app.fill.FillOffer
 import no.rosbach.pass.app.fill.Filling
-import no.rosbach.pass.app.fill.JustFilled
+import no.rosbach.pass.app.fill.KeptSecrets
 import no.rosbach.pass.app.fill.NewLogin
 import no.rosbach.pass.app.fill.NewLogins
 import no.rosbach.pass.app.fill.Offers
@@ -101,7 +101,7 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
         start = { KeepAliveService.start(context) },
         forgetPin = { forgetPin() },
         clearClipboard = {
-            clearDecrypted(justFilled, secrets.value)
+            clearDecrypted(kept, secrets.value)
         },
         onFailure = { e -> logFailure("The app can't stay in the background", e) },
     )
@@ -110,8 +110,8 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
 
     private val fills = FillSettings(context)
 
-    /** For the next page of the login that was filled in last. */
-    private val justFilled = JustFilled(Clock.System, scope, TimeWithSleep)
+    /** For the next page of the login that was filled in last, and for another change of a password. */
+    private val kept = KeptSecrets(Clock.System, scope, TimeWithSleep)
 
     val app: PassApp = PassApp(
         AppPaths(context.noBackupFilesDir.toPath().resolve("passkmp")), connector, appScope,
@@ -247,7 +247,7 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
     )
 
     init {
-        app.card.onForgotten(justFilled::clear)
+        app.card.onForgotten(kept::clear)
         val _ = ui.launch { app.state.collect(::follow) }
         notices.onBlocking(::lookAtNotifications)
         val _ = ui.launch { lookAtNotifications() }
@@ -278,11 +278,12 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
 
     /** Does at once what should have been done while the phone slept, and looks at what was changed meanwhile. */
     private fun catchUp() {
-        lookAtNotifications()
         app.card.forgetIfDue()
         secrets.value?.clearIfDue()
-        justFilled.clearIfDue()
+        kept.clearIfDue()
         Handover.clearIfDue()
+        // Not before that: what it finds may lift the limit of a PIN whose time is over.
+        lookAtNotifications()
     }
 
     /** Whether the user has this app fill in others. Android tells nobody of a change. */
@@ -343,9 +344,9 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
         if (isLeaving && visibleMains == 0) hideSecrets()
     }
 
-    /** See [MainModel.hideSecrets]. What was filled in last is wiped too. */
+    /** See [MainModel.hideSecrets]. What is kept after a fill is wiped too. */
     fun hideSecrets() {
-        justFilled.clear()
+        kept.clear()
         mutableMain.value?.hideSecrets()
     }
 
@@ -368,7 +369,7 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
                 mutableMain.value = models.main
                 mutableFilling.value = Filling(
                     next.store, next.sync, models.copier, app.card, models.usage, app.settings, app.associations,
-                    justFilled, suffixes, scope,
+                    kept, suffixes, scope,
                 )
                 val _ = scope.launch { tellAbout(next.store) }
             }

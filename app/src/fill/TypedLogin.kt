@@ -10,7 +10,13 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeSource
 
 /** What the user typed in a form in another app. Whoever has it wipes it with [clear], or hands [password] on. */
-class TypedLogin(val target: FillTarget, val username: String?, val password: CharArray) {
+class TypedLogin(
+    val target: FillTarget,
+    val username: String?,
+    val password: CharArray,
+    /** Whether it was typed to log in, and so isn't a new password that the site may refuse. */
+    val isLogin: Boolean = false,
+) {
     fun clear() = password.fill('\u0000')
 
     override fun toString(): String = "TypedLogin"
@@ -77,7 +83,8 @@ fun typedLogin(pages: List<FillWish<*>>, isSameSite: (String, String) -> Boolean
     val username = page.form.typedUsername
         ?: pages.take(last).filter { isSameLogin(it.target, page.target, isSameSite) }
             .lastOrNull { it.form.typedUsername != null }?.form?.typedUsername
-    return TypedLogin(page.target, username, checkNotNull(page.form.passwordToSave).toCharArray())
+    val password = checkNotNull(page.form.passwordToSave).toCharArray()
+    return TypedLogin(page.target, username, password, isLogin = page.form.kind == FormKind.LOGIN)
 }
 
 /** The one that is used from now on. The old one of a change is none. */

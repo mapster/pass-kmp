@@ -26,7 +26,7 @@ import no.rosbach.pass.app.copy.SecretClipboard
 import no.rosbach.pass.app.copy.SystemClipboard
 import no.rosbach.pass.app.fill.Associations
 import no.rosbach.pass.app.fill.Filling
-import no.rosbach.pass.app.fill.JustFilled
+import no.rosbach.pass.app.fill.KeptSecrets
 import no.rosbach.pass.app.quick.QuickSearch
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.app.store.StoreSync
@@ -95,6 +95,7 @@ internal class EditFixture(
     /** For filling in other apps. */
     lateinit var filling: Filling
         private set
+    private lateinit var kept: KeptSecrets
     val associations = Associations(paths)
 
     @Volatile
@@ -126,6 +127,9 @@ internal class EditFixture(
         open()
     }
 
+    /** As when its time is over. */
+    fun forgetReplaced() = kept.justReplaced.clear()
+
     private suspend fun open() {
         store = StoreSession.open(paths, settings, card, knownHosts).throwIfError()
         sync = StoreSync(store, card, settings, knownHosts, associations)
@@ -142,9 +146,9 @@ internal class EditFixture(
             associations,
         )
         val suffixes = CompletableDeferred(PublicSuffixes.parse(sequenceOf("com", "example")))
+        kept = KeptSecrets(Clock.System, scope)
         filling = Filling(
-            store, sync, copier, card, usage, settings, associations, JustFilled(Clock.System, scope), suffixes,
-            scope,
+            store, sync, copier, card, usage, settings, associations, kept, suffixes, scope,
         )
     }
 
