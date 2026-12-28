@@ -9,9 +9,9 @@ import no.rosbach.pass.app.text.SENDING_CHANGES
 import no.rosbach.pass.phone.fill.FillActivity
 import no.rosbach.pass.phone.fill.PassAutofillService
 
-private const val SEARCH = SEARCH_IN_PASS
-private const val ENTRY = "personal/example.com"
-private const val PASSWORD = "pw-$ENTRY"
+internal const val SEARCH = SEARCH_IN_PASS
+internal const val ENTRY = "personal/example.com"
+internal const val PASSWORD = "pw-$ENTRY"
 private const val INSECURE = "This page isn't encrypted. Others on the network can read what you fill in."
 
 /** Makes this app the one that Android fills in others with, as the user does in Android's settings. */
@@ -24,22 +24,22 @@ fun TestPhone.fillOtherApps() {
 }
 
 /** As the user has left the app, some time ago, or with the button for that when [isPinForgotten]. */
-private fun TestPhone.setUpToFill(isPinForgotten: Boolean = false) {
+internal fun TestPhone.setUpToFill(isPinForgotten: Boolean = false) {
     setUp()
     fillOtherApps()
     if (isPinForgotten) runBlocking { application.phone.app.card.clearPin().join() }
 }
 
 /** Opens an empty form. Without the flag it could be the last one, as going back doesn't end that. */
-private fun TestPhone.openForm(intent: Intent) = open(intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))
+internal fun TestPhone.openForm(intent: Intent) = open(intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))
 
-private fun TestPhone.openNativeForm() = openForm(Intent(application, NativeFormActivity::class.java))
+internal fun TestPhone.openNativeForm() = openForm(Intent(application, NativeFormActivity::class.java))
 
 /**
  * Taps the field, and then what is offered there. When the keyboard doesn't show it, a user closes that and taps the
  * field again. [look] is before the second tap.
  */
-private fun TestPhone.takeSuggestion(field: String, suggestion: String, look: () -> Unit = {}) {
+internal fun TestPhone.takeSuggestion(field: String, suggestion: String, look: () -> Unit = {}) {
     screen.tap(field)
     repeat(2) {
         if (!screen.isSuggested(suggestion)) {
@@ -53,7 +53,7 @@ private fun TestPhone.takeSuggestion(field: String, suggestion: String, look: ()
 }
 
 /** From the search, for the entry that all of these fill in. */
-private fun TestPhone.chooseEntry() {
+internal fun TestPhone.chooseEntry() {
     screen.tap("Search")
     // Not all of it, as the field would say the same as the entry then.
     screen.type("example.c")
@@ -62,7 +62,7 @@ private fun TestPhone.chooseEntry() {
 }
 
 /** At a page, the user is also told each time that it isn't encrypted. */
-private fun TestPhone.agree() {
+internal fun TestPhone.agree() {
     screen.waitFor(INSECURE)
     screen.screenshot("fill-question")
     screen.tap("Fill in anyway")
@@ -229,14 +229,14 @@ addEventListener('message', event => {
 });
 </script>"""
 
-private const val USER_FIELD = "<input name=user autocomplete=username placeholder='Web user'>"
-private const val PASSWORD_FIELD =
+internal const val USER_FIELD = "<input name=user autocomplete=username placeholder='Web user'>"
+internal const val PASSWORD_FIELD =
     "<input name=password type=password autocomplete=current-password placeholder='Web password'>"
 
 /** Leaves room for the status bar, which is over the page. */
-private fun page(content: String) = "<body style='padding-top: 120px'>$content<p id=has></p><p id=frame></p>$TELL"
+internal fun page(content: String) = "<body style='padding-top: 120px'>$content<p id=has></p><p id=frame></p>$TELL"
 
-private fun TestPhone.withPages(vararg pages: Pair<String, String>, block: (FormServer) -> Unit) =
+internal fun TestPhone.withPages(vararg pages: Pair<String, String>, block: (FormServer) -> Unit) =
     FormServer(pages.toMap()).use { server ->
         openForm(WebFormActivity.intent(application, server.url(pages.first().first)))
         block(server)

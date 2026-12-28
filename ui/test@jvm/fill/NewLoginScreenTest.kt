@@ -1,0 +1,257 @@
+package no.rosbach.pass.ui.fill
+
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import kotlinx.coroutines.runBlocking
+import no.rosbach.pass.app.fill.NewLogin
+import no.rosbach.pass.app.fill.NewLoginState
+import no.rosbach.pass.app.fill.TypedLogin
+import no.rosbach.pass.cardsim.ManualTap
+import no.rosbach.pass.cardsim.TestKey
+import no.rosbach.pass.core.site.AppId
+import no.rosbach.pass.core.site.FillTarget
+import no.rosbach.pass.core.throwIfError
+import no.rosbach.pass.ui.Phone
+import no.rosbach.pass.ui.assertReachable
+import no.rosbach.pass.ui.edit.EditFixture
+import no.rosbach.pass.ui.reveal
+import no.rosbach.pass.ui.runPhoneTest
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalTestApi::class)
+@Timeout(180)
+class NewLoginScreenTest {
+    @TempDir
+    lateinit var directory: Path
+
+    private var fixtures = 0
+    private val tap = ManualTap()
+    private lateinit var fixture: EditFixture
+    private lateinit var model: NewLogin
+    private var discarded = 0
+
+    private val phones = listOf(
+        { Phone(Phone.SMALL) },
+        { Phone(Phone.SMALL, fontScale = 1.5f) },
+        { Phone(Phone.SMALL_TURNED, keyboard = Phone.TURNED_KEYBOARD) },
+        { Phone(Phone.LARGE) },
+    )
+
+    private fun test(
+        phone: Phone = Phone(Phone.LARGE),
+        target: FillTarget = NEW_SITE,
+        typed: String? = null,
+        isFilling: Boolean = typed == null,
+        isChange: Boolean = false,
+        recipients: List<TestKey> = listOf(EditFixture.testKey),
+        block: ComposeUiTest.() -> Unit,
+    ) {
+        fixture = EditFixture(directory.resolve("${fixtures++}"), recipients, tap)
+        try {
+            fixture.start(SHOP to "hunter2-example\nlogin: alice\nnote\n", OTHER to "pw\n")
+            tap.remove()
+            runBlocking { fixture.settings.update { it.copy(activeProfile = "personal") }.throwIfError() }
+            val login = typed?.let { TypedLogin(target, "bob", it.toCharArray()) }
+            model = runBlocking { NewLogin.begin(fixture.filling, target, "Shop", isChange, login) }
+            runPhoneTest(phone) {
+                setContent {
+                    phone.Screen { NewLoginScreen(model, "Shop", isFilling, hasUsernameField = true) { discarded++ } }
+                }
+                block()
+            }
+            model.close()
+        } finally {
+            fixture.close()
+        }
+    }
+
+    private fun ComposeUiTest.await(condition: () -> Boolean) {
+        waitUntil(timeoutMillis = 10_000) { condition() }
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.awaitText(text: String) =
+        await { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun ComposeUiTest.click(text: String) {
+        val node = onNodeWithText(text)
+        reveal(node)
+        node.performClick()
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.awaitSaved() = await { model.state.value is NewLoginState.Saved }
+
+    private fun field(label: String) = hasSetTextAction() and hasText(label)
+
+    @Test
+    fun `a new password shows what it is saved as, and that can be changed`() = test {
+        onNodeWithText("New password for new.example").assertIsDisplayed()
+        onNodeWithText("The entry is remembered for new.example.").assertExists()
+        val password = model.editor.password().concatToString()
+        assertTrue(password.isNotEmpty())
+        onNodeWithText(password).assertDoesNotExist()
+        click("Show")
+        onNodeWithText(password).assertExists()
+        click("Generate again")
+        onNodeWithText(password).assertDoesNotExist()
+        val second = model.editor.password().concatToString()
+        onNodeWithText(second).assertExists()
+        click("Copy")
+        assertEquals(second, fixture.clipboard)
+
+        onNode(field("Name")).performTextReplacement("bad//name")
+        await { onAllNodesWithText("Save and fill").fetchSemanticsNodes().isNotEmpty() }
+        await { model.editor.state.value?.canSave == false }
+        onNodeWithText("Save and fill").assertIsNotEnabled()
+        onNode(field("Name")).performTextReplacement("personal/new")
+        onNode(field("User name")).performTextReplacement("carol")
+        await { model.editor.state.value?.canSave == true }
+        onNodeWithText("Save and fill").assertIsEnabled()
+        click("Save and fill")
+        awaitSaved()
+        val filled = assertIs<NewLoginState.Saved>(model.state.value).filled
+        assertEquals("carol" to second, filled.username to filled.password?.concatToString())
+        // It is about to close.
+        onNodeWithText("New password for new.example").assertDoesNotExist()
+        assertEquals(0, discarded)
+        tap.hold(fixture.simulated)
+        fixture.rememberPin()
+        assertEquals("$second\nlogin: carol\nurl: https://new.example\n", fixture.content("personal/new"))
+    }
+
+    @Test
+    fun `an update says what it replaces, asks for the key, and can be a new entry instead`() =
+        test(target = SITE, typed = "typed") {
+            onNodeWithText("Save the login for example.com").assertIsDisplayed()
+            onNodeWithText(SHOP).assertIsDisplayed()
+            onNodeWithText("Only the password of this entry is replaced. Its other lines stay as they are.")
+                .assertIsDisplayed()
+            onNode(field("Name")).assertDoesNotExist()
+            click("Save as another")
+            onNode(field("Name")).assertExists()
+            assertEquals("$SHOP/bob", model.editor.state.value?.draft?.name)
+            click(SHOP)
+            click("Update")
+            awaitText(HOLD)
+            click("Cancel")
+            await { onAllNodesWithText("Update").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(0, discarded)
+            click("Update")
+            awaitText(HOLD)
+            onNodeWithText(SHOP).assertIsDisplayed()
+            tap.hold(fixture.simulated)
+            awaitSaved()
+            assertEquals("typed\nlogin: alice\nnote\n", fixture.content(SHOP))
+        }
+
+    @Test
+    fun `a password that is in use is only discarded after a question`() {
+        val phone = Phone(Phone.LARGE)
+        test(phone, typed = "typed") {
+            click("Cancel")
+            assertEquals(0, discarded)
+            onNodeWithText("Discard this login? It isn't saved.").assertIsDisplayed()
+            runOnUiThread { phone.back() }
+            waitForIdle()
+            onNodeWithText("Discard this login? It isn't saved.").assertDoesNotExist()
+            assertEquals("typed", model.editor.password().concatToString())
+            runOnUiThread { phone.back() }
+            waitForIdle()
+            click("Discard")
+            assertEquals(1, discarded)
+        }
+        test {
+            click("Cancel")
+            assertEquals(2, discarded)
+        }
+        test {
+            click("Show")
+            click("Cancel")
+            onNodeWithText("Discard this password? It isn't saved.").assertIsDisplayed()
+            click("Keep it")
+            assertEquals(2, discarded)
+            // As it was.
+            onNodeWithText(model.editor.password().concatToString()).assertExists()
+        }
+    }
+
+    @Test
+    fun `what goes wrong shows in the sheet, which stays`() =
+        test(typed = "typed", recipients = listOf(EditFixture.testKey, EditFixture.revokedKey)) {
+            click("Save")
+            await { (model.state.value as? NewLoginState.Open)?.problem != null }
+            assertFalse(fixture.listed.contains("new.example"))
+            await { onAllNodes(hasText("Commit a new public key", substring = true)).fetchSemanticsNodes().size == 1 }
+            onNodeWithText("Save").assertExists()
+            assertEquals("typed", model.editor.password().concatToString())
+        }
+
+    @Test
+    fun `a page that isn't encrypted is told of before anything is filled in`() =
+        test(target = NEW_SITE.copy(isSecure = false)) {
+            onNodeWithText("This page isn't encrypted. Others on the network can read what you fill in.").assertExists()
+        }
+
+    @Test
+    fun `everything can be reached, on each phone`() {
+        for (phone in phones) {
+            test(phone(), target = SITE) {
+                val new = assertReachable()
+                val expected = listOf("Show", "Copy", "Generate again", "Save and fill", "Cancel", SHOP, "Password")
+                assertTrue(new.containsAll(expected), "$new")
+                click("Show")
+                assertReachable()
+                click("Cancel")
+                assertEquals(listOf("Keep it", "Discard"), assertReachable())
+            }
+            test(phone(), target = SITE, isChange = true) {
+                val update = assertReachable()
+                assertTrue(update.containsAll(listOf("Update and fill", "Save as another", "Cancel")), "$update")
+                val held = fixture.changeAndHang(OTHER, "work/renamed")
+                click("Update and fill")
+                awaitText(HOLD)
+                tap.hold(fixture.simulated)
+                awaitText("It is saved. Sending your changes to the server. Keep the key there.")
+                assertEquals(listOf("Fill now"), assertReachable())
+                click("Fill now")
+                awaitSaved()
+                held.countDown()
+            }
+            test(phone(), recipients = listOf(EditFixture.testKey, EditFixture.expiredKey), typed = "typed") {
+                click("Save")
+                awaitText("Encrypt anyway")
+                val question = assertReachable()
+                assertTrue(question.containsAll(listOf("Encrypt anyway", "Cancel")), "$question")
+                click("Encrypt anyway")
+                awaitSaved()
+            }
+        }
+    }
+
+    private companion object {
+        const val SHOP = "personal/example.com"
+        const val OTHER = "work/other"
+        const val HOLD = "Hold your YubiKey to the back of the phone, or plug it in."
+        val BROWSER = AppId("com.android.chrome", "a".repeat(64))
+        val SITE = FillTarget.Website("example.com", isSecure = true, BROWSER)
+        val NEW_SITE = SITE.copy(host = "new.example")
+    }
+}

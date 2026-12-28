@@ -83,6 +83,15 @@
                 android:taskAffinity=""
                 android:theme="@android:style/Theme.Translucent.NoTitleBar"
                 android:windowSoftInputMode="adjustResize"/>
+        <!-- The same, for what was typed there. Android starts it, after the user has said that it should be saved. -->
+        <activity
+                android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale|locale|layoutDirection"
+                android:excludeFromRecents="true"
+                android:exported="false"
+                android:name="no.rosbach.pass.phone.fill.SaveActivity"
+                android:taskAffinity=""
+                android:theme="@android:style/Theme.Translucent.NoTitleBar"
+                android:windowSoftInputMode="adjustResize"/>
         <!-- Only Android can use it, as nobody else gets that permission. -->
         <service
                 android:exported="true"

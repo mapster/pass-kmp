@@ -1,5 +1,7 @@
 package no.rosbach.pass.phone
 
+import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.compose.setContent
@@ -72,5 +74,11 @@ class MainActivity : ProtectedActivity() {
     override fun onDestroy() {
         phone.onScreenClosed(forGood = isFinishing)
         super.onDestroy()
+    }
+
+    internal companion object {
+        /** Opens the app as it is, as the launcher does. */
+        fun opening(context: Context): Intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            .setClass(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 }

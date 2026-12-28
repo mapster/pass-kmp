@@ -48,7 +48,10 @@ enum class FormKind {
  *
  * [host] is null for the fields of an app itself, and else what
  * [normalizedHost][no.rosbach.pass.core.site.normalizedHost] gave. [isSecure] is null when that isn't known.
- * [typedUsername] is what is in the field for the user name already, and isn't in [toString].
+ * [typedUsername], [typedPassword] and [typedNewPassword] are what is in the fields already, and aren't in [toString].
+ * Android only tells that when the user wants to save it. Before that, they are null, whatever is in the fields.
+ *
+ * **String exposure:** the two passwords are strings, as Android gives them.
  */
 class LoginForm<Id>(
     val kind: FormKind,
@@ -58,6 +61,8 @@ class LoginForm<Id>(
     val password: Id?,
     val newPasswords: List<Id>,
     val typedUsername: String?,
+    val typedPassword: String? = null,
+    val typedNewPassword: String? = null,
 ) {
     override fun toString(): String = "LoginForm($kind, $host)"
 }

@@ -35,6 +35,22 @@ sealed interface FillState {
     data object Cancelled : FillState
 }
 
+/** The app that has the form. */
+val FillTarget.packageName: String
+    get() = when (this) {
+        is FillTarget.Website -> browser.packageName
+        is FillTarget.App -> id.packageName
+        is FillTarget.Claimed -> id.packageName
+    }
+
+/** Whether others can read what is sent to it, or may be able to. An app doesn't say. */
+val FillTarget.isInsecure: Boolean
+    get() = when (this) {
+        is FillTarget.Website -> isSecure != true
+        is FillTarget.Claimed -> isSecure != true
+        is FillTarget.App -> false
+    }
+
 /**
  * Why the user is asked before [entry] is filled in for [target]: with [isGuess], since it may be the wrong one, and
  * with [isInsecure], since others can read what is sent to the site, or may be able to. At least one of them is so.
@@ -50,11 +66,22 @@ data class FillQuestion(
 /**
  * The values of [entry] that the form gets. **[username] and [password] go to Android as they are, and nowhere else.**
  * [username] is null when the entry has none, and [password] when the form didn't ask for it. With [isRemembered], the
- * entry is offered first from now on, as the user has chosen it. `clear()` wipes the password.
+ * entry is offered first from now on, as the user has chosen it. `clear()` wipes the passwords.
+ *
+ * With [isNew], [password] was just saved, and is for the fields for a new one. [oldPassword] is the one that it has
+ * replaced in the entry, or null when that is a new one too.
  */
-class Filled(val entry: EntryName, val username: String?, val password: CharArray?, val isRemembered: Boolean) {
+class Filled(
+    val entry: EntryName,
+    val username: String?,
+    val password: CharArray?,
+    val isRemembered: Boolean,
+    val isNew: Boolean = false,
+    val oldPassword: CharArray? = null,
+) {
     fun clear() {
         password?.fill('\u0000')
+        oldPassword?.fill('\u0000')
     }
 
     override fun toString(): String = "Filled"

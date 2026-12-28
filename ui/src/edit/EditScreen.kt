@@ -172,7 +172,7 @@ private val EditorState.asks: Boolean
     }
 
 /** Whether there is a name to say something about. The start of one, such as `personal/`, isn't wrong yet. */
-private val EditorState.showsName: Boolean
+internal val EditorState.showsName: Boolean
     get() = nameProblem != null && draft.name.isNotBlank() && !draft.name.endsWith('/')
 
 /** What must be there before it can be saved, when nothing else says so. */
@@ -257,7 +257,7 @@ private fun Password(model: MainModel, state: EditorState, fields: DraftFields, 
 }
 
 @Composable
-private fun LineField(
+internal fun LineField(
     text: TextFieldState,
     label: String,
     fields: DraftFields,

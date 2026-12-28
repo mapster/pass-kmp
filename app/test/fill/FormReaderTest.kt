@@ -794,6 +794,33 @@ class FormReaderTest {
     }
 
     @Test
+    fun `a typed password is given as it is, and only that of the site that the form is of`() {
+        fun password(id: String, text: String, focused: Boolean = false) =
+            input(id, "password", "current-password", text = text, focused = focused)
+        val login = page("example.com", input("u", "email", text = "alice"), password("p", " a b ", focused = true))
+        val frame = page("other.example", input("fu", "email", text = "eve"), password("fp", "theirs"))
+        val form = assertNotNull(read(login, frame))
+        assertEquals(
+            listOf("alice", " a b ", null), listOf(form.typedUsername, form.typedPassword, form.typedNewPassword),
+        )
+        // In an empty form, what another site has isn't taken for it.
+        val empty = page("example.com", input("u", "email", focused = true), password("p", ""))
+        val none = assertNotNull(read(empty, frame))
+        assertEquals("example.com" to null, none.host to none.typedPassword)
+        assertNull(none.typedUsername)
+
+        val change = assertNotNull(
+            read(
+                page(
+                    "example.com", password("old", "before", focused = true),
+                    input("n1", "password", "new-password", text = "after"), input("n2", "password", "new-password"),
+                ),
+            ),
+        )
+        assertEquals("before" to "after", change.typedPassword to change.typedNewPassword)
+    }
+
+    @Test
     fun `the time to read a page with many nodes and a hundred levels grows no faster than the page`() {
         fun pageWith(nodes: Int): FormNode<String> {
             var branch = input("p", "password", focused = true)

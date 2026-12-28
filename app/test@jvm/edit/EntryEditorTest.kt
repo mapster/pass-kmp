@@ -119,6 +119,44 @@ class EntryEditorTest {
     }
 
     @Test
+    fun `a new entry can begin with what is known, and its password is wiped with the draft`() = runBlocking {
+        start()
+        val password = "typed elsewhere".toCharArray()
+        assertTrue(editor.create("personal", "example.com", "me\nand you", "https://example.com", password))
+        assertEquals("personal/example.com", state.draft.name)
+        // As when it is pasted.
+        assertEquals("me and you", state.draft.login)
+        assertFalse(state.isPasswordShown)
+        assertTrue(state.isDirty)
+        assertTrue(state.canSave)
+        assertEquals("typed elsewhere", password())
+
+        // Another one can't take its place, and doesn't stay in memory either.
+        val refused = "refused".toCharArray()
+        assertFalse(editor.create(null, "other", "", "", refused))
+        assertTrue(isWiped(refused))
+        assertEquals("personal/example.com", state.draft.name)
+
+        editor.discard()
+        assertNull(editor.state.value)
+        assertTrue(isWiped(password))
+        // Without a password, nothing is lost with it.
+        assertTrue(editor.create(null, "a", "me", "", null))
+        assertFalse(state.isDirty)
+        assertFalse(state.canSave)
+    }
+
+    @Test
+    fun `a name from elsewhere is checked like a typed one`() = runBlocking {
+        start()
+        assertTrue(editor.create(null, "../a\u0000", "", "", "pw".toCharArray()))
+        assertNotNull(state.nameProblem)
+        assertFalse(state.canSave)
+        editor.save()
+        assertEquals(EditorPhase.Editing, phase)
+    }
+
+    @Test
     fun `without a PIN it stays unpushed and nothing asks`() = runBlocking {
         start()
         clone.forgetPin()

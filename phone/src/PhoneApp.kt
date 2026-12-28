@@ -5,11 +5,14 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.util.Log
 import android.view.autofill.AutofillId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -23,6 +26,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -46,8 +50,12 @@ import no.rosbach.pass.app.fill.AwayInSettings
 import no.rosbach.pass.app.fill.FillOffer
 import no.rosbach.pass.app.fill.Filling
 import no.rosbach.pass.app.fill.JustFilled
+import no.rosbach.pass.app.fill.NewLogin
+import no.rosbach.pass.app.fill.NewLogins
 import no.rosbach.pass.app.fill.Offers
+import no.rosbach.pass.app.fill.TypedLogin
 import no.rosbach.pass.app.fill.clearDecrypted
+import no.rosbach.pass.app.fill.packageName
 import no.rosbach.pass.app.isPinHidden
 import no.rosbach.pass.app.keepAlive
 import no.rosbach.pass.app.notices.Notices
@@ -56,9 +64,12 @@ import no.rosbach.pass.app.store.LocalNetwork
 import no.rosbach.pass.app.store.StoreSession
 import no.rosbach.pass.crypto.card.CardConnector
 import no.rosbach.pass.phone.card.KeyListener
-import no.rosbach.pass.phone.fill.FillActivity
 import no.rosbach.pass.phone.fill.FillSettings
+import no.rosbach.pass.phone.fill.Handover
+import no.rosbach.pass.phone.fill.SaveActivity
+import no.rosbach.pass.phone.fill.SheetActivity
 import no.rosbach.pass.phone.fill.loadPublicSuffixes
+import no.rosbach.pass.phone.fill.nameOf
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 
@@ -119,12 +130,33 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
     /** What the suggestions in other apps stand for. */
     internal val offers = Offers<FillOffer<AutofillId>>(Clock.System, TimeWithSleep)
 
+    /** The logins from other apps that aren't saved yet. They outlive the windows that show them. */
+    val newLogins: NewLogins = NewLogins(scope)
+
+    /** Has the user asked about [typed], which this takes over. Null when there is no store to save it in. */
+    internal fun beginTyped(typed: TypedLogin, packages: PackageManager): Deferred<NewLogin?> = scope.async {
+        try {
+            val _ = withTimeoutOrNull(OPENING_TIME) { state.first { it != AppState.Starting } }
+            val filling = filling.value ?: return@async null
+            val appName = packages.nameOf(typed.target.packageName)
+            NewLogin.begin(filling, typed.target, appName, isChange = false, typed).also(newLogins::add)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logFailure("The login can't be shown", e)
+            null
+        }
+    }.also { beginning ->
+        // When it has begun, that has the password.
+        val _ = beginning.invokeOnCompletion { if (it != null || beginning.getCompleted() == null) typed.clear() }
+    }
+
     private val mutableFilling = MutableStateFlow<Filling?>(null)
 
     /** Null until the state is [AppState.Ready]. */
     internal val filling: StateFlow<Filling?> = mutableFilling.asStateFlow()
 
-    /** How many [FillActivity] can be seen. */
+    /** How many [SheetActivity] can be seen. */
     private val fillScreens = MutableStateFlow(0)
 
     /** For when one of them has sent the user to turn NFC on. Only on the main thread. */
@@ -228,9 +260,11 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
     }
 
     /** What must not be lost now. It says nothing before the settings have been read. */
-    private fun needs(): Flow<KeepAlive> = combine(secrets, main, ::Pair).transformLatest { [secrets, main] ->
-        if (secrets != null) emitAll(keepAlive(app.card, secrets, listOfNotNull(main?.editor?.state)))
-    }
+    private fun needs(): Flow<KeepAlive> =
+        combine(secrets, main, newLogins.all, ::Triple).transformLatest { [secrets, main, logins] ->
+            val editors = listOfNotNull(main?.editor) + logins.map { it.editor }
+            if (secrets != null) emitAll(keepAlive(app.card, secrets, editors.map { it.state }))
+        }
 
     private fun forgetPin() {
         app.card.clearPin()
@@ -248,6 +282,7 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
         app.card.forgetIfDue()
         secrets.value?.clearIfDue()
         justFilled.clearIfDue()
+        Handover.clearIfDue()
     }
 
     /** Whether the user has this app fill in others. Android tells nobody of a change. */
@@ -346,9 +381,13 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
 
     /**
      * Ends the app and its process, as Quit does on the desktop, see [Quitting.quit]. So the next start is a new one.
-     * Only on the main thread, as the others below.
+     * Only on the main thread, as the others below. A login for another app that may be in use is shown first, as the
+     * user has to say what to do with that.
      */
-    fun quit() = quitting.quit()
+    fun quit() {
+        if (newLogins.latest?.mayBeInUse != true) return quitting.quit()
+        context.startActivity(SaveActivity.intent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 
     /** The user keeps the draft, and so the app goes on. */
     fun stay() {
@@ -368,6 +407,7 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
     /** As on the desktop, in the same order. */
     private suspend fun close() {
         step("Wiping the draft") { mutableMain.value?.editor?.close() }
+        step("Wiping the logins for other apps") { newLogins.closeAll() }
         step("Stopping what goes on") { check(scope.cancelAtEnd()) { "Something can't be stopped" } }
         step("Clearing the clipboard") { val _ = secrets.value?.closeAtEnd() }
         // It forgets the PIN and locks the card, for which it waits 2 seconds at most.
@@ -404,5 +444,6 @@ class PhoneApp(private val context: Context, connector: CardConnector) {
 
         val LISTENING_END_TIME = 1.seconds
         val SYNCING_TIME = 30.seconds
+        val OPENING_TIME = 10.seconds
     }
 }

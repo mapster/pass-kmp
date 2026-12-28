@@ -3,6 +3,7 @@ package no.rosbach.pass.app.edit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -118,6 +119,9 @@ class EntryEditor(
     private var open: Open? = null
     private var isClosed = false
 
+    /** Ends with this, so that [scope] doesn't keep an editor that is closed. */
+    private var ending: Job? = null
+
     private var draftNumber = 0
 
     /** Goes on from one draft to the next, so that what was typed for the last one can't end up in this one. */
@@ -139,7 +143,7 @@ class EntryEditor(
 
     init {
         // Undispatched, so that this is also done when the scope has ended already.
-        val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        ending = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
             } finally {
@@ -181,13 +185,25 @@ class EntryEditor(
      * Begins a new entry, whose name starts as `<profile>/`. Returns false, and does nothing, while there is a changed
      * draft, and after [close].
      */
-    fun create(profile: String?): Boolean = synchronized(lock) {
-        if (!canBegin()) return false
-        val name = if (profile == null) "" else "$profile/"
-        val draft = Draft(name, "", "", "")
-        begin(Open(++draftNumber, editing = null, opened = null, draft, CharArray(0), ++passwordNumber))
-        true
-    }
+    fun create(profile: String?): Boolean = create(profile, name = "", login = "", url = "", password = null)
+
+    /**
+     * Begins a new entry [name] in [profile], with what is known about it. All of it is checked as what is typed, so it
+     * can be from another app. A [password] counts as a change. It belongs to the editor from here on, whatever this
+     * returns, and is wiped when the draft is gone. That is as for the other one.
+     */
+    fun create(profile: String?, name: String, login: String, url: String, password: CharArray?): Boolean =
+        synchronized(lock) {
+            if (!canBegin()) {
+                password?.fill('\u0000')
+                return false
+            }
+            val path = if (profile == null) name else "$profile/$name"
+            val draft = Draft(path, "", "", "").changed { it.copy(login = login, url = url) }
+            val number = ++passwordNumber
+            begin(Open(++draftNumber, editing = null, opened = null, draft, password ?: CharArray(0), number))
+            true
+        }
 
     /**
      * Begins to edit [opened], which is the entry [name]. It belongs to the editor from here on, whatever this returns.
@@ -355,8 +371,10 @@ class EntryEditor(
 
     /** Ends and wipes the draft, for good. What is being saved is saved all the same, if [scope] lets it. */
     override fun close(): Unit = synchronized(lock) {
+        if (isClosed) return
         isClosed = true
         open?.let(::end)
+        ending?.cancel()
     }
 
     /** Only while holding [lock]. */

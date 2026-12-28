@@ -9,6 +9,9 @@ import android.service.autofill.Field
 import android.service.autofill.FillResponse
 import android.service.autofill.InlinePresentation
 import android.service.autofill.Presentations
+import android.service.autofill.SaveInfo
+import android.service.autofill.SaveInfo.SAVE_DATA_TYPE_PASSWORD
+import android.service.autofill.SaveInfo.SAVE_DATA_TYPE_USERNAME
 import android.view.autofill.AutofillId
 import android.view.inputmethod.InlineSuggestionsRequest
 import android.widget.RemoteViews
@@ -17,17 +20,24 @@ import androidx.autofill.inline.UiVersions
 import androidx.autofill.inline.v1.InlineSuggestionUi
 import no.rosbach.pass.app.fill.FillOffer
 import no.rosbach.pass.app.fill.FillWish
+import no.rosbach.pass.app.fill.FormKind.CHANGE_PASSWORD
+import no.rosbach.pass.app.fill.FormKind.LOGIN
+import no.rosbach.pass.app.fill.FormKind.NEW_PASSWORD
+import no.rosbach.pass.app.fill.FormKind.USERNAME_ONLY
 import no.rosbach.pass.app.fill.Offers
+import no.rosbach.pass.app.text.NEW_PASSWORD as NEW_PASSWORD_TEXT
 import no.rosbach.pass.app.text.SEARCH_IN_PASS
 import no.rosbach.pass.app.text.suggestionText
 import no.rosbach.pass.core.EntryName
+import no.rosbach.pass.core.site.FillTarget
 import no.rosbach.pass.phone.MainActivity
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
 /**
- * What Android shows at a field: some entries, and the search. All it gets are the names of entries, which are no
- * secrets, and a number for each in [offers]. Nothing is decrypted before the user has chosen one, in [FillActivity].
+ * What Android shows at a field: some entries, and the search, and before them a new password where a form wants one.
+ * All it gets are the names of entries, which are no secrets, and a number for each in [offers]. Nothing is decrypted
+ * before the user has chosen one, in [FillActivity].
  *
  * With [inline], they are shown by the keyboard, where that can, and else in a menu at the field.
  */
@@ -37,19 +47,48 @@ internal class Suggestions(
     private val wish: FillWish<AutofillId>,
     private val inline: InlineSuggestionsRequest?,
 ) {
-    /** For the best of [entries], which come first, and then the search. */
+    private val form = wish.form
+
+    /** Without the fields for a new password, when there is one for the old, as an entry has that. */
+    private val fieldsForEntry =
+        listOfNotNull(form.username, form.password) + form.newPasswords.takeIf { form.kind == NEW_PASSWORD }.orEmpty()
+
+    /** For the best of [entries], and then the search. */
     fun response(entries: List<EntryName>): FillResponse {
-        // The search always has its place.
-        val room = (inline?.maxSuggestionCount ?: Int.MAX_VALUE).coerceAtLeast(1) - 1
-        val shown: List<EntryName?> = entries.take(MOST.coerceAtMost(room)) + null
+        val new = FillOffer(wish, entry = null, isNew = true).takeIf { form.newPasswords.isNotEmpty() }
+        // That and the search always have their place.
+        val room = (inline?.maxSuggestionCount ?: Int.MAX_VALUE) - 1 - (if (new == null) 0 else 1)
+        val others = entries.take(MOST.coerceAtMost(room).coerceAtLeast(0)) + null
+        val offers = listOfNotNull(new) + others.map { FillOffer(wish, it) }.filter { fieldsForEntry.isNotEmpty() }
         val response = FillResponse.Builder()
-        for ([i, entry] in shown.withIndex()) response.addDataset(suggestion(i, entry))
+        for ([i, offer] in offers.withIndex()) response.addDataset(suggestion(i, offer))
+        saveInfo()?.let(response::setSaveInfo)
         return response.build()
     }
 
-    private fun suggestion(index: Int, entry: EntryName?): Dataset {
-        val text = entry?.suggestionText()
-        val [title, login] = (text?.title ?: SEARCH_IN_PASS) to text?.login
+    /**
+     * Has Android ask whether to save what the user has typed, once the form is gone. It only looks at the password
+     * then: when that is what was filled in, there is nothing to ask. One changed letter is something else.
+     *
+     * A user name without a password is kept for the next page, and nothing is asked about it alone.
+     */
+    private fun saveInfo(): SaveInfo? {
+        val [field, type] = when (form.kind) {
+            LOGIN -> form.password to SAVE_DATA_TYPE_USERNAME.or(SAVE_DATA_TYPE_PASSWORD)
+            NEW_PASSWORD, CHANGE_PASSWORD ->
+                form.newPasswords.firstOrNull() to SAVE_DATA_TYPE_USERNAME.or(SAVE_DATA_TYPE_PASSWORD)
+            USERNAME_ONLY -> form.username to SAVE_DATA_TYPE_USERNAME
+        }
+        if (field == null) return null
+        val delay = if (form.kind == USERNAME_ONLY) SaveInfo.FLAG_DELAY_SAVE else 0
+        // An app may show the next screen in the same activity. A web view tells Android itself when a form is sent.
+        val ending = if (wish.target is FillTarget.App) SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE else 0
+        return SaveInfo.Builder(type, arrayOf(field)).setFlags(delay or ending).build()
+    }
+
+    private fun suggestion(index: Int, offer: FillOffer<AutofillId>): Dataset {
+        val text = offer.entry?.suggestionText()
+        val [title, login] = (text?.title ?: if (offer.isNew) NEW_PASSWORD_TEXT else SEARCH_IN_PASS) to text?.login
         val menu = RemoteViews(context.packageName, android.R.layout.simple_list_item_1).apply {
             setTextViewText(android.R.id.text1, listOfNotNull(title, login).joinToString("\n"))
         }
@@ -58,8 +97,10 @@ internal class Suggestions(
             ?.let { inlined(it, title, login) }?.let(presentations::setInlinePresentation)
         val dataset = Dataset.Builder(presentations.build())
         // Without a value, as it isn't known yet.
-        for (field in listOfNotNull(wish.form.username, wish.form.password)) dataset.setField(field, null)
-        return dataset.setAuthentication(opening(offers.add(FillOffer(wish, entry))).intentSender).build()
+        val fields = if (offer.isNew) listOfNotNull(form.username, form.password) + form.newPasswords
+        else fieldsForEntry
+        for (field in fields) dataset.setField(field, null)
+        return dataset.setAuthentication(opening(offers.add(offer)).intentSender).build()
     }
 
     /** Null when the keyboard wants something else than this knows of. */

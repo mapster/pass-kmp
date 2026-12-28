@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.select
 import no.rosbach.pass.app.Settings
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.card.CardUse
@@ -31,7 +30,6 @@ import no.rosbach.pass.core.ifError
 import no.rosbach.pass.core.ok
 import no.rosbach.pass.core.search.SearchHit
 import no.rosbach.pass.core.site.FillTarget
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -57,10 +55,6 @@ import kotlin.time.Instant
  */
 class FillModel(private val filling: Filling, val target: FillTarget, val form: FormKind, start: EntryName?) :
     AutoCloseable {
-    init {
-        require(form != FormKind.NEW_PASSWORD) { "There is no password for a new account yet" }
-    }
-
     private val card = filling.card
     private val scope =
         CoroutineScope(filling.scope.coroutineContext + SupervisorJob(filling.scope.coroutineContext.job))
@@ -94,10 +88,11 @@ class FillModel(private val filling: Filling, val target: FillTarget, val form: 
     private var waiting: Fill? = null
     private var filled: Filled? = null
 
-    /** What [filled] waits for, or null when it is to go out. */
-    private var sending: Sending? = null
     private var isClosed = false
     private val tasks: EntryTasks = EntryTasks(filling.copier, card, scope, lock, onChange = ::update)
+
+    /** What [filled] waits for. */
+    private val sending: Sending = Sending(filling, scope, lock, onChange = ::update)
 
     private val mutableState = MutableStateFlow(currentState())
     val state: StateFlow<FillState> = mutableState.asStateFlow()
@@ -170,11 +165,7 @@ class FillModel(private val filling: Filling, val target: FillTarget, val form: 
 
     /** Asks, or opens the entry. Only while holding [lock]. */
     private fun begin(choice: Choice, isGuess: Boolean) {
-        val isInsecure = when (target) {
-            is FillTarget.Website -> target.isSecure != true
-            is FillTarget.Claimed -> target.isSecure != true
-            is FillTarget.App -> false
-        }
+        val isInsecure = target.isInsecure
         if (!isGuess && !isInsecure) return open(choice)
         step = Step.Confirming(choice, FillQuestion(target, choice.entry, form, isGuess, isInsecure))
         update()
@@ -206,23 +197,23 @@ class FillModel(private val filling: Filling, val target: FillTarget, val form: 
         }
         tasks.followCard()
         // That needs the user, and the card, which must not be held up by this.
-        if (sending != null && tasks.isAskedElsewhere) sending = null
+        if (tasks.isAskedElsewhere) sending.drop()
         val opening = step as? Step.Opening
         // The user didn't give the PIN, or didn't bring the card.
         if (opening != null && filled == null && waiting == null && tasks.isIdle && tasks.failure == null) {
             step = if (opening.choice.isFromSearch) Step.Choosing else Step.Cancelled
         }
         mutablePhase.value = tasks.phase
-        mutableIsCardNeeded.value = sending != null
+        mutableIsCardNeeded.value = sending.state != null
         mutableState.value = currentState()
     }
 
     /** Only while holding [lock]. */
     private fun currentState(): FillState {
         filled?.let {
-            return when (sending) {
-                Sending.LOOKING -> FillState.Opening(it.entry, QuickPhase.Working(null))
-                Sending.SHOWN -> FillState.Sending(it.entry)
+            return when (sending.state) {
+                Sending.State.LOOKING -> FillState.Opening(it.entry, QuickPhase.Working(null))
+                Sending.State.SHOWN -> FillState.Sending(it.entry)
                 null -> FillState.Done(it)
             }
         }
@@ -288,7 +279,7 @@ class FillModel(private val filling: Filling, val target: FillTarget, val form: 
      */
     fun back(): Boolean = synchronized(lock) {
         // What there is to fill in is never given up for the sync.
-        if (sendNow()) return true
+        if (sending.stop()) return true
         if (tasks.back(phase.value)) return true
         val question = step as? Step.Confirming
         if (question?.choice?.isFromSearch != true) return false
@@ -310,15 +301,7 @@ class FillModel(private val filling: Filling, val target: FillTarget, val form: 
 
     /** Fills in without waiting for the changes to be sent, and returns whether it did wait for that. */
     @IgnorableReturnValue
-    fun fillNow(): Boolean = synchronized(lock) { sendNow() }
-
-    /** Only while holding [lock]. */
-    private fun sendNow(): Boolean {
-        if (sending == null) return false
-        sending = null
-        update()
-        return true
-    }
+    fun fillNow(): Boolean = synchronized(lock) { sending.stop() }
 
     /**
      * To be called when the user goes to something else, and this can't be seen any more. It then asks for nothing:
@@ -328,7 +311,7 @@ class FillModel(private val filling: Filling, val target: FillTarget, val form: 
      */
     fun leave(): Unit = synchronized(lock) {
         if (isClosed || filled != null) {
-            val _ = sendNow()
+            val _ = sending.stop()
             return
         }
         val left = step
@@ -351,7 +334,7 @@ class FillModel(private val filling: Filling, val target: FillTarget, val form: 
                     // It may have been stopped after the last look at that.
                     if (tasks.isRunning(this)) outcome = fill(choice, opened.entry) else opened.entry.clear()
                     // Before anyone hears that the card isn't in use any more.
-                    if (filled != null) beginSending()
+                    if (filled != null) sending.begin()
                 }
             }.ifError { return it.err() }
             return outcome
@@ -360,40 +343,6 @@ class FillModel(private val filling: Filling, val target: FillTarget, val form: 
         /** Not before, as the task must have ended by then, for the sync that follows the use of a card. */
         override fun onSuccess() = update()
     }
-
-    /** Whether it is still being looked at if the card is there, or the user is told that it is needed. */
-    private enum class Sending { LOOKING, SHOWN }
-
-    /** Has [filled] wait for the changes that aren't pushed, if there are any. Only while holding [lock]. */
-    private fun beginSending() {
-        if (!filling.sync.hasUnsent || !card.isPinCached()) return
-        sending = Sending.LOOKING
-        update()
-        scope.launch {
-            delay(SENDING_TIME)
-            fillNow()
-        }
-        scope.launch {
-            if (isCardThere()) {
-                synchronized(lock) {
-                    if (sending != null) sending = Sending.SHOWN
-                    update()
-                }
-                // It outlives this, and ends by itself.
-                val sync = filling.scope.launch { filling.sync.sendChanges() }
-                val watch = launch { while (isCardThere()) delay(LOOKING_PAUSE) }
-                select {
-                    sync.onJoin {}
-                    watch.onJoin {}
-                }
-                watch.cancel()
-            }
-            fillNow()
-        }
-    }
-
-    /** Android doesn't say when a card has left, so it has to be opened for that. */
-    private suspend fun isCardThere(): Boolean = card.isPresent() is Outcome.Ok
 
     /**
      * Takes over [entry]. From then on this is done, whatever is stopped. With [isSameUse], this is the second
@@ -439,9 +388,6 @@ class FillModel(private val filling: Filling, val target: FillTarget, val form: 
     }
 
     private companion object {
-        val SENDING_TIME = 10.seconds
-        val LOOKING_PAUSE = 500.milliseconds
-
         /** How long the search waits for the entries that come first. */
         val RANKING_TIME = 1.seconds
     }

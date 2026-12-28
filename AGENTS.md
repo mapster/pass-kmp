@@ -136,6 +136,14 @@ Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m qu
   this window's own.
 - `FormReader` only trusts the host that a *field* has itself, never that of the page around it, as a frame of another
   site is within that. `app/test/fill/Forms.kt` has what Android really gives; record more there, rather than guess.
+- A login that isn't in the store yet is a `NewLogin` of `app`: a new password in `FillActivity`, or what was typed, in
+  `SaveActivity`. Its draft outlives the window. `PhoneApp.newLogins` has all of them, `KeepAlive` follows them, and
+  the notification leads back, by `SaveActivity` without a number. Both activities are a `SheetActivity`.
+- Nothing is filled in before it is saved, and nothing is said to be saved before that. Whoever changes `NewLogin` must
+  keep the draft through every failure. An update always decrypts the entry first, for its `EntryVersion`.
+- What was typed goes from `onSaveRequest` to `SaveActivity` through `Handover`, and the intent only has a number.
+  Android gives what is typed in `onSaveRequest` alone, never for a fill. It only asks when the *password* isn't what we
+  filled in, as that is the only field in `Suggestions.saveInfo`.
 - For the self-tests, `NativeFormActivity` and `WebFormActivity` stand for other apps, in a process and in tasks of
   their own. Open them with `openForm`, which gives an empty form each time.
   `FormServer` has their pages. `PhoneApplication.isOurs` says no for them, and only for those of the test app.

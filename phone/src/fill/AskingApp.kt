@@ -7,20 +7,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import no.rosbach.pass.app.fill.Browsers
 import no.rosbach.pass.app.fill.FillWish
-import no.rosbach.pass.app.fill.FormKind
 import no.rosbach.pass.app.fill.FormReader
 import no.rosbach.pass.app.fill.fillTarget
 import no.rosbach.pass.core.site.AppId
 
 /**
  * The form that the user is at in the app [packageName], or null when there is none that this fills in. Waits for the
- * other app and for Android, but never on the main thread. A new password isn't filled in yet. A screen that can't be
- * read has no form either.
+ * other app and for Android, but never on the main thread. A screen that can't be read has no form either.
  */
 internal suspend fun PackageManager.readWish(structure: AssistStructure, packageName: String): FillWish<AutofillId>? {
     val windows = withContext(Dispatchers.IO) { structure.windows() } ?: return null
     val form = withContext(Dispatchers.Default) { FormReader().read(windows) } ?: return null
-    if (form.kind == FormKind.NEW_PASSWORD) return null
     return FillWish(fillTarget(withContext(Dispatchers.IO) { appId(packageName) }, form, Browsers()), form)
 }
 

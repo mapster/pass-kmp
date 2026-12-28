@@ -471,8 +471,7 @@ class FillModelTest {
             second.leave()
             clone.until { second.state.value == FillState.Cancelled }
             model.leave()
-            clone.until { clone.card.wanted.value == null }
-            assertEquals(QuickPhase.Searching, second.phase.value)
+            clone.until { clone.card.wanted.value == null && second.phase.value == QuickPhase.Searching }
         }
 
         // While the site list is on its way.

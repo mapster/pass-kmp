@@ -304,6 +304,7 @@ class FormReader {
         val username = usernameIn(fields, kind)
         return LoginForm(
             kind, host, isSecure, username?.id, password?.id, newPasswords.map { it.id }, username?.typed(),
+            password?.typedSecret(), newPasswords.firstNotNullOfOrNull { it.typedSecret() },
         )
     }
 
@@ -392,6 +393,9 @@ class FormReader {
     }
 
     private fun Field<*>.typed(): String? = text?.takeUnless { it.isBlank() }
+
+    /** Exactly as it is, as spaces count too. */
+    private fun Field<*>.typedSecret(): String? = text?.takeUnless { it.isEmpty() }
 
     private fun <Id> LoginForm<Id>.has(id: Id): Boolean = id == username || id == password || id in newPasswords
 

@@ -25,6 +25,7 @@ import no.rosbach.pass.core.errors.CardIoError
 import no.rosbach.pass.core.errors.CardStatusError
 import no.rosbach.pass.core.errors.CardUnavailable
 import no.rosbach.pass.core.errors.CardUnavailableReason
+import no.rosbach.pass.core.errors.ClipboardBusy
 import no.rosbach.pass.core.errors.CopyError
 import no.rosbach.pass.core.errors.FieldMissing
 import no.rosbach.pass.core.errors.MalformedCardData
@@ -146,6 +147,9 @@ class EntryCopier(
         scope.launch(Dispatchers.IO) { usage.record(name) }
         return Copied(name, field, number).ok()
     }
+
+    /** Copies the [password] of a draft, which has no entry yet. The caller still owns it. */
+    internal fun copyDraft(password: CharArray): Outcome<Int, ClipboardBusy> = clipboard.copy(password, secret = true)
 
     /** Runs [use], and once more when it turns out that there was no card. */
     private suspend fun <T> whenCardIsThere(use: suspend () -> Outcome<T, CopyError>): Outcome<T, CopyError> =

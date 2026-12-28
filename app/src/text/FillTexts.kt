@@ -4,6 +4,7 @@ import no.rosbach.pass.app.fill.FillQuestion
 import no.rosbach.pass.app.fill.Filled
 import no.rosbach.pass.app.fill.FormKind
 import no.rosbach.pass.app.fill.RememberedChoice
+import no.rosbach.pass.app.fill.isInsecure
 import no.rosbach.pass.core.EntryName
 import no.rosbach.pass.core.site.AppId
 import no.rosbach.pass.core.site.FillTarget
@@ -33,6 +34,9 @@ fun RememberedChoice.shownName(): String {
     return listOfNotNull(site, app).joinToString(" in ")
 }
 
+/** What makes a password for a new account, or for one that gets another, in a suggestion. */
+const val NEW_PASSWORD: String = "New password…"
+
 /** What opens the search, in a suggestion and in our own window. */
 const val SEARCH_IN_PASS: String = "Search in pass…"
 
@@ -50,21 +54,45 @@ fun FillQuestion.text(appName: String): String {
     }
     return listOfNotNull(
         "Fill the $what for ${whose.forDisplay()} in ${app.shownName(appName)}?".takeIf { isGuess },
-        (if (isSecure == false) "This page isn't encrypted." else "This page may not be encrypted.")
-            .plus(" Others on the network can read what you fill in.").takeIf { isInsecure },
+        insecureNote(isSecure).takeIf { isInsecure },
     ).joinToString("\n")
 }
+
+private fun insecureNote(isSecure: Boolean?): String =
+    (if (isSecure == false) "This page isn't encrypted." else "This page may not be encrypted.") +
+        " Others on the network can read what you fill in."
+
+/** What to know before something is filled in for it, or null. */
+fun FillTarget.insecureNote(): String? = when (this) {
+    is FillTarget.Website -> insecureNote(isSecure)
+    is FillTarget.Claimed -> insecureNote(isSecure)
+    is FillTarget.App -> null
+}.takeIf { isInsecure }
+
+/** What the sheet for a [NewLogin][no.rosbach.pass.app.fill.NewLogin] is for. */
+fun FillTarget.newLoginTitle(appName: String, isTyped: Boolean): String =
+    (if (isTyped) "Save the login for " else "New password for ") + shownName(appName)
 
 /** That what the user chooses in the search is offered first from then on, or why it isn't. */
 fun rememberedNote(target: FillTarget, appName: String, isRemembered: Boolean): String =
     if (isRemembered) "What you choose is remembered for ${target.shownName(appName)}."
     else "This app can't be told apart from others, so nothing is remembered for it."
 
+/** The same for an entry that is about to be saved from there. */
+fun savedForNote(target: FillTarget, appName: String, isRemembered: Boolean): String =
+    if (isRemembered) "The entry is remembered for ${target.shownName(appName)}."
+    else "This app can't be told apart from others, so the entry isn't remembered for it."
+
 /** What the user should know about a fill, or null when it is as they expect. */
 fun Filled.message(target: FillTarget, appName: String, hasUsernameField: Boolean): String? = listOfNotNull(
     "The entry has no login, so only the password was filled in.".takeIf { username == null && hasUsernameField },
     "Remembered for ${target.shownName(appName)}.".takeIf { isRemembered },
 ).joinToString(" ").ifEmpty { null }
+
+/** What a [NewLogin][no.rosbach.pass.app.fill.NewLogin] has done, once it is saved. */
+fun Filled.savedMessage(): String =
+    if (oldPassword == null) "Saved as ${entry.path.forDisplay()}."
+    else "The password of ${entry.path.forDisplay()} is updated."
 
 /** An entry as a suggestion says it: with the login below, when the name has one, as in `example.com/alice`. */
 class SuggestionText(val title: String, val login: String?)

@@ -90,8 +90,7 @@ fun FillScreen(model: FillModel, appName: String, onCancel: () -> Unit) {
         cardSince = model.cardBusySince,
         cardMustStay = model.isCardNeeded,
         purpose = purpose,
-        // Android tells no app of a key that was there before this window.
-        tapNote = "If it is there already, take it away first.",
+        tapNote = TAKE_AWAY_FIRST,
     ) { guard ->
         // What is asked for has the whole screen, and says itself what it is for.
         val phase by model.phase.collectAsState()
@@ -135,7 +134,7 @@ fun FillScreen(model: FillModel, appName: String, onCancel: () -> Unit) {
 
 /** The part of the screen that isn't the other app, which Android dims. It is as high as it has to be. */
 @Composable
-private fun Window(content: @Composable () -> Unit) = Box(
+internal fun Window(content: @Composable () -> Unit) = Box(
     modifier = Modifier.fillMaxSize().padding(12.dp),
     contentAlignment = Alignment.Center,
 ) {
@@ -148,7 +147,7 @@ private fun Window(content: @Composable () -> Unit) = Box(
 }
 
 @Composable
-private fun Title(purpose: String) = Text(
+internal fun Title(purpose: String) = Text(
     text = purpose,
     modifier = Modifier.semantics { heading() },
     style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Ltr),

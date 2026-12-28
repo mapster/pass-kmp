@@ -320,5 +320,6 @@ internal class EditFixture(
 
         /** Its encryption subkey has expired. */
         val expiredKey by lazy { TestKeys.rsa(bits = 1024, encryptionExpiresAfter = 1.hours) }
+        val revokedKey by lazy { TestKeys.rsa(bits = 1024, revokeEncryption = true) }
     }
 }

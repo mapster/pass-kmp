@@ -41,7 +41,7 @@ class Filling(
 
     /** The entries for [target], best first, by nothing but their names. See [EntryMatcher]. */
     suspend fun matches(target: FillTarget): List<FillMatch> {
-        val matcher = EntryMatcher(suffixes.await())
+        val matcher = matcher()
         val remembered = withContext(Dispatchers.IO) { associations.of(target) }
         return withContext(Dispatchers.Default) {
             matcher.match(
@@ -49,6 +49,13 @@ class Filling(
             )
         }
     }
+
+    /** What the user typed in [pages], see [typedLogin]. */
+    suspend fun typedIn(pages: List<FillWish<*>>): TypedLogin? =
+        typedLogin(pages, matcher()::isSameSite)
+
+    /** Finds the entries for a site, and names for new ones. */
+    internal suspend fun matcher() = EntryMatcher(suffixes.await())
 
     /** The entries of [matches], or none when they aren't found [within] that time. The search has them all. */
     suspend fun suggestions(target: FillTarget, within: Duration): List<EntryName> =

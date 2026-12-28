@@ -11,6 +11,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import java.io.IOException
@@ -19,7 +20,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import kotlin.concurrent.thread
 
-/** A login form as another app has it, in a process of its own. */
+/** A login form as another app has it, in a process of its own. Its button ends it, as after a login. */
 class NativeFormActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,6 +41,7 @@ class NativeFormActivity : Activity() {
             setPadding(0, padding, 0, 0)
             addView(user, MATCH_PARENT, WRAP_CONTENT)
             addView(password, MATCH_PARENT, WRAP_CONTENT)
+            addView(Button(context).apply { text = LOG_IN; setOnClickListener { finish() } })
         }
         setContentView(form)
     }
@@ -47,6 +49,7 @@ class NativeFormActivity : Activity() {
     companion object {
         const val USER = "Native user"
         const val PASSWORD = "Native password"
+        const val LOG_IN = "Log in"
     }
 }
 

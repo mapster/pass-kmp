@@ -138,6 +138,28 @@ class EntryMatcher(private val suffixes: PublicSuffixes) {
         }
     }
 
+    /**
+     * The site that an entry for [target] is best named after: what somebody has registered, or the very host when the
+     * list doesn't know that. For an app it is only a guess. Null when there is none.
+     */
+    internal fun siteOf(target: FillTarget): String? = when (target) {
+        is FillTarget.Website -> registrable(target.host) ?: target.host
+        is FillTarget.Claimed -> registrable(target.host) ?: target.host
+        is FillTarget.App -> domainOf(target.id)
+    }
+
+    /** Whether the hosts [one] and [other] belong together. */
+    internal fun isSameSite(one: String, other: String): Boolean =
+        one == other || registrable(one).let { it != null && it == registrable(other) }
+
+    /** The login that [name] seems to have, as `alice` in `personal/example.com/alice`, or null. */
+    internal fun loginOf(name: EntryName): String? {
+        val segments = name.segments
+        val folder = segments.getOrNull(segments.size - 2)?.let(::normalizedHost) ?: return null
+        val login = segments.last()
+        return login.takeIf { '.' in folder && normalizedHost(login)?.let(::isSite) != true }
+    }
+
     /** Not for one without a dot, as words such as `bank`, `me` and `app` are top-level domains. */
     private fun isSite(host: String): Boolean = isIpAddress(host) || '.' in host && suffixes.isListed(host)
 

@@ -20,6 +20,7 @@ import no.rosbach.pass.app.KeepAliveNotice
 import no.rosbach.pass.app.hiddenBy
 import no.rosbach.pass.app.notices.Notice
 import no.rosbach.pass.app.notices.NoticeKind
+import no.rosbach.pass.phone.fill.SaveActivity
 
 /**
  * The notifications: the one of [KeepAliveService], and what the app tells by itself. None has a secret or the name of
@@ -92,7 +93,8 @@ internal class PhoneNotices(private val context: Context) {
             .setSmallIcon(ICON)
             .setContentTitle(notice.title)
             .setContentText(notice.text)
-            .setContentIntent(opening())
+            // It opens the app when there is no such draft.
+            .setContentIntent(opening(SaveActivity.intent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)))
             .setDeleteIntent(swiping)
             .setVisibility(Notification.VISIBILITY_SECRET)
             .setCategory(Notification.CATEGORY_SERVICE)
@@ -119,7 +121,7 @@ internal class PhoneNotices(private val context: Context) {
             .setContentTitle(notice.title)
             .setContentText(notice.body)
             .setStyle(Notification.BigTextStyle().bigText(notice.body))
-            .setContentIntent(opening())
+            .setContentIntent(opening(MainActivity.opening(context)))
             .setAutoCancel(true)
             .setLocalOnly(true)
             .build(),
@@ -128,12 +130,8 @@ internal class PhoneNotices(private val context: Context) {
     /** Takes away that of this [kind], if it is still there. */
     fun remove(kind: NoticeKind) = manager.cancel(kind.name, STORE_ID)
 
-    /** Opens the app as it is, as the launcher does. */
-    private fun opening(): PendingIntent {
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            .setClass(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
-    }
+    private fun opening(activity: Intent): PendingIntent =
+        PendingIntent.getActivity(context, 0, activity, PendingIntent.FLAG_IMMUTABLE)
 
     companion object {
         const val KEEP_ALIVE_ID = 1

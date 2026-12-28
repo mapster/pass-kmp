@@ -22,7 +22,8 @@ class FillWishTest {
         username: String? = "u",
         password: String? = "p",
         typed: String? = null,
-    ) = FillWish(target, LoginForm(kind, "example.com", true, username, password, emptyList(), typed))
+        new: List<String> = emptyList(),
+    ) = FillWish(target, LoginForm(kind, "example.com", true, username, password, new, typed))
 
     /** All that makes it another form than [wish] gives. */
     private val others = listOf(
@@ -37,6 +38,7 @@ class FillWishTest {
         wish(username = null),
         wish(password = "other"),
         wish(password = null),
+        wish(new = listOf("n")),
     )
 
     @Test
@@ -58,6 +60,55 @@ class FillWishTest {
         // As after the process has ended, or without a number at all.
         assertNull(Offers<FillOffer<String>>(Clock.System).entryFor(number, wish()))
         assertNull(offers.entryFor(0, wish()))
+    }
+
+    @Test
+    fun `a new password is what was offered, or what a form for one wants when that isn't known`() {
+        val offers = Offers<FillOffer<String>>(Clock.System)
+        val change = wish(kind = FormKind.CHANGE_PASSWORD, new = listOf("n"))
+        val number = offers.add(FillOffer(change, null, isNew = true))
+        assertTrue(offers.isNewFor(number, change))
+        assertFalse(offers.isNewFor(offers.add(FillOffer(change, shop)), change))
+        // Another form gets nothing that was made for this one.
+        assertFalse(offers.isNewFor(number, wish()))
+        assertFalse(offers.isNewFor(0, change))
+        val new = wish(kind = FormKind.NEW_PASSWORD, password = null, new = listOf("n"))
+        assertTrue(offers.isNewFor(0, new))
+        assertFalse(offers.isNewFor(offers.add(FillOffer(new, null)), new))
+    }
+
+    private fun filled(username: String? = "alice", old: String? = null, isNew: Boolean = false) =
+        Filled(shop, username, "pw".toCharArray(), isRemembered = false, isNew, old?.toCharArray())
+
+    @Test
+    fun `a saved password goes to all fields for a new one, and the old one to its own`() {
+        val new = listOf("n", "again")
+        val change = wish(kind = FormKind.CHANGE_PASSWORD, new = new).form
+        val both = mapOf("n" to FilledValue.PASSWORD, "again" to FilledValue.PASSWORD)
+        assertEquals(
+            both + ("u" to FilledValue.USERNAME) + ("p" to FilledValue.OLD_PASSWORD),
+            change.placesFor(filled(old = "old", isNew = true)),
+        )
+        // Nothing takes the place of the old one when it isn't known.
+        assertEquals(both + ("u" to FilledValue.USERNAME), change.placesFor(filled(isNew = true)))
+        val typed = LoginForm(FormKind.CHANGE_PASSWORD, "example.com", true, "u", "p", new, "bob", "typed")
+        assertEquals(both, typed.placesFor(filled(old = "old", isNew = true)))
+        val account = wish(kind = FormKind.NEW_PASSWORD, password = null, new = new).form
+        assertEquals(both, account.placesFor(filled(username = null, isNew = true)))
+    }
+
+    @Test
+    fun `an entry never goes to a field for a new password beside one for the old`() {
+        val change = wish(kind = FormKind.CHANGE_PASSWORD, new = listOf("n")).form
+        val login = mapOf("u" to FilledValue.USERNAME, "p" to FilledValue.PASSWORD)
+        assertEquals(login, change.placesFor(filled()))
+        assertEquals(login, wish().form.placesFor(filled()))
+        val account = wish(kind = FormKind.NEW_PASSWORD, password = null, new = listOf("n")).form
+        assertEquals(
+            mapOf("u" to FilledValue.USERNAME, "n" to FilledValue.PASSWORD), account.placesFor(filled()),
+        )
+        val username = wish(kind = FormKind.USERNAME_ONLY, password = null).form
+        assertEquals(mapOf("u" to FilledValue.USERNAME), username.placesFor(filled()))
     }
 
     @Test

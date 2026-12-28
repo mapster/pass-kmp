@@ -8,6 +8,7 @@ import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
 import android.service.autofill.SaveCallback
 import android.service.autofill.SaveRequest
+import android.widget.Toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,8 +18,10 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import no.rosbach.pass.app.AppState
+import no.rosbach.pass.app.fill.TypedLogin
 import no.rosbach.pass.phone.PhoneApp
 import no.rosbach.pass.phone.PhoneApplication
 import no.rosbach.pass.phone.logFailure
@@ -28,8 +31,9 @@ import kotlin.time.Duration.Companion.seconds
  * Offers entries at the login forms of other apps, by nothing but their names. It never asks for the PIN or the key:
  * that is for [FillActivity], once the user has chosen one.
  *
- * It says nothing when there is no store, on a locked phone, or for a form that it doesn't understand. Saving isn't
- * asked for yet.
+ * It says nothing when there is no store, on a locked phone, or for a form that it doesn't understand.
+ *
+ * Android asks the user whether to save what they have typed, see [Suggestions]. After a yes, [SaveActivity] shows it.
  */
 class PassAutofillService : AutofillService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -72,8 +76,45 @@ class PassAutofillService : AutofillService() {
         return Suggestions(this, phone.offers, wish, request.inlineSuggestionsRequest).response(entries)
     }
 
-    /** It never asks to save anything, so this isn't called. */
-    override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) = callback.onSuccess()
+    /**
+     * The user has said yes to Android's question. Nothing is saved yet, and nothing is said to be: [SaveActivity] asks
+     * what to save it as.
+     */
+    override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
+        val _ = scope.launch {
+            val typed = try {
+                typedIn(request)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logFailure("What was typed can't be read", e)
+                null
+            }
+            if (typed != null) {
+                val opening = SaveActivity.opening(this@PassAutofillService, Handover.put(typed))
+                return@launch callback.onSuccess(opening.intentSender)
+            }
+            callback.onSuccess()
+            withContext(Dispatchers.Main) {
+                Toast.makeText(applicationContext, NOT_SAVED, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /**
+     * What the user typed, on the screens of one login. Each is read by the same rules as for filling in, so what was
+     * typed in the frame of another site is never taken for that of the page. What the form has is a `String`, see
+     * [no.rosbach.pass.app.fill.LoginForm].
+     */
+    private suspend fun typedIn(request: SaveRequest): TypedLogin? {
+        val pages = request.fillContexts.map { it.structure }
+            .filter { !application.isOurs(it.activityComponent) }
+            .mapNotNull { packageManager.readWish(it, it.activityComponent.packageName) }
+        val phone = application.phone
+        val state = withTimeoutOrNull(OPENING_TIME) { phone.state.first { it != AppState.Starting } }
+        if (state !is AppState.Ready) return null
+        return phone.filling.value?.typedIn(pages)
+    }
 
     override fun onDisconnected() {
         scope.coroutineContext.job.cancelChildren()
@@ -87,6 +128,7 @@ class PassAutofillService : AutofillService() {
 
     private companion object {
         val OPENING_TIME = 2.seconds
+        const val NOT_SAVED = "The login couldn't be read, so it isn't saved."
 
         /** Android gives up on an answer after 5 seconds in all, and then there isn't even the search. */
         val MATCHING_TIME = 1.seconds
