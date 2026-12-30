@@ -68,7 +68,7 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/passkmp-apk.XXXXXXXXXX")"
 # --- The key ---
 
 # Looks at what is plugged in, which sends no PIN. Fails unless it is one token with one certificate to sign with, which
-# must be the wanted one. Sets `slot` and `token`, and leaves all that has to stay the same in $work/token.
+# must be the wanted one. Sets `place` and `token`, and leaves all that has to stay the same in $work/token.
 look_at_token() {
     python3 "$root/scripts/list-tokens.py" "$library" > "$work/tokens" ||
         fail "Can't look for the YubiKey with $library. Is pcscd running?"
@@ -79,7 +79,7 @@ look_at_token() {
         printf '%s\n' "Several are plugged in:" "${found[@]#*$'\t'}" >&2
         fail "Leave only the one with the signing key, so that no other gets its PIN."
     fi
-    slot="${found[0]%%$'\t'*}"
+    place="${found[0]%%$'\t'*}"
     token="${found[0]#*$'\t'}"
 
     # Java only finds a key by its certificate, and calls it as that is called.
@@ -149,7 +149,8 @@ if [[ "$sign" == piv ]]; then
     look_at_token
     [[ "$(< "$work/token")" == "$chosen" ]] || fail "Another YubiKey is plugged in than before the build. Now it is
 $token. No PIN was sent. Start again with the right one."
-    printf 'name = passkmp\nlibrary = "%s"\nslot = %s\n' "$library" "$slot" > "$work/pkcs11.cfg"
+    # Not `slot`: Java then never asks for the list of slots, and ykcs11 has none before that.
+    printf 'name = passkmp\nlibrary = "%s"\nslotListIndex = %s\n' "$library" "$place" > "$work/pkcs11.cfg"
     echo "Leave the YubiKey in, and type the PIN of its PIV application, which isn't that of OpenPGP. It goes to:
   $token
 Then touch the YubiKey each time it blinks, which should be three times."

@@ -5,8 +5,10 @@ Usage: scripts/list-tokens.py <library>
 
 Prints a line for each token that is set up, and one for each certificate that it shows without a PIN, with tabs:
 
-    token <slot> <label>, serial number <number>
-    certificate <slot> <SHA-256> <label>
+    token <place> <label>, serial number <number>
+    certificate <place> <SHA-256> <label>
+
+The place is that of its slot among all slots, from 0, with those that have nothing in them. Java calls it slotListIndex.
 
 It can't send a PIN: it never logs in, and only reads. So it costs no attempt, whatever is plugged in.
 """
@@ -79,6 +81,16 @@ def attribute(library, session, item, kind):
         return None
 
 
+def slots(library, with_token):
+    """The numbers of the slots: of those with a token, or of all."""
+    count = c_ulong()
+    library.call("C_GetSlotList", c_ubyte(with_token), None, byref(count))
+    found = (c_ulong * max(count.value, 1))()
+    count.value = len(found)
+    library.call("C_GetSlotList", c_ubyte(with_token), found, byref(count))
+    return found[:count.value]
+
+
 def certificates(library, slot):
     session = c_ulong()
     library.call("C_OpenSession", slot, c_ulong(SERIAL_SESSION), None, None, byref(session))
@@ -106,19 +118,16 @@ def main():
     library = Library(sys.argv[1])
     library.call("C_Initialize", None)
     try:
-        count = c_ulong()
-        library.call("C_GetSlotList", c_ubyte(1), None, byref(count))
-        slots = (c_ulong * max(count.value, 1))()
-        count.value = len(slots)
-        library.call("C_GetSlotList", c_ubyte(1), slots, byref(count))
-        for number in slots[:count.value]:
+        everything = slots(library, False)
+        for number in slots(library, True):
             slot, info = c_ulong(number), TokenInfo()
             library.call("C_GetTokenInfo", slot, byref(info))
             if not info.flags & TOKEN_INITIALIZED:
                 continue
-            print("token", number, f"{text(info.label)}, serial number {text(info.serial)}", sep="\t")
+            place = everything.index(number)
+            print("token", place, f"{text(info.label)}, serial number {text(info.serial)}", sep="\t")
             for [digest, label] in sorted(certificates(library, slot)):
-                print("certificate", number, digest, label, sep="\t")
+                print("certificate", place, digest, label, sep="\t")
     finally:
         library.call("C_Finalize", None)
 
@@ -128,5 +137,5 @@ if __name__ == "__main__":
         sys.exit("Usage: scripts/list-tokens.py <library>")
     try:
         main()
-    except (OSError, AttributeError) as error:
+    except (OSError, AttributeError, ValueError) as error:
         sys.exit(str(error))

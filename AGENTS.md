@@ -42,6 +42,8 @@ temp directory, as `PASSKMP_SIGN=<file>`, or with `PASSKMP_SIGN=piv` and `PASSKM
 let it load `libykcs11`, which is its default, as the owner's YubiKey may be plugged in. Never run `ykman`.
 
 It looks for the token with `scripts/list-tokens.py`, before the build and right before the PIN. That must never log in.
+SoftHSM knows its slots from the start, but ykcs11 has none before `C_GetSlotList`, so what works with one may not with
+the other.
 
 A new version goes in `packaging/version` and in the `module.yaml` of both Android apps. `scripts/check-manifests.py`
 says what is missing.
