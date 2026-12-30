@@ -47,6 +47,15 @@ The last command must print the model of your phone.
   debugging** under System, Developer options, connect the cable, and allow this computer on the phone.
 - *If it says `unauthorized`:* the question is on the phone's screen.
 - Turn USB debugging off again when you are done with all of this.
+- **If the phone has a work profile:** `--user 0` in the commands that install keeps the app out of it. Without that, adb
+  installs in every profile. To see whether a profile has the app, look at the tab for work in the list of apps. To remove
+  it from there and nowhere else, take the number of the profile from the first command, often 10, for the second. The
+  test app is `no.rosbach.pass.test`, and the real one `no.rosbach.pass`:
+
+  ```sh
+  adb -s "${PHONE:?}" shell pm list users
+  adb -s "${PHONE:?}" shell pm uninstall --user 10 no.rosbach.pass.test
+  ```
 
 ## Part 1: the test app, without a YubiKey
 
@@ -85,7 +94,7 @@ and a program on your computer serves it. The phone reaches it through the cable
 
   ```sh
   ./kotlin build -m androidTestApp &&
-  adb -s "${PHONE:?}" install -r build/tasks/_androidTestApp_buildAndroidDebug/gradle-project-debug.apk &&
+  adb -s "${PHONE:?}" install --user 0 -r build/tasks/_androidTestApp_buildAndroidDebug/gradle-project-debug.apk &&
   adb -s "${PHONE:?}" shell pm clear no.rosbach.pass.test &&
   adb -s "${PHONE:?}" shell mkdir -p /sdcard/Android/data/no.rosbach.pass.test/files &&
   adb -s "${PHONE:?}" push ~/passkmp-phone/key.asc /sdcard/Android/data/no.rosbach.pass.test/files/ &&
@@ -275,7 +284,7 @@ only in for the installation.
 - [ ] Connect the cable, and set `PHONE`. Install the APK from part 2:
 
   ```sh
-  adb -s "${PHONE:?}" install -r ~/passkmp-rehearsal/passkmp_"$(cat packaging/version)".apk
+  adb -s "${PHONE:?}" install --user 0 -r ~/passkmp-rehearsal/passkmp_"$(cat packaging/version)".apk
   ```
 
   - *If you haven't done part 2:* `./kotlin build -m androidApp`, and install
@@ -357,7 +366,7 @@ is tested, but it has never been seen with a real card on a phone.
   guide. It is in another directory than that of the rehearsal:
 
   ```sh
-  adb -s "${PHONE:?}" install -r ~/passkmp-apk/passkmp_"$(cat packaging/version)".apk
+  adb -s "${PHONE:?}" install --user 0 -r ~/passkmp-apk/passkmp_"$(cat packaging/version)".apk
   ```
 
   What can go wrong is in 3.1. With the APK of the rehearsal, you would have to uninstall the app for the first real one,
