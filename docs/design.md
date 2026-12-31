@@ -272,8 +272,10 @@ Only changes that were made on this phone and aren't pushed may hold one up, for
 there (`Sending`). Until they are pushed, this phone is the only place that has them.
 
 **A new password is saved before it is filled in** (`NewLogin`). A site takes a password at once. If the app filled it
-in first and then failed to save, the account would have a password that nobody knows. The other way around, the worst
-is an entry with a password that the site hasn't taken, and the one from before is in the history.
+in first and then failed to save, the account would have a password that nobody knows. The other way around, there
+is usually no more than an entry with a password that the site hasn't taken, and the one from before is in the history.
+It is worse when `.gpg-id` leaves out the user's own key. Then the password is saved and filled in, and they can't open
+it, see [what whoever can push can do](#the-git-host).
 
 - Making an entry needs neither PIN nor key, only the public keys. An update opens the entry first, to change only the
   password in it.

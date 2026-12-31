@@ -259,8 +259,8 @@ manual test: `rm -r ~/passkmp-rehearsal`.
 
 ## Later
 
-- **Each new version**: raise `packaging/version`, and `versionName` and `versionCode` in both `module.yaml` files, as
-  `scripts/check-manifests.py` says. Then 1.5. The phone keeps what it has.
+- **Each new version**: raise the version in all places that [Building, testing and changing
+  pass-kmp](./CONTRIBUTING.md#a-new-library-and-a-new-version) names. Then do 1.5. The phone keeps what it has.
 - **The YubiKey is lost or broken**: import the backup into another one, as in part 2. Or sign with the file on the stick.
 - **The backup is lost**: the key can't be read from the YubiKey. Updates work for as long as that does, so think about
   changing to a new key while it is easy, which means uninstalling the app once.

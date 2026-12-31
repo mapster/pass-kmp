@@ -317,10 +317,10 @@ platform-tools, a JDK, 17 or newer, and `python3`, 3.11 or later. Accept the lic
 3. **Build it,** in the directory of the repository. With the key on a YubiKey:
 
    ```sh
-   PASSKMP_SIGN=piv scripts/build-apk.sh ~/passkmp-apk
+   PASSKMP_SIGN=piv PASSKMP_SIGN_ALIAS='X.509 Certificate for Digital Signature' scripts/build-apk.sh ~/passkmp-apk
    ```
 
-   With the key in a file, write its path in place of `piv`.
+   With the key in a file, write its path in place of `piv`, and leave out `PASSKMP_SIGN_ALIAS='…'`.
 4. **Install it.** Turn on USB debugging on the phone, and connect it. `adb devices` shows its serial number, which goes
    in place of the one here:
 

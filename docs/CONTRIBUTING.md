@@ -14,7 +14,7 @@ sudo apt install git curl python3 libgl1 libfontconfig1 fonts-noto-core
 ```
 
 - The `./kotlin` script downloads the build tool, Java and the libraries the first time. That takes some minutes and a
-  few GB in `~/.cache` and `~/.konan`. You need no Java of your own.
+  few GB in `~/.cache` and `~/.konan`. You need no Java of your own, but to sign a release for Android.
 - The font counts: some tests check that no text is cut off on a small screen, and other fonts have wider letters.
 - `python3` must be 3.11 or later. Only the scripts use it.
 - The locale must be one with UTF-8, or tests with letters such as `å` in the name of a file fail. A desktop has that
@@ -34,7 +34,7 @@ sudo apt install sway xwayland dbus xdotool grim wl-clipboard xclip foot waybar 
 **For the Android app**, also an Android SDK, which [Android Studio](https://developer.android.com/studio) brings. You
 must have accepted its licences. Set both `ANDROID_HOME` and `ANDROID_SDK_ROOT` to its directory. For the self-tests it
 must have the emulator, platform-tools and a system image for x86_64, and the computer must have KVM. To sign a release,
-it needs build-tools.
+it needs build-tools, and `java` and `keytool` must be on the `PATH`, from a JDK, 17 or newer.
 
 ## Try it without your own store or YubiKey
 
@@ -121,6 +121,8 @@ They only depend on each other in this direction, and never back:
 - `phone/resources/no/rosbach/pass/phone/public_suffix_list.dat` is the [Public Suffix List](https://publicsuffix.org/),
   by Mozilla and contributors, under the Mozilla Public License 2.0. Don't change it. `scripts/update-fill-data.sh` gets
   a new one.
+- The certificates of the browsers in `app/src/fill/Browsers.kt` are from [a list by
+  Google](https://www.gstatic.com/gpm-passkeys-privileged-apps/apps.json). The same script gets them.
 - `core/test/site/PublicSuffixesTest.kt` has the list's own test data, which is in the public domain.
 - `packaging/licences/texts` has the licences of the libraries.
 
@@ -136,11 +138,13 @@ licence and the lines about its copyright. Take those from its own source. So do
 scripts/licences.py --write
 ```
 
-which says what is missing, and makes the lists that the apps show. Without `--write` it only checks. Ask in an issue
-first: the app has few libraries on purpose, as each of them sees what the app sees.
+which says what is missing, and makes the lists that the apps show. Without `--write` it only checks. It needs `python3`
+on the `PATH`, and asks `./kotlin` which libraries the apps get. Ask in an issue first: the app has few libraries on
+purpose, as each of them sees what the app sees.
 
 **A version** is in four places: `packaging/version`, `VERSION` in `app/src/about/About.kt`, and the `module.yaml` of
-`androidApp` and of `test/androidTestApp`. `scripts/check-manifests.py` says what doesn't fit.
+`androidApp` and of `test/androidTestApp`, which also have a `versionCode` to raise. `scripts/check-manifests.py` says
+what doesn't fit.
 
 These build the packages, each in the directory that you give:
 

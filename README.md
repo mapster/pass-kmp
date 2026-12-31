@@ -66,14 +66,16 @@ mkdir -p .gpg-identities
 find . -name .gpg-id -exec sed 's/ *#.*//' {} + | sort -u | while read -r key; do
     [ -n "$key" ] || continue
     echo "== $key"
-    gpg --armor --output ".gpg-identities/$key.asc" --export "$key" && gpg --show-keys ".gpg-identities/$key.asc"
+    file=".gpg-identities/$key.asc"
+    gpg --yes --armor --output "$file.new" --export "$key" && mv -f "$file.new" "$file" && gpg --show-keys "$file"
 done
 ```
 
 **Look at what it shows.** After each `==` comes what a `.gpg-id` says, and below it must be the one key that is meant.
-"Nothing exported" means that gpg doesn't have that key. The app knows a key by its fingerprint (40 digits), its long ID
-(16 digits), or an e-mail address that the key has between `<` and `>`. If a `.gpg-id` has something else, such as a
-name or a shorter ID, or if a key is missing, see [the guide](./docs/guide.md#the-public-keys-in-the-store) first. Then:
+"Nothing exported" means that gpg doesn't have that key. A file from before then stays as it is. The app knows a key by
+its fingerprint (40 digits), its long ID (16 digits), or an e-mail address that the key has between `<` and `>`. If a
+`.gpg-id` has something else, such as a name or a shorter ID, or if a key is missing, see [the
+guide](./docs/guide.md#the-public-keys-in-the-store) first. Then:
 
 ```sh
 git add .gpg-identities
