@@ -102,8 +102,7 @@ and for the release of Debian or Ubuntu that it is built on, or a later one. Ins
 the menu of the desktop too. `sudo apt remove passkmp` removes it. If the app is in `~/.local` as well, remove it there
 first, as that `passkmp` may be the one that starts.
 
-**The packages are for your own computers.** The project has no licence yet, and [packaging/copyright](./packaging/copyright)
-lists what the packages contain from others, which has conditions for passing it on.
+[packaging/copyright](./packaging/copyright) lists what the package contains from others, with the licences.
 
 ### On the phone
 
@@ -115,8 +114,8 @@ asks for the same as on the computer. To have it fill in logins, use the switch 
 autofill service in the settings of Chrome.
 
 An update must be signed with the same key. Uninstalling the app deletes its copy of the store, and with it all changes
-that weren't pushed. The APK is for your own phones, too: [docs/dependencies-android.md](./docs/dependencies-android.md)
-says what it contains.
+that weren't pushed. [packaging/licences/components.toml](./packaging/licences/components.toml) says what the app
+contains from others.
 
 ### macOS and Windows
 
@@ -174,3 +173,7 @@ says how to run those that need a private display. `scripts/android-selftest.sh`
 that it starts and ends, and needs an SDK with an emulator in `ANDROID_SDK_ROOT`. What takes a person with a YubiKey is in
 [docs/manual-test-desktop.md](./docs/manual-test-desktop.md) and
 [docs/manual-test-android.md](./docs/manual-test-android.md).
+
+## Licence
+
+Copyright 2026 Alexander Hoem Rosbach. The project is under the [Apache License 2.0](./LICENSE).

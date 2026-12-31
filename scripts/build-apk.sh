@@ -20,7 +20,9 @@
 # SHA-256 of the certificate. Then the PIN is only asked for when the YubiKey has that one. For a file, this is only known
 # after signing, and an app that was signed with another one is thrown away.
 #
-# Needs ANDROID_SDK_ROOT, or ~/Android/Sdk, with build-tools, and a JDK and python3 on the PATH.
+# scripts/licences.py must find nothing wrong with packaging/licences, which names what the app contains.
+#
+# Needs ANDROID_SDK_ROOT, or ~/Android/Sdk, with build-tools, and a JDK and Python 3.11 or later on the PATH.
 
 set -euo pipefail
 
@@ -139,6 +141,7 @@ fi
 
 cd "$root"
 scripts/check-manifests.py
+scripts/licences.py
 ./kotlin build -m androidApp -v release
 unsigned="build/tasks/_androidApp_buildAndroidRelease/gradle-project-release-unsigned.apk"
 [[ -f "$unsigned" ]] || fail "The toolchain made no $unsigned. Does something tell it to sign the app itself?"

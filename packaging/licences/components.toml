@@ -1,0 +1,525 @@
+# What the apps contain from others, and under which licences. `scripts/licences.py --write` makes packaging/copyright
+# and what the apps show from this, and checks that every library of the apps is here. A new one gets its lines from its
+# own source: a file in its jar, or its repository. The texts of the licences, in texts/, are as they were published.
+#
+#   name        what people call it
+#   apps        which apps have it: "desktop", "android"
+#   libraries   as `./kotlin show dependencies` names them. * is anything
+#   files       in the Debian package, in usr/lib/passkmp/lib/app/ unless there is a / in it. The last component
+#               that has a file is the one that counts
+#   inside      the component whose files it is in, when it has no libraries and files of its own
+#   licence     by the names of the files in texts/
+#   text_at     where the text is, when there is no file with it
+#   source      where its source is
+#   note        what must be said about it, or explains it
+#
+# name, apps, copyright, licence and source are always there.
+#
+# Whoever passes an app on must pass on the texts of the licences, the lines about the copyright, and what the NOTICE
+# file of something under Apache-2.0 says. The build leaves those files out of the APK, so what one says must be in a
+# note here. The app must also say where the source of the Public Suffix List is, and a change to the list would have
+# to be published under the MPL.
+
+[licences]    # what people call them, by the names of the files in texts/
+"Apache-2.0" = "Apache License 2.0"
+"BSD-3-Clause-Eclipse" = "BSD 3-Clause License (Eclipse)"
+"BSD-3-Clause-libjpeg-turbo" = "BSD 3-Clause License (libjpeg-turbo)"
+"BSD-3-Clause-Skia" = "BSD 3-Clause License (Skia)"
+"BSD-3-Clause-WebP" = "BSD 3-Clause License (WebP)"
+"BSL-1.0" = "Boost Software License 1.0"
+"DNG-SDK" = "DNG SDK License Agreement"
+"EPL-2.0" = "Eclipse Public License 2.0"
+"FTL" = "FreeType Project License"
+"GPL-2 with Classpath exception" = "GNU General Public License 2 with the Classpath exception"
+"GPL-3 with GCC exception" = "GNU General Public License 3 with the GCC Runtime Library Exception"
+"HarfBuzz" = "Old MIT License (HarfBuzz)"
+"IJG" = "Independent JPEG Group License"
+"libpng-2.0" = "PNG Reference Library License 2"
+"MIT" = "MIT License"
+"MPL-2.0" = "Mozilla Public License 2.0"
+"Unicode-3.0" = "Unicode License 3"
+"Zlib" = "zlib License"
+
+# --- What isn't a library ---
+
+[[component]]
+name = "Java"
+apps = ["desktop"]
+files = ["usr/lib/passkmp/*"]
+copyright = ["1993-2026 Oracle and/or its affiliates, and others"]
+licence = ["GPL-2 with Classpath exception"]
+text_at = "java.base/LICENSE, with the licences of Java"
+source = "https://github.com/adoptium/jdk25u"
+note = """\
+This is the part of OpenJDK that the app needs, built by Eclipse Adoptium, and the launcher that its jpackage makes. \
+The file `release` in its directory names the version. It is under version 2 of the GNU General Public License, with \
+the Classpath exception and the assembly exception. The exceptions, and the licences of what OpenJDK includes from \
+others, are in its directory `legal`, which is /usr/lib/passkmp/lib/runtime/legal in the Debian package."""
+
+[[component]]
+name = "pass-kmp"
+apps = []    # as the apps say this elsewhere
+files = [
+    "usr/bin/passkmp",
+    "usr/share/applications/passkmp.desktop",
+    "usr/share/icons/hicolor/scalable/apps/passkmp.svg",
+    "app-jvm.jar",
+    "card-jvm.jar",
+    "core-jvm.jar",
+    "crypto-jvm.jar",
+    "desktopApp-jvm.jar",
+    "git-jvm.jar",
+    "ui-jvm.jar",
+]
+copyright = ["2026 Alexander Hoem Rosbach"]
+licence = ["Apache-2.0"]
+source = "https://github.com/mapster/pass-kmp"
+
+[[component]]
+name = "Kotlin/Native"
+apps = []    # as only the command `passkmp` has it
+inside = "pass-kmp"
+copyright = ["2010-2024 JetBrains s.r.o. and Kotlin Programming Language contributors"]
+licence = ["Apache-2.0"]
+source = "https://github.com/JetBrains/kotlin"
+note = "Its runtime is in usr/bin/passkmp."
+
+[[component]]
+name = "Boost"
+apps = []
+inside = "pass-kmp"
+copyright = ["2005-2014 Daniel James"]
+licence = ["BSL-1.0"]
+text_at = "https://www.boost.org/LICENSE_1_0.txt"
+source = "https://www.boost.org"
+note = "The runtime of Kotlin/Native has a hash function that is derived from it."
+
+[[component]]
+name = "GCC's C++ library"
+apps = []
+inside = "pass-kmp"
+copyright = ["1994-2018 Free Software Foundation, Inc."]
+licence = ["GPL-3 with GCC exception"]
+text_at = "https://www.gnu.org/licenses/gcc-exception-3.1.html"
+source = "https://gcc.gnu.org"
+note = "A part of it is in usr/bin/passkmp, which the exception allows under any licence."
+
+[[component]]
+name = "Public Suffix List"
+apps = ["android"]
+copyright = ["Mozilla and contributors"]
+licence = ["MPL-2.0"]
+text_at = "https://mozilla.org/MPL/2.0/"
+source = "https://publicsuffix.org/list/"
+note = "It is unchanged, so what is in the app is its source."
+
+# --- The screens ---
+
+# Some of its libraries have the same names as those of AndroidX that they are made from, so the package has two jars of
+# each. Those are all here, with the copyright of both.
+[[component]]
+name = "Compose Multiplatform"
+apps = ["desktop", "android"]
+libraries = [
+    "org.jetbrains.androidx.*:*",
+    "org.jetbrains.compose.animation:*",
+    "org.jetbrains.compose.components:*",
+    "org.jetbrains.compose.desktop:*",
+    "org.jetbrains.compose.foundation:*",
+    "org.jetbrains.compose.material:*",
+    "org.jetbrains.compose.material3:*",
+    "org.jetbrains.compose.runtime:*",
+    "org.jetbrains.compose.ui:*",
+]
+files = [
+    "animation-core-desktop-*.jar",
+    "animation-desktop-*.jar",
+    "components-resources-desktop-*.jar",
+    "desktop-jvm-*.jar",
+    "foundation-desktop-*.jar",
+    "foundation-layout-desktop-*.jar",
+    "lifecycle-common-jvm-*.jar",
+    "lifecycle-runtime-compose-desktop-*.jar",
+    "lifecycle-runtime-desktop-*.jar",
+    "lifecycle-viewmodel-compose-desktop-*.jar",
+    "lifecycle-viewmodel-desktop-*.jar",
+    "lifecycle-viewmodel-savedstate-desktop-*.jar",
+    "material-desktop-*.jar",
+    "material-ripple-desktop-*.jar",
+    "material3-desktop-*.jar",
+    "material3-ripple-desktop-*.jar",
+    "navigationevent-compose-desktop-*.jar",
+    "runtime-desktop-*.jar",
+    "runtime-saveable-desktop-*.jar",
+    "savedstate-compose-desktop-*.jar",
+    "ui-backhandler-desktop-*.jar",
+    "ui-desktop-*.jar",
+    "ui-geometry-desktop-*.jar",
+    "ui-graphics-desktop-*.jar",
+    "ui-skiko-desktop-*.jar",
+    "ui-text-desktop-*.jar",
+    "ui-tooling-preview-desktop-*.jar",
+    "ui-unit-desktop-*.jar",
+    "ui-util-desktop-*.jar",
+]
+copyright = ["The Android Open Source Project", "JetBrains s.r.o. and contributors"]
+licence = ["Apache-2.0"]
+source = "https://github.com/JetBrains/compose-multiplatform"
+
+[[component]]
+name = "AndroidX"
+apps = ["desktop", "android"]
+libraries = ["androidx.*:*"]
+files = [
+    "annotation-jvm-*.jar",
+    "collection-jvm-*.jar",
+    "core-common-2.*.jar",
+    "graphics-shapes-desktop-*.jar",
+    "navigationevent-desktop-*.jar",
+    "runtime-annotation-jvm-*.jar",
+    "runtime-retain-desktop-*.jar",
+    "savedstate-desktop-*.jar",
+]
+copyright = ["The Android Open Source Project"]
+licence = ["Apache-2.0"]
+source = "https://android.googlesource.com/platform/frameworks/support"
+
+[[component]]
+name = "Compose Hot Reload"
+apps = ["desktop", "android"]
+libraries = ["org.jetbrains.compose.hot-reload:*"]
+files = ["hot-reload-annotations-jvm-*.jar", "hot-reload-runtime-api-jvm-*.jar"]
+copyright = ["JetBrains s.r.o. and contributors"]
+licence = ["Apache-2.0"]
+source = "https://github.com/JetBrains/compose-hot-reload"
+
+[[component]]
+name = "JetBrains Runtime API"
+apps = ["desktop"]
+libraries = ["org.jetbrains.runtime:jbr-api"]
+files = ["jbr-api-*.jar"]
+copyright = ["JetBrains s.r.o. and contributors"]
+licence = ["Apache-2.0"]
+source = "https://github.com/JetBrains/JetBrainsRuntimeApi"
+
+[[component]]
+name = "Skiko"
+apps = ["desktop"]
+libraries = ["org.jetbrains.skiko:*"]
+files = ["skiko-awt-0.*.jar", "skiko-awt-runtime-all-*.jar"]
+copyright = ["JetBrains s.r.o. and contributors"]
+licence = ["Apache-2.0"]
+source = "https://github.com/JetBrains/skiko"
+note = """\
+It contains code adapted from "The Android Open Source Project", under the Apache License 2.0. Its native libraries \
+contain Skia, and what Skia includes. The jar has no notices for those, so they were found by the names in \
+the libraries."""
+
+# --- What is inside Skiko: the versions are those in the file DEPS of its Skia ---
+
+[[component]]
+name = "Skia"
+apps = ["desktop"]
+inside = "Skiko"
+copyright = ["2011 Google Inc."]
+licence = ["BSD-3-Clause-Skia"]
+source = "https://github.com/JetBrains/skia"
+
+[[component]]
+name = "D3D12 Memory Allocator"
+apps = ["desktop"]
+inside = "Skiko"
+copyright = ["2019-2020 Advanced Micro Devices, Inc."]
+licence = ["MIT"]
+source = "https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator"
+note = "It is only in the library for Windows."
+
+[[component]]
+name = "DNG SDK"
+apps = ["desktop"]
+inside = "Skiko"
+copyright = ["2006-2012 Adobe Systems Incorporated"]
+licence = ["DNG-SDK"]
+text_at = "https://android.googlesource.com/platform/external/dng_sdk/+/refs/heads/main/LICENSE"
+source = "https://android.googlesource.com/platform/external/dng_sdk"
+note = "This product includes DNG technology under license by Adobe Systems Incorporated."
+
+[[component]]
+name = "Expat"
+apps = ["desktop"]
+inside = "Skiko"
+copyright = ["1998-2000 Thai Open Source Software Center Ltd and Clark Cooper", "2001-2025 Expat maintainers"]
+licence = ["MIT"]
+source = "https://github.com/libexpat/libexpat"
+
+[[component]]
+name = "FreeType"
+apps = ["desktop"]
+inside = "Skiko"
+copyright = ["1996-2026 David Turner, Robert Wilhelm, and Werner Lemberg"]
+licence = ["FTL"]
+text_at = "java.desktop/freetype.md, with the licences of Java"
+source = "https://freetype.org"
+note = "Portions of this software are copyright of The FreeType Project (www.freetype.org). All rights reserved."
+
+[[component]]
+name = "HarfBuzz"
+apps = ["desktop"]
+inside = "Skiko"
+copyright = [
+    "2010-2022 Google, Inc.",
+    "2015-2020 Ebrahim Byagowi",
+    "2019,2020 Facebook, Inc.",
+    "2012,2015 Mozilla Foundation",
+    "2011 Codethink Limited",
+    "2008,2010 Nokia Corporation and/or its subsidiary(-ies)",
+    "2009 Keith Stribley",
+    "2011 Martin Hosken and SIL International",
+    "2007 Chris Wilson",
+    "2005,2006,2020,2021,2022,2023 Behdad Esfahbod",
+    "2004,2007,2008,2009,2010,2013,2021,2022,2023 Red Hat, Inc.",
+    "1998-2005 David Turner and Werner Lemberg",
+    "2016 Igalia S.L.",
+    "2022 Matthias Clasen",
+    "2018,2021 Khaled Hosny",
+    "2018,2019,2020 Adobe, Inc",
+    "2013-2015 Alexei Podtelezhnikov",
+]
+licence = ["HarfBuzz"]
+text_at = "java.desktop/harfbuzz.md, with the licences of Java"
+source = "https://github.com/harfbuzz/harfbuzz"
+
+[[component]]
+name = "ICU"
+apps = ["desktop"]
+inside = "Skiko"
+copyright = ["2016-2025 Unicode, Inc.", "1995-2016 International Business Machines Corporation and others"]
+licence = ["Unicode-3.0"]
+text_at = "java.base/icu.md, with the licences of Java"
+source = "https://chromium.googlesource.com/chromium/deps/icu"
+
+[[component]]
+name = "libjpeg-turbo"
+apps = ["desktop"]
+inside = "Skiko"
+copyright = [
+    "1991-2020 Thomas G. Lane, Guido Vollbeding",
+    "2009-2024 D. R. Commander",
+    "2015 Viktor Szathmáry",
+]
+licence = ["IJG", "BSD-3-Clause-libjpeg-turbo"]
+source = "https://github.com/libjpeg-turbo/libjpeg-turbo"
+text_at = "https://github.com/libjpeg-turbo/libjpeg-turbo, in README.ijg and LICENSE.md"
+note = "This software is based in part on the work of the Independent JPEG Group."
+
+[[component]]
+name = "libpng"
+apps = ["desktop"]
+inside = "Skiko"
+copyright = [
+    "1995-2026 The PNG Reference Library Authors",
+    "2018-2026 Cosmin Truta",
+    "2000-2002, 2004, 2006-2018 Glenn Randers-Pehrson",
+    "1996-1997 Andreas Dilger",
+    "1995-1996 Guy Eric Schalnat, Group 42, Inc.",
+]
+licence = ["libpng-2.0"]
+text_at = "java.desktop/libpng.md, with the licences of Java"
+source = "https://github.com/pnggroup/libpng"
+
+[[component]]
+name = "libwebp"
+apps = ["desktop"]
+inside = "Skiko"
+copyright = ["2010 Google Inc."]
+licence = ["BSD-3-Clause-WebP"]
+source = "https://chromium.googlesource.com/webm/libwebp"
+
+[[component]]
+name = "piex"
+apps = ["desktop"]
+inside = "Skiko"
+copyright = ["2015 Google Inc."]
+licence = ["Apache-2.0"]
+source = "https://android.googlesource.com/platform/external/piex"
+
+[[component]]
+name = "SPIRV-Cross"
+apps = ["desktop"]
+inside = "Skiko"
+copyright = ["2015-2021 Arm Limited", "2016-2021 Robert Konrad"]
+licence = ["Apache-2.0"]
+source = "https://github.com/KhronosGroup/SPIRV-Cross"
+note = "It is only in the library for Windows."
+
+[[component]]
+name = "Vulkan Memory Allocator"
+apps = ["desktop"]
+inside = "Skiko"
+copyright = ["2017-2026 Advanced Micro Devices, Inc."]
+licence = ["MIT"]
+source = "https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator"
+
+[[component]]
+name = "Wuffs"
+apps = ["desktop"]
+inside = "Skiko"
+copyright = ["2017 The Wuffs Authors"]
+licence = ["Apache-2.0"]
+source = "https://github.com/google/wuffs"
+
+[[component]]
+name = "zlib"
+apps = ["desktop"]
+inside = "Skiko"
+copyright = ["1995-2023 Jean-loup Gailly and Mark Adler"]
+licence = ["Zlib"]
+text_at = "java.base/zlib.md, with the licences of Java"
+source = "https://zlib.net"
+
+# --- The other libraries ---
+
+[[component]]
+name = "Kotlin"
+apps = ["desktop", "android"]
+libraries = ["org.jetbrains:annotations", "org.jetbrains.kotlin:*", "org.jetbrains.kotlinx:*"]
+files = [
+    "annotations-23.*.jar",
+    "atomicfu-jvm-*.jar",
+    "kotlin-stdlib-*.jar",
+    "kotlinx-coroutines-core-jvm-*.jar",
+    "kotlinx-coroutines-swing-*.jar",
+    "kotlinx-datetime-jvm-*.jar",
+    "kotlinx-serialization-core-jvm-*.jar",
+    "kotlinx-serialization-json-jvm-*.jar",
+]
+copyright = ["JetBrains s.r.o. and contributors"]
+licence = ["Apache-2.0"]
+source = "https://github.com/JetBrains/kotlin"
+note = """\
+With its libraries, such as kotlinx.coroutines, whose sources are at https://github.com/Kotlin, and the annotations at \
+https://github.com/JetBrains/java-annotations."""
+
+[[component]]
+name = "Apache Commons Codec"
+apps = ["desktop", "android"]
+libraries = ["commons-codec:commons-codec"]
+files = ["commons-codec-*.jar"]
+copyright = ["2002-2026 The Apache Software Foundation"]
+licence = ["Apache-2.0"]
+source = "https://github.com/apache/commons-codec"
+note = "This product includes software developed at The Apache Software Foundation (https://www.apache.org/)."
+
+[[component]]
+name = "Apache MINA SSHD"
+apps = ["desktop", "android"]
+libraries = ["org.apache.sshd:sshd-common", "org.apache.sshd:sshd-core"]
+files = ["sshd-common-*.jar", "sshd-core-*.jar"]
+copyright = ["2008-2026 The Apache Software Foundation"]
+licence = ["Apache-2.0"]
+source = "https://github.com/apache/mina-sshd"
+note = "This product includes software developed at The Apache Software Foundation (http://www.apache.org/)."
+
+[[component]]
+name = "Bouncy Castle"
+apps = ["desktop", "android"]
+libraries = ["org.bouncycastle:*"]
+files = ["bcpg-jdk18on-*.jar", "bcprov-jdk18on-*.jar", "bcutil-jdk18on-*.jar"]
+copyright = ["2000-2026 The Legion of the Bouncy Castle Inc. (https://www.bouncycastle.org)"]
+licence = ["MIT"]
+source = "https://github.com/bcgit/bc-java"
+note = "bcpg also contains code for bzip2 from the Apache Software Foundation, under the Apache License 2.0."
+
+[[component]]
+name = "dbus-java"
+apps = ["desktop"]
+libraries = ["com.github.hypfvieh:*"]
+files = ["dbus-java-core-*.jar", "dbus-java-transport-native-unixsocket-*.jar"]
+copyright = ["2005-2006 Matthew Johnson", "2017-2021 David M."]
+licence = ["MIT"]
+source = "https://github.com/hypfvieh/dbus-java"
+
+[[component]]
+name = "Guava"
+apps = ["android"]
+libraries = ["com.google.guava:listenablefuture"]
+copyright = ["2007 The Guava Authors"]
+licence = ["Apache-2.0"]
+source = "https://github.com/google/guava"
+note = "Only its interface ListenableFuture is in the app."
+
+[[component]]
+name = "JavaEWAH"
+apps = ["desktop", "android"]
+libraries = ["com.googlecode.javaewah:JavaEWAH"]
+files = ["JavaEWAH-*.jar"]
+copyright = ["""\
+Daniel Lemire, Cliff Moon, David McIntosh, Robert Becho, Google Inc., Veronika Zenz, Owen Kaser, Gregory Ssi-Yan-Kai, \
+Rory Graves and others"""]
+licence = ["Apache-2.0"]
+source = "https://github.com/lemire/javaewah"
+
+[[component]]
+name = "JGit"
+apps = ["desktop", "android"]
+libraries = ["org.eclipse.jgit:org.eclipse.jgit"]
+files = ["org.eclipse.jgit-*.jar"]
+copyright = [
+    "2005, 2009 Shawn Pearce, Robin Rosenberg, et al.",
+    "2007 Eclipse Foundation, Inc. and its licensors",
+]
+licence = ["BSD-3-Clause-Eclipse"]
+source = "https://github.com/eclipse-jgit/jgit"
+
+[[component]]
+name = "SHA-1 UbcCheck"
+apps = ["desktop", "android"]
+inside = "JGit"
+copyright = ["2017 Marc Stevens, Cryptology Group, Centrum Wiskunde & Informatica, and Dan Shumow, Microsoft Research"]
+licence = ["MIT"]
+source = "https://github.com/cr-marcstevens/sha1collisiondetection"
+
+[[component]]
+name = "JSpecify"
+apps = ["desktop", "android"]
+libraries = ["org.jspecify:jspecify"]
+files = ["jspecify-*.jar"]
+copyright = ["The JSpecify Authors"]
+licence = ["Apache-2.0"]
+source = "https://github.com/jspecify/jspecify"
+
+[[component]]
+name = "Logback"
+apps = ["desktop"]
+libraries = ["ch.qos.logback:*"]
+files = ["logback-classic-*.jar", "logback-core-*.jar"]
+copyright = ["1999-2026 QOS.ch"]
+licence = ["EPL-2.0"]
+source = "https://github.com/qos-ch/logback"
+note = "It is passed on under this one of its two licences."
+
+[[component]]
+name = "SLF4J"
+apps = ["desktop", "android"]
+libraries = ["org.slf4j:slf4j-api"]
+files = ["slf4j-api-*.jar"]
+copyright = ["2004-2022 QOS.ch Sarl (Switzerland)", "2004-2023 QOS.ch"]    # the second is of a later one, for Android
+licence = ["MIT"]
+source = "https://github.com/qos-ch/slf4j"
+
+[[component]]
+name = "SLF4J's bridge for Commons Logging"
+apps = ["desktop", "android"]
+libraries = ["org.slf4j:jcl-over-slf4j"]
+files = ["jcl-over-slf4j-*.jar"]
+copyright = ["2004-2022 QOS.ch Sarl (Switzerland)"]
+licence = ["Apache-2.0"]
+source = "https://github.com/qos-ch/slf4j"
+
+[[component]]
+name = "yubikit-android"
+apps = ["android"]
+libraries = ["com.yubico.yubikit:android", "com.yubico.yubikit:core"]
+copyright = ["2019-2026 Yubico"]
+licence = ["Apache-2.0"]
+source = "https://github.com/Yubico/yubikit-android"

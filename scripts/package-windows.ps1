@@ -15,8 +15,8 @@
 # The directory gets passkmp-<version>.msi, with the version in packaging\version. The app has the icon that jpackage
 # gives it. There is no passkmp command for Windows: passkmp.exe is the app, and takes the same arguments.
 #
-# packaging/copyright, which names the licences of the libraries, isn't in this package. Whoever passes the package on
-# must add those.
+# The app has the licences of what it contains, in licences.json, which scripts/licences.py makes. packaging/copyright
+# is only in the Debian package.
 
 param(
     [Parameter(Mandatory = $true)]

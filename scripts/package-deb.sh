@@ -9,8 +9,10 @@
 #
 # The package depends on the system libraries of the distribution that this runs on, so it is for that one and later.
 #
-# Needs dpkg-deb. With dpkg-shlibdeps, from dpkg-dev, it finds the libraries itself. scripts/build-image.sh says which
-# JDK it uses.
+# scripts/licences.py must find nothing wrong with packaging/licences, which names what the package contains.
+#
+# Needs dpkg-deb, and Python 3.11 or later. With dpkg-shlibdeps, from dpkg-dev, it finds the libraries itself.
+# scripts/build-image.sh says which JDK it uses.
 
 set -euo pipefail
 
@@ -23,9 +25,12 @@ fail() {
 output="$1"
 [[ "$output" == /* ]] || output="$PWD/$output"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-command -v dpkg-deb > /dev/null || fail "dpkg-deb is missing"
+for command in dpkg-deb python3; do
+    command -v "$command" > /dev/null || fail "$command is missing"
+done
 version="$(< "$root/packaging/version")"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "packaging/version isn't like 1.2.3: $version"
+"$root/scripts/licences.py"
 
 work=
 cleanup() {
@@ -62,7 +67,8 @@ for jar in "$app"/lib/app/*.jar; do
         # Without quotes, as it is a pattern.
         if [[ "$file" == $pattern ]]; then found=yes; fi
     done
-    [[ -n "$found" ]] || fail "packaging/copyright doesn't name $file. Add it, with its licence."
+    [[ -n "$found" ]] || fail "Nothing in packaging/licences/components.toml names $file. Add it there, with its
+licence, and run scripts/licences.py --write."
 done
 
 # --- What it needs ---
@@ -102,7 +108,8 @@ cat > "$package/DEBIAN/control" <<CONTROL
 Package: passkmp
 Version: $version
 Architecture: amd64
-Maintainer: The authors of passkmp <passkmp@example.invalid>
+Maintainer: Alexander Hoem Rosbach <alexander@rosbach.no>
+Homepage: https://github.com/mapster/pass-kmp
 Installed-Size: $(du -sk --apparent-size -- "$package/usr" | cut -f 1)
 Depends: $depends
 Recommends: pcscd

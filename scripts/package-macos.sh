@@ -11,8 +11,8 @@
 # The directory gets passkmp-<version>.dmg. jpackage on macOS wants a version that starts with at least 1, so 0.4.0 in
 # packaging/version becomes 1.4.0. The app has the icon that jpackage gives it.
 #
-# packaging/copyright, which names the licences of the libraries, isn't in this package. Whoever passes the package on
-# must add those.
+# The app has the licences of what it contains, in licences.json, which scripts/licences.py makes. packaging/copyright
+# is only in the Debian package.
 #
 # As it isn't signed, macOS refuses to open the app from a download until its user allows it, in System Settings under
 # Privacy & Security.

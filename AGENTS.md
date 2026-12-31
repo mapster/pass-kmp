@@ -48,6 +48,11 @@ the other.
 A new version goes in `packaging/version` and in the `module.yaml` of both Android apps. `scripts/check-manifests.py`
 says what is missing.
 
+A new library goes in `packaging/licences/components.toml`, with the licence and the copyright lines that its own source
+has, and never from memory. So does what a library brings inside it. `scripts/licences.py --write` makes the rest:
+`packaging/copyright` and both `licences.json`, which nobody changes by hand. Without `--write` it says what is wrong,
+and `package-deb.sh` and `build-apk.sh` do that before they build.
+
 `scripts/install-local.sh` installs to `~/.local` when it gets no argument. Always give it a temp directory. An app
 installed by it takes the option above from the environment, as
 `JAVA_TOOL_OPTIONS=-Dsun.security.smartcardio.library=/nonexistent`.
@@ -79,7 +84,8 @@ No module outside `test/` may depend on one in it, except for its own tests. `sc
 - `test/phoneServer`: starts the git server of `gitsim` for the self-tests, with a store and a test key.
 
 Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m quick -p linuxX64`. For `scripts`,
-it's `python3 -m unittest discover -s scripts/test`.
+it's `python3 -m unittest discover -s scripts/test`. Those test a copy of the files that git knows, so `git add` a new
+one first.
 
 - Hardware tests carry `@Tag("hardware")` and `assumeTrue(System.getenv("PASSKMP_HW_TEST") == "1")`.
   `scripts/setup-hw-test-card.sh` turns a spare YubiKey into the test card (it erases that card's OpenPGP keys); the

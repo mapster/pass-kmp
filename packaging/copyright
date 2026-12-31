@@ -1,31 +1,27 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: passkmp
+Upstream-Name: pass-kmp
+Upstream-Contact: Alexander Hoem Rosbach <alexander@rosbach.no>
+Source: https://github.com/mapster/pass-kmp
 Comment:
- The paths are those of the installed files. scripts/package-deb.sh refuses to make a package with a jar that isn't
- named here. The last paragraph that matches a file is the one that counts, so the one for the whole directory is first.
+ scripts/licences.py makes this file from packaging/licences/components.toml. Don't change it by hand.
  .
- The sources of the libraries are on Maven Central and in Google's Maven repository, under the names and versions of
- the jars. The sources of Java are at https://github.com/adoptium/jdk25u, under the version that
- /usr/lib/passkmp/lib/runtime/release names.
+ The paths are those of the installed files. The last paragraph that matches a file is the one that counts, so the one
+ for the whole directory is first. scripts/package-deb.sh refuses to make a package with a jar that isn't named here.
  .
- The Android app isn't in this package. It contains most of these libraries too, but not Java, Skiko, logback and
- dbus-java. What only the Android app has is:
- .
-  * yubikit-android, by Yubico: Apache-2.0
-  * androidx.autofill, and other parts of androidx, by The Android Open Source Project: Apache-2.0
-  * the Public Suffix List, by Mozilla and contributors: MPL-2.0, whose text is at https://mozilla.org/MPL/2.0/. The
-    list is at https://publicsuffix.org/list/.
- .
- docs/dependencies-android.md in the source has all of it, and what the app must carry before it is passed on.
+ The sources of the libraries are also on Maven Central and in Google's Maven repository, under the names and versions
+ of the jars.
 
 Files: usr/lib/passkmp/*
 Copyright: 1993-2026 Oracle and/or its affiliates, and others
 License: GPL-2 with Classpath exception
- This is the part of OpenJDK that the app needs, built by Eclipse Adoptium, and the launcher that its jpackage makes.
- It is under version 2 of the GNU General Public License, whose text is in /usr/share/common-licenses/GPL-2, with
- the Classpath exception and the assembly exception.
+Comment:
+ Java, from https://github.com/adoptium/jdk25u
  .
- The exceptions, and the licences of what OpenJDK includes from others, are in /usr/lib/passkmp/lib/runtime/legal.
+ This is the part of OpenJDK that the app needs, built by Eclipse Adoptium, and the launcher that its jpackage makes.
+ The file `release` in its directory names the version. It is under version 2 of the GNU General Public License, with
+ the Classpath exception and the assembly exception. The exceptions, and the licences of what OpenJDK includes from
+ others, are in its directory `legal`, which is /usr/lib/passkmp/lib/runtime/legal in the Debian package. The text of
+ its licence is at java.base/LICENSE, with the licences of Java.
 
 Files: usr/bin/passkmp
  usr/share/applications/passkmp.desktop
@@ -37,22 +33,31 @@ Files: usr/bin/passkmp
  usr/lib/passkmp/lib/app/desktopApp-jvm.jar
  usr/lib/passkmp/lib/app/git-jvm.jar
  usr/lib/passkmp/lib/app/ui-jvm.jar
-Copyright: The authors of passkmp
-License: not-decided
- The authors have not chosen a licence yet. Until they do, nobody else has been given the right to pass this on.
+Copyright: 2026 Alexander Hoem Rosbach
+License: Apache-2.0
 Comment:
- usr/bin/passkmp also contains the runtime of Kotlin/Native, by JetBrains s.r.o. and contributors, under Apache-2.0.
+ pass-kmp, from https://github.com/mapster/pass-kmp
+ .
+ It contains:
+ .
+  * Kotlin/Native, from https://github.com/JetBrains/kotlin: Apache-2.0
+    Copyright 2010-2024 JetBrains s.r.o. and Kotlin Programming Language contributors
+    Its runtime is in usr/bin/passkmp.
+  * Boost, from https://www.boost.org: BSL-1.0
+    Copyright 2005-2014 Daniel James
+    The runtime of Kotlin/Native has a hash function that is derived from it. The text of its licence is at
+    https://www.boost.org/LICENSE_1_0.txt.
+  * GCC's C++ library, from https://gcc.gnu.org: GPL-3 with GCC exception
+    Copyright 1994-2018 Free Software Foundation, Inc.
+    A part of it is in usr/bin/passkmp, which the exception allows under any licence. The text of its licence is at
+    https://www.gnu.org/licenses/gcc-exception-3.1.html.
 
 Files: usr/lib/passkmp/lib/app/animation-core-desktop-*.jar
  usr/lib/passkmp/lib/app/animation-desktop-*.jar
- usr/lib/passkmp/lib/app/annotation-jvm-*.jar
- usr/lib/passkmp/lib/app/collection-jvm-*.jar
  usr/lib/passkmp/lib/app/components-resources-desktop-*.jar
- usr/lib/passkmp/lib/app/core-common-2.*.jar
  usr/lib/passkmp/lib/app/desktop-jvm-*.jar
  usr/lib/passkmp/lib/app/foundation-desktop-*.jar
  usr/lib/passkmp/lib/app/foundation-layout-desktop-*.jar
- usr/lib/passkmp/lib/app/graphics-shapes-desktop-*.jar
  usr/lib/passkmp/lib/app/lifecycle-common-jvm-*.jar
  usr/lib/passkmp/lib/app/lifecycle-runtime-compose-desktop-*.jar
  usr/lib/passkmp/lib/app/lifecycle-runtime-desktop-*.jar
@@ -64,13 +69,9 @@ Files: usr/lib/passkmp/lib/app/animation-core-desktop-*.jar
  usr/lib/passkmp/lib/app/material3-desktop-*.jar
  usr/lib/passkmp/lib/app/material3-ripple-desktop-*.jar
  usr/lib/passkmp/lib/app/navigationevent-compose-desktop-*.jar
- usr/lib/passkmp/lib/app/navigationevent-desktop-*.jar
- usr/lib/passkmp/lib/app/runtime-annotation-jvm-*.jar
  usr/lib/passkmp/lib/app/runtime-desktop-*.jar
- usr/lib/passkmp/lib/app/runtime-retain-desktop-*.jar
  usr/lib/passkmp/lib/app/runtime-saveable-desktop-*.jar
  usr/lib/passkmp/lib/app/savedstate-compose-desktop-*.jar
- usr/lib/passkmp/lib/app/savedstate-desktop-*.jar
  usr/lib/passkmp/lib/app/ui-backhandler-desktop-*.jar
  usr/lib/passkmp/lib/app/ui-desktop-*.jar
  usr/lib/passkmp/lib/app/ui-geometry-desktop-*.jar
@@ -83,12 +84,118 @@ Files: usr/lib/passkmp/lib/app/animation-core-desktop-*.jar
 Copyright: The Android Open Source Project
  JetBrains s.r.o. and contributors
 License: Apache-2.0
+Comment:
+ Compose Multiplatform, from https://github.com/JetBrains/compose-multiplatform
+
+Files: usr/lib/passkmp/lib/app/annotation-jvm-*.jar
+ usr/lib/passkmp/lib/app/collection-jvm-*.jar
+ usr/lib/passkmp/lib/app/core-common-2.*.jar
+ usr/lib/passkmp/lib/app/graphics-shapes-desktop-*.jar
+ usr/lib/passkmp/lib/app/navigationevent-desktop-*.jar
+ usr/lib/passkmp/lib/app/runtime-annotation-jvm-*.jar
+ usr/lib/passkmp/lib/app/runtime-retain-desktop-*.jar
+ usr/lib/passkmp/lib/app/savedstate-desktop-*.jar
+Copyright: The Android Open Source Project
+License: Apache-2.0
+Comment:
+ AndroidX, from https://android.googlesource.com/platform/frameworks/support
+
+Files: usr/lib/passkmp/lib/app/hot-reload-annotations-jvm-*.jar
+ usr/lib/passkmp/lib/app/hot-reload-runtime-api-jvm-*.jar
+Copyright: JetBrains s.r.o. and contributors
+License: Apache-2.0
+Comment:
+ Compose Hot Reload, from https://github.com/JetBrains/compose-hot-reload
+
+Files: usr/lib/passkmp/lib/app/jbr-api-*.jar
+Copyright: JetBrains s.r.o. and contributors
+License: Apache-2.0
+Comment:
+ JetBrains Runtime API, from https://github.com/JetBrains/JetBrainsRuntimeApi
+
+Files: usr/lib/passkmp/lib/app/skiko-awt-0.*.jar
+ usr/lib/passkmp/lib/app/skiko-awt-runtime-all-*.jar
+Copyright: JetBrains s.r.o. and contributors
+License: Apache-2.0
+Comment:
+ Skiko, from https://github.com/JetBrains/skiko
+ .
+ It contains code adapted from "The Android Open Source Project", under the Apache License 2.0. Its native libraries
+ contain Skia, and what Skia includes. The jar has no notices for those, so they were found by the names in the
+ libraries.
+ .
+ It contains:
+ .
+  * Skia, from https://github.com/JetBrains/skia: BSD-3-Clause-Skia
+    Copyright 2011 Google Inc.
+  * D3D12 Memory Allocator, from https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator: MIT
+    Copyright 2019-2020 Advanced Micro Devices, Inc.
+    It is only in the library for Windows.
+  * DNG SDK, from https://android.googlesource.com/platform/external/dng_sdk: DNG-SDK
+    Copyright 2006-2012 Adobe Systems Incorporated
+    This product includes DNG technology under license by Adobe Systems Incorporated. The text of its licence is at
+    https://android.googlesource.com/platform/external/dng_sdk/+/refs/heads/main/LICENSE.
+  * Expat, from https://github.com/libexpat/libexpat: MIT
+    Copyright 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper
+    Copyright 2001-2025 Expat maintainers
+  * FreeType, from https://freetype.org: FTL
+    Copyright 1996-2026 David Turner, Robert Wilhelm, and Werner Lemberg
+    Portions of this software are copyright of The FreeType Project (www.freetype.org). All rights reserved. The text of
+    its licence is at java.desktop/freetype.md, with the licences of Java.
+  * HarfBuzz, from https://github.com/harfbuzz/harfbuzz: HarfBuzz
+    Copyright 2010-2022 Google, Inc.
+    Copyright 2015-2020 Ebrahim Byagowi
+    Copyright 2019,2020 Facebook, Inc.
+    Copyright 2012,2015 Mozilla Foundation
+    Copyright 2011 Codethink Limited
+    Copyright 2008,2010 Nokia Corporation and/or its subsidiary(-ies)
+    Copyright 2009 Keith Stribley
+    Copyright 2011 Martin Hosken and SIL International
+    Copyright 2007 Chris Wilson
+    Copyright 2005,2006,2020,2021,2022,2023 Behdad Esfahbod
+    Copyright 2004,2007,2008,2009,2010,2013,2021,2022,2023 Red Hat, Inc.
+    Copyright 1998-2005 David Turner and Werner Lemberg
+    Copyright 2016 Igalia S.L.
+    Copyright 2022 Matthias Clasen
+    Copyright 2018,2021 Khaled Hosny
+    Copyright 2018,2019,2020 Adobe, Inc
+    Copyright 2013-2015 Alexei Podtelezhnikov
+    The text of its licence is at java.desktop/harfbuzz.md, with the licences of Java.
+  * ICU, from https://chromium.googlesource.com/chromium/deps/icu: Unicode-3.0
+    Copyright 2016-2025 Unicode, Inc.
+    Copyright 1995-2016 International Business Machines Corporation and others
+    The text of its licence is at java.base/icu.md, with the licences of Java.
+  * libjpeg-turbo, from https://github.com/libjpeg-turbo/libjpeg-turbo: IJG and BSD-3-Clause-libjpeg-turbo
+    Copyright 1991-2020 Thomas G. Lane, Guido Vollbeding
+    Copyright 2009-2024 D. R. Commander
+    Copyright 2015 Viktor Szathmáry
+    This software is based in part on the work of the Independent JPEG Group. The text of its licence is at
+    https://github.com/libjpeg-turbo/libjpeg-turbo, in README.ijg and LICENSE.md.
+  * libpng, from https://github.com/pnggroup/libpng: libpng-2.0
+    Copyright 1995-2026 The PNG Reference Library Authors
+    Copyright 2018-2026 Cosmin Truta
+    Copyright 2000-2002, 2004, 2006-2018 Glenn Randers-Pehrson
+    Copyright 1996-1997 Andreas Dilger
+    Copyright 1995-1996 Guy Eric Schalnat, Group 42, Inc.
+    The text of its licence is at java.desktop/libpng.md, with the licences of Java.
+  * libwebp, from https://chromium.googlesource.com/webm/libwebp: BSD-3-Clause-WebP
+    Copyright 2010 Google Inc.
+  * piex, from https://android.googlesource.com/platform/external/piex: Apache-2.0
+    Copyright 2015 Google Inc.
+  * SPIRV-Cross, from https://github.com/KhronosGroup/SPIRV-Cross: Apache-2.0
+    Copyright 2015-2021 Arm Limited
+    Copyright 2016-2021 Robert Konrad
+    It is only in the library for Windows.
+  * Vulkan Memory Allocator, from https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator: MIT
+    Copyright 2017-2026 Advanced Micro Devices, Inc.
+  * Wuffs, from https://github.com/google/wuffs: Apache-2.0
+    Copyright 2017 The Wuffs Authors
+  * zlib, from https://zlib.net: Zlib
+    Copyright 1995-2023 Jean-loup Gailly and Mark Adler
+    The text of its licence is at java.base/zlib.md, with the licences of Java.
 
 Files: usr/lib/passkmp/lib/app/annotations-23.*.jar
  usr/lib/passkmp/lib/app/atomicfu-jvm-*.jar
- usr/lib/passkmp/lib/app/hot-reload-annotations-jvm-*.jar
- usr/lib/passkmp/lib/app/hot-reload-runtime-api-jvm-*.jar
- usr/lib/passkmp/lib/app/jbr-api-*.jar
  usr/lib/passkmp/lib/app/kotlin-stdlib-*.jar
  usr/lib/passkmp/lib/app/kotlinx-coroutines-core-jvm-*.jar
  usr/lib/passkmp/lib/app/kotlinx-coroutines-swing-*.jar
@@ -97,66 +204,28 @@ Files: usr/lib/passkmp/lib/app/annotations-23.*.jar
  usr/lib/passkmp/lib/app/kotlinx-serialization-json-jvm-*.jar
 Copyright: JetBrains s.r.o. and contributors
 License: Apache-2.0
-
-Files: usr/lib/passkmp/lib/app/skiko-awt-0.*.jar
- usr/lib/passkmp/lib/app/skiko-awt-runtime-all-*.jar
-Copyright: JetBrains s.r.o. and contributors
- 2011 Google Inc. (Skia)
-License: Apache-2.0 and BSD-3-Clause-Skia
 Comment:
- Skiko is under Apache-2.0. Its native library contains Skia, under BSD-3-Clause-Skia, and what Skia includes. The
- jar has no notices for those. By the names in the library, they are:
+ Kotlin, from https://github.com/JetBrains/kotlin
  .
-  * Wuffs and piex, by Google: Apache-2.0
-  * libwebp, by Google: BSD-3-Clause-WebP
-  * Expat: MIT, "Copyright (c) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper, Copyright (c)
-    2001-2026 Expat maintainers"
-  * Vulkan Memory Allocator, by Advanced Micro Devices, Inc.: MIT
-  * libjpeg-turbo: the licence of the Independent JPEG Group, and BSD-3-Clause. This software is based in part on the
-    work of the Independent JPEG Group.
-  * FreeType, HarfBuzz, ICU, libpng and zlib: their own licences. OpenJDK includes them too, so the texts are in
-    /usr/lib/passkmp/lib/runtime/legal, in java.base and java.desktop. Portions of this software are copyright of
-    The FreeType Project (www.freetype.org). All rights reserved.
-  * The DNG SDK, by Adobe: the DNG SDK License Agreement. This product includes DNG technology under license by Adobe.
-
-Files: usr/lib/passkmp/lib/app/JavaEWAH-*.jar
-Copyright: Daniel Lemire, Cliff Moon, David McIntosh, Robert Becho, Google Inc., Veronika Zenz, Owen Kaser,
- Gregory Ssi-Yan-Kai, Rory Graves and others
-License: Apache-2.0
+ With its libraries, such as kotlinx.coroutines, whose sources are at https://github.com/Kotlin, and the annotations at
+ https://github.com/JetBrains/java-annotations.
 
 Files: usr/lib/passkmp/lib/app/commons-codec-*.jar
 Copyright: 2002-2026 The Apache Software Foundation
 License: Apache-2.0
 Comment:
- Apache Commons Codec. This product includes software developed at The Apache Software Foundation
- (https://www.apache.org/).
+ Apache Commons Codec, from https://github.com/apache/commons-codec
+ .
+ This product includes software developed at The Apache Software Foundation (https://www.apache.org/).
 
 Files: usr/lib/passkmp/lib/app/sshd-common-*.jar
  usr/lib/passkmp/lib/app/sshd-core-*.jar
 Copyright: 2008-2026 The Apache Software Foundation
 License: Apache-2.0
 Comment:
- Apache MINA SSHD. This product includes software developed at The Apache Software Foundation
- (http://www.apache.org/).
-
-Files: usr/lib/passkmp/lib/app/jspecify-*.jar
-Copyright: The JSpecify Authors
-License: Apache-2.0
-
-Files: usr/lib/passkmp/lib/app/jcl-over-slf4j-*.jar
-Copyright: 2004-2022 QOS.ch Sarl (Switzerland)
-License: Apache-2.0
-
-Files: usr/lib/passkmp/lib/app/slf4j-api-*.jar
-Copyright: 2004-2022 QOS.ch Sarl (Switzerland)
-License: MIT
-
-Files: usr/lib/passkmp/lib/app/logback-classic-*.jar
- usr/lib/passkmp/lib/app/logback-core-*.jar
-Copyright: 1999-2026 QOS.ch Sarl (Switzerland)
-License: EPL-2.0 or LGPL-2.1
-Comment:
- This package passes it on under LGPL-2.1.
+ Apache MINA SSHD, from https://github.com/apache/mina-sshd
+ .
+ This product includes software developed at The Apache Software Foundation (http://www.apache.org/).
 
 Files: usr/lib/passkmp/lib/app/bcpg-jdk18on-*.jar
  usr/lib/passkmp/lib/app/bcprov-jdk18on-*.jar
@@ -164,45 +233,99 @@ Files: usr/lib/passkmp/lib/app/bcpg-jdk18on-*.jar
 Copyright: 2000-2026 The Legion of the Bouncy Castle Inc. (https://www.bouncycastle.org)
 License: MIT
 Comment:
- bcpg also contains code for bzip2 from the Apache Software Foundation, under Apache-2.0.
+ Bouncy Castle, from https://github.com/bcgit/bc-java
+ .
+ bcpg also contains code for bzip2 from the Apache Software Foundation, under the Apache License 2.0.
 
 Files: usr/lib/passkmp/lib/app/dbus-java-core-*.jar
  usr/lib/passkmp/lib/app/dbus-java-transport-native-unixsocket-*.jar
 Copyright: 2005-2006 Matthew Johnson
  2017-2021 David M.
 License: MIT
+Comment:
+ dbus-java, from https://github.com/hypfvieh/dbus-java
+
+Files: usr/lib/passkmp/lib/app/JavaEWAH-*.jar
+Copyright: Daniel Lemire, Cliff Moon, David McIntosh, Robert Becho, Google Inc., Veronika Zenz, Owen Kaser, Gregory
+ Ssi-Yan-Kai, Rory Graves and others
+License: Apache-2.0
+Comment:
+ JavaEWAH, from https://github.com/lemire/javaewah
 
 Files: usr/lib/passkmp/lib/app/org.eclipse.jgit-*.jar
 Copyright: 2005, 2009 Shawn Pearce, Robin Rosenberg, et al.
+ 2007 Eclipse Foundation, Inc. and its licensors
 License: BSD-3-Clause-Eclipse
+Comment:
+ JGit, from https://github.com/eclipse-jgit/jgit
+ .
+ It contains:
+ .
+  * SHA-1 UbcCheck, from https://github.com/cr-marcstevens/sha1collisiondetection: MIT
+    Copyright 2017 Marc Stevens, Cryptology Group, Centrum Wiskunde & Informatica, and Dan Shumow, Microsoft Research
+
+Files: usr/lib/passkmp/lib/app/jspecify-*.jar
+Copyright: The JSpecify Authors
+License: Apache-2.0
+Comment:
+ JSpecify, from https://github.com/jspecify/jspecify
+
+Files: usr/lib/passkmp/lib/app/logback-classic-*.jar
+ usr/lib/passkmp/lib/app/logback-core-*.jar
+Copyright: 1999-2026 QOS.ch
+License: EPL-2.0
+Comment:
+ Logback, from https://github.com/qos-ch/logback
+ .
+ It is passed on under this one of its two licences.
+
+Files: usr/lib/passkmp/lib/app/slf4j-api-*.jar
+Copyright: 2004-2022 QOS.ch Sarl (Switzerland)
+ 2004-2023 QOS.ch
+License: MIT
+Comment:
+ SLF4J, from https://github.com/qos-ch/slf4j
+
+Files: usr/lib/passkmp/lib/app/jcl-over-slf4j-*.jar
+Copyright: 2004-2022 QOS.ch Sarl (Switzerland)
+License: Apache-2.0
+Comment:
+ SLF4J's bridge for Commons Logging, from https://github.com/qos-ch/slf4j
 
 License: Apache-2.0
- The text of the Apache License, version 2.0, is in /usr/share/common-licenses/Apache-2.0.
+ The text of the Apache License 2.0 is in /usr/share/common-licenses/Apache-2.0.
 
-License: EPL-2.0
- The text of the Eclipse Public License, version 2.0, is at https://www.eclipse.org/legal/epl-v20.html.
-
-License: LGPL-2.1
- The text of the GNU Lesser General Public License, version 2.1, is in /usr/share/common-licenses/LGPL-2.1.
-
-License: MIT
- Permission is hereby granted, free of charge, to any person obtaining a copy
- of this software and associated documentation files (the "Software"), to deal
- in the Software without restriction, including without limitation the rights
- to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- copies of the Software, and to permit persons to whom the Software is
- furnished to do so, subject to the following conditions:
+License: BSD-3-Clause-Eclipse
+ Redistribution and use in source and binary forms, with or
+ without modification, are permitted provided that the following
+ conditions are met:
  .
- The above copyright notice and this permission notice shall be included in all
- copies or substantial portions of the Software.
+ - Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
  .
- THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- SOFTWARE.
+ - Redistributions in binary form must reproduce the above
+   copyright notice, this list of conditions and the following
+   disclaimer in the documentation and/or other materials provided
+   with the distribution.
+ .
+ - Neither the name of the Eclipse Foundation, Inc. nor the
+   names of its contributors may be used to endorse or promote
+   products derived from this software without specific prior
+   written permission.
+ .
+ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
+ CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+ INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+ OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
+ CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+ NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+ LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+ STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
+ ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 License: BSD-3-Clause-Skia
  Redistribution and use in source and binary forms, with or without
@@ -262,34 +385,304 @@ License: BSD-3-Clause-WebP
  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-License: BSD-3-Clause-Eclipse
- Redistribution and use in source and binary forms, with or
- without modification, are permitted provided that the following
- conditions are met:
+License: EPL-2.0
+ Eclipse Public License - v 2.0
  .
- - Redistributions of source code must retain the above copyright
-   notice, this list of conditions and the following disclaimer.
+     THE ACCOMPANYING PROGRAM IS PROVIDED UNDER THE TERMS OF THIS ECLIPSE
+     PUBLIC LICENSE ("AGREEMENT"). ANY USE, REPRODUCTION OR DISTRIBUTION
+     OF THE PROGRAM CONSTITUTES RECIPIENT'S ACCEPTANCE OF THIS AGREEMENT.
  .
- - Redistributions in binary form must reproduce the above
-   copyright notice, this list of conditions and the following
-   disclaimer in the documentation and/or other materials provided
-   with the distribution.
+ 1. DEFINITIONS
  .
- - Neither the name of the Eclipse Foundation, Inc. nor the
-   names of its contributors may be used to endorse or promote
-   products derived from this software without specific prior
-   written permission.
+ "Contribution" means:
  .
- THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
- CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
- INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
- OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
- CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
- SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
- NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
- LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
- CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
- STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
- ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
- ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+   a) in the case of the initial Contributor, the initial content
+      Distributed under this Agreement, and
+ .
+   b) in the case of each subsequent Contributor:
+      i) changes to the Program, and
+      ii) additions to the Program;
+   where such changes and/or additions to the Program originate from
+   and are Distributed by that particular Contributor. A Contribution
+   "originates" from a Contributor if it was added to the Program by
+   such Contributor itself or anyone acting on such Contributor's behalf.
+   Contributions do not include changes or additions to the Program that
+   are not Modified Works.
+ .
+ "Contributor" means any person or entity that Distributes the Program.
+ .
+ "Licensed Patents" mean patent claims licensable by a Contributor which
+ are necessarily infringed by the use or sale of its Contribution alone
+ or when combined with the Program.
+ .
+ "Program" means the Contributions Distributed in accordance with this
+ Agreement.
+ .
+ "Recipient" means anyone who receives the Program under this Agreement
+ or any Secondary License (as applicable), including Contributors.
+ .
+ "Derivative Works" shall mean any work, whether in Source Code or other
+ form, that is based on (or derived from) the Program and for which the
+ editorial revisions, annotations, elaborations, or other modifications
+ represent, as a whole, an original work of authorship.
+ .
+ "Modified Works" shall mean any work in Source Code or other form that
+ results from an addition to, deletion from, or modification of the
+ contents of the Program, including, for purposes of clarity any new file
+ in Source Code form that contains any contents of the Program. Modified
+ Works shall not include works that contain only declarations,
+ interfaces, types, classes, structures, or files of the Program solely
+ in each case in order to link to, bind by name, or subclass the Program
+ or Modified Works thereof.
+ .
+ "Distribute" means the acts of a) distributing or b) making available
+ in any manner that enables the transfer of a copy.
+ .
+ "Source Code" means the form of a Program preferred for making
+ modifications, including but not limited to software source code,
+ documentation source, and configuration files.
+ .
+ "Secondary License" means either the GNU General Public License,
+ Version 2.0, or any later versions of that license, including any
+ exceptions or additional permissions as identified by the initial
+ Contributor.
+ .
+ 2. GRANT OF RIGHTS
+ .
+   a) Subject to the terms of this Agreement, each Contributor hereby
+   grants Recipient a non-exclusive, worldwide, royalty-free copyright
+   license to reproduce, prepare Derivative Works of, publicly display,
+   publicly perform, Distribute and sublicense the Contribution of such
+   Contributor, if any, and such Derivative Works.
+ .
+   b) Subject to the terms of this Agreement, each Contributor hereby
+   grants Recipient a non-exclusive, worldwide, royalty-free patent
+   license under Licensed Patents to make, use, sell, offer to sell,
+   import and otherwise transfer the Contribution of such Contributor,
+   if any, in Source Code or other form. This patent license shall
+   apply to the combination of the Contribution and the Program if, at
+   the time the Contribution is added by the Contributor, such addition
+   of the Contribution causes such combination to be covered by the
+   Licensed Patents. The patent license shall not apply to any other
+   combinations which include the Contribution. No hardware per se is
+   licensed hereunder.
+ .
+   c) Recipient understands that although each Contributor grants the
+   licenses to its Contributions set forth herein, no assurances are
+   provided by any Contributor that the Program does not infringe the
+   patent or other intellectual property rights of any other entity.
+   Each Contributor disclaims any liability to Recipient for claims
+   brought by any other entity based on infringement of intellectual
+   property rights or otherwise. As a condition to exercising the
+   rights and licenses granted hereunder, each Recipient hereby
+   assumes sole responsibility to secure any other intellectual
+   property rights needed, if any. For example, if a third party
+   patent license is required to allow Recipient to Distribute the
+   Program, it is Recipient's responsibility to acquire that license
+   before distributing the Program.
+ .
+   d) Each Contributor represents that to its knowledge it has
+   sufficient copyright rights in its Contribution, if any, to grant
+   the copyright license set forth in this Agreement.
+ .
+   e) Notwithstanding the terms of any Secondary License, no
+   Contributor makes additional grants to any Recipient (other than
+   those set forth in this Agreement) as a result of such Recipient's
+   receipt of the Program under the terms of a Secondary License
+   (if permitted under the terms of Section 3).
+ .
+ 3. REQUIREMENTS
+ .
+ 3.1 If a Contributor Distributes the Program in any form, then:
+ .
+   a) the Program must also be made available as Source Code, in
+   accordance with section 3.2, and the Contributor must accompany
+   the Program with a statement that the Source Code for the Program
+   is available under this Agreement, and informs Recipients how to
+   obtain it in a reasonable manner on or through a medium customarily
+   used for software exchange; and
+ .
+   b) the Contributor may Distribute the Program under a license
+   different than this Agreement, provided that such license:
+      i) effectively disclaims on behalf of all other Contributors all
+      warranties and conditions, express and implied, including
+      warranties or conditions of title and non-infringement, and
+      implied warranties or conditions of merchantability and fitness
+      for a particular purpose;
+ .
+      ii) effectively excludes on behalf of all other Contributors all
+      liability for damages, including direct, indirect, special,
+      incidental and consequential damages, such as lost profits;
+ .
+      iii) does not attempt to limit or alter the recipients' rights
+      in the Source Code under section 3.2; and
+ .
+      iv) requires any subsequent distribution of the Program by any
+      party to be under a license that satisfies the requirements
+      of this section 3.
+ .
+ 3.2 When the Program is Distributed as Source Code:
+ .
+   a) it must be made available under this Agreement, or if the
+   Program (i) is combined with other material in a separate file or
+   files made available under a Secondary License, and (ii) the initial
+   Contributor attached to the Source Code the notice described in
+   Exhibit A of this Agreement, then the Program may be made available
+   under the terms of such Secondary Licenses, and
+ .
+   b) a copy of this Agreement must be included with each copy of
+   the Program.
+ .
+ 3.3 Contributors may not remove or alter any copyright, patent,
+ trademark, attribution notices, disclaimers of warranty, or limitations
+ of liability ("notices") contained within the Program from any copy of
+ the Program which they Distribute, provided that Contributors may add
+ their own appropriate notices.
+ .
+ 4. COMMERCIAL DISTRIBUTION
+ .
+ Commercial distributors of software may accept certain responsibilities
+ with respect to end users, business partners and the like. While this
+ license is intended to facilitate the commercial use of the Program,
+ the Contributor who includes the Program in a commercial product
+ offering should do so in a manner which does not create potential
+ liability for other Contributors. Therefore, if a Contributor includes
+ the Program in a commercial product offering, such Contributor
+ ("Commercial Contributor") hereby agrees to defend and indemnify every
+ other Contributor ("Indemnified Contributor") against any losses,
+ damages and costs (collectively "Losses") arising from claims, lawsuits
+ and other legal actions brought by a third party against the Indemnified
+ Contributor to the extent caused by the acts or omissions of such
+ Commercial Contributor in connection with its distribution of the Program
+ in a commercial product offering. The obligations in this section do not
+ apply to any claims or Losses relating to any actual or alleged
+ intellectual property infringement. In order to qualify, an Indemnified
+ Contributor must: a) promptly notify the Commercial Contributor in
+ writing of such claim, and b) allow the Commercial Contributor to control,
+ and cooperate with the Commercial Contributor in, the defense and any
+ related settlement negotiations. The Indemnified Contributor may
+ participate in any such claim at its own expense.
+ .
+ For example, a Contributor might include the Program in a commercial
+ product offering, Product X. That Contributor is then a Commercial
+ Contributor. If that Commercial Contributor then makes performance
+ claims, or offers warranties related to Product X, those performance
+ claims and warranties are such Commercial Contributor's responsibility
+ alone. Under this section, the Commercial Contributor would have to
+ defend claims against the other Contributors related to those performance
+ claims and warranties, and if a court requires any other Contributor to
+ pay any damages as a result, the Commercial Contributor must pay
+ those damages.
+ .
+ 5. NO WARRANTY
+ .
+ EXCEPT AS EXPRESSLY SET FORTH IN THIS AGREEMENT, AND TO THE EXTENT
+ PERMITTED BY APPLICABLE LAW, THE PROGRAM IS PROVIDED ON AN "AS IS"
+ BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, EITHER EXPRESS OR
+ IMPLIED INCLUDING, WITHOUT LIMITATION, ANY WARRANTIES OR CONDITIONS OF
+ TITLE, NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR
+ PURPOSE. Each Recipient is solely responsible for determining the
+ appropriateness of using and distributing the Program and assumes all
+ risks associated with its exercise of rights under this Agreement,
+ including but not limited to the risks and costs of program errors,
+ compliance with applicable laws, damage to or loss of data, programs
+ or equipment, and unavailability or interruption of operations.
+ .
+ 6. DISCLAIMER OF LIABILITY
+ .
+ EXCEPT AS EXPRESSLY SET FORTH IN THIS AGREEMENT, AND TO THE EXTENT
+ PERMITTED BY APPLICABLE LAW, NEITHER RECIPIENT NOR ANY CONTRIBUTORS
+ SHALL HAVE ANY LIABILITY FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+ EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING WITHOUT LIMITATION LOST
+ PROFITS), HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ ARISING IN ANY WAY OUT OF THE USE OR DISTRIBUTION OF THE PROGRAM OR THE
+ EXERCISE OF ANY RIGHTS GRANTED HEREUNDER, EVEN IF ADVISED OF THE
+ POSSIBILITY OF SUCH DAMAGES.
+ .
+ 7. GENERAL
+ .
+ If any provision of this Agreement is invalid or unenforceable under
+ applicable law, it shall not affect the validity or enforceability of
+ the remainder of the terms of this Agreement, and without further
+ action by the parties hereto, such provision shall be reformed to the
+ minimum extent necessary to make such provision valid and enforceable.
+ .
+ If Recipient institutes patent litigation against any entity
+ (including a cross-claim or counterclaim in a lawsuit) alleging that the
+ Program itself (excluding combinations of the Program with other software
+ or hardware) infringes such Recipient's patent(s), then such Recipient's
+ rights granted under Section 2(b) shall terminate as of the date such
+ litigation is filed.
+ .
+ All Recipient's rights under this Agreement shall terminate if it
+ fails to comply with any of the material terms or conditions of this
+ Agreement and does not cure such failure in a reasonable period of
+ time after becoming aware of such noncompliance. If all Recipient's
+ rights under this Agreement terminate, Recipient agrees to cease use
+ and distribution of the Program as soon as reasonably practicable.
+ However, Recipient's obligations under this Agreement and any licenses
+ granted by Recipient relating to the Program shall continue and survive.
+ .
+ Everyone is permitted to copy and distribute copies of this Agreement,
+ but in order to avoid inconsistency the Agreement is copyrighted and
+ may only be modified in the following manner. The Agreement Steward
+ reserves the right to publish new versions (including revisions) of
+ this Agreement from time to time. No one other than the Agreement
+ Steward has the right to modify this Agreement. The Eclipse Foundation
+ is the initial Agreement Steward. The Eclipse Foundation may assign the
+ responsibility to serve as the Agreement Steward to a suitable separate
+ entity. Each new version of the Agreement will be given a distinguishing
+ version number. The Program (including Contributions) may always be
+ Distributed subject to the version of the Agreement under which it was
+ received. In addition, after a new version of the Agreement is published,
+ Contributor may elect to Distribute the Program (including its
+ Contributions) under the new version.
+ .
+ Except as expressly stated in Sections 2(a) and 2(b) above, Recipient
+ receives no rights or licenses to the intellectual property of any
+ Contributor under this Agreement, whether expressly, by implication,
+ estoppel or otherwise. All rights in the Program not expressly granted
+ under this Agreement are reserved. Nothing in this Agreement is intended
+ to be enforceable by any entity that is not a Contributor or Recipient.
+ No third-party beneficiary rights are created under this Agreement.
+ .
+ Exhibit A - Form of Secondary Licenses Notice
+ .
+ "This Source Code may also be made available under the following
+ Secondary Licenses when the conditions for such availability set forth
+ in the Eclipse Public License, v. 2.0 are satisfied: {name license(s),
+ version(s), and exceptions or additional permissions here}."
+ .
+   Simply including a copy of this Agreement, including this Exhibit A
+   is not sufficient to license the Source Code under Secondary Licenses.
+ .
+   If it is not possible or desirable to put the notice in a particular
+   file, then You may include the notice in a location (such as a LICENSE
+   file in a relevant directory) where a recipient would be likely to
+   look for such a notice.
+ .
+   You may add additional accurate notices of copyright ownership.
+
+License: GPL-2 with Classpath exception
+ GNU General Public License 2 with the Classpath exception. Its text is at:
+  * Java: java.base/LICENSE, with the licences of Java.
+
+License: MIT
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+ .
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE.
