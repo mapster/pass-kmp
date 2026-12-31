@@ -39,6 +39,15 @@ class FillTextsTest {
     }
 
     @Test
+    fun `before an entry that is only a guess gets a new password, the question is whether it is the right one`() {
+        val ofApp = "Is this the entry for \"Shop\" (com.example.android)?"
+        assertEquals(ofApp, FillTarget.App(app).rightEntryQuestion("Shop"))
+        val inApp = "Is this the entry for example.com in \"Shop\" (com.example.android)?"
+        assertEquals(inApp, FillTarget.Website("example.com", isSecure = true, app).rightEntryQuestion("Shop"))
+        assertEquals(inApp, FillTarget.Claimed(app, "example.com", isSecure = null).rightEntryQuestion("Shop"))
+    }
+
+    @Test
     fun `a suggestion has the login below when the name has one`() {
         fun text(path: String) = name(path).suggestionText().let { it.title to it.login }
         assertEquals("personal/example.com" to "alice", text("personal/example.com/alice"))

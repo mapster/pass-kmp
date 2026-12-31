@@ -85,8 +85,8 @@ sealed interface SaveProblem {
      */
     data class OtherUser(val theirs: String?, val ours: String) : SaveProblem
 
-    /** The entry that was to be updated may be another one, as for a fill. Answered by [NewLogin.confirmGuess]. */
-    data class Unsure(val question: FillQuestion) : SaveProblem
+    /** [entry] was to be updated, but may be for something else. Answered by [NewLogin.confirmGuess]. */
+    data class Unsure(val entry: EntryName) : SaveProblem
 
     /** [OldPassword.BEFORE] was chosen, but that is wiped by now. The entry is as it was. */
     data object OldPasswordGone : SaveProblem
@@ -106,8 +106,8 @@ sealed interface SaveProblem {
  * in the name of the entry counts as its login. What was decrypted for a question is wiped with every way out of that,
  * also when the user goes to something else.
  *
- * An entry that is only a guess is never chosen beforehand. When the user chooses it, [SaveProblem.Unsure] asks as for
- * a fill, before anything is decrypted, filled in or remembered.
+ * An entry that is only a guess is never chosen beforehand. When the user chooses it, [SaveProblem.Unsure] asks whether
+ * it is the right one, before anything is decrypted, filled in or remembered.
  *
  * **When a site refuses the new password,** it still wants the one that the update has just replaced. So that is kept
  * for the next change of the same entry there, see [JustReplaced] and [chooseOld].
@@ -332,9 +332,7 @@ class NewLogin private constructor(
         turnTo(entry)
         forgetProblem()
         if (entry in guesses) {
-            // The sheet always says when the page isn't encrypted.
-            val question = FillQuestion(target, entry, FormKind.NEW_PASSWORD, isGuess = true, isInsecure = false)
-            problem = SaveProblem.Unsure(question)
+            problem = SaveProblem.Unsure(entry)
         } else {
             // Only looked at once, as its time may be over right after that.
             val from = oldFrom.takeIf { replaced.has(target, entry) }
@@ -378,7 +376,7 @@ class NewLogin private constructor(
 
     /** Answers [SaveProblem.Unsure] with yes, and goes on with the update. */
     fun confirmGuess(): Unit = synchronized(lock) {
-        val entry = (problem as? SaveProblem.Unsure)?.question?.entry ?: return
+        val entry = (problem as? SaveProblem.Unsure)?.entry ?: return
         guesses -= entry
         update(entry)
     }

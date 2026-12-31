@@ -943,10 +943,8 @@ class NewLoginTest {
             assertEquals(listOf(clone.name(SHOP)), model.existing)
             model.choose(clone.name(SHOP))
             model.update(clone.name(SHOP))
-            val question = assertIs<SaveProblem.Unsure>(problem())
-            assertEquals(
-                "Fill the password for $SHOP in \"Shop\" (com.example.evil)?", question.question.text("Shop"),
-            )
+            val question = problem()
+            assertEquals(SaveProblem.Unsure(clone.name(SHOP)), question)
             assertNull(clone.card.wanted.value)
             assertFalse(open.isBusy)
             // Nothing else answers it.

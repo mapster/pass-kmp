@@ -261,9 +261,9 @@ class NewLoginScreenTest {
         }
 
     @Test
-    fun `an entry that is only a guess is asked about as for a fill`() {
+    fun `an entry that is only a guess is asked about before it is changed`() {
         val app = FillTarget.App(AppId("com.example.evil", "c".repeat(64)))
-        val question = "Fill the password for $SHOP in \"Shop\" (com.example.evil)?"
+        val question = "Is this the entry for \"Shop\" (com.example.evil)?"
         test(target = app, isChange = true) {
             onNode(field("Name")).assertExists()
             click(SHOP)

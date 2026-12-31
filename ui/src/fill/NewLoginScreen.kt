@@ -47,6 +47,7 @@ import no.rosbach.pass.app.text.message
 import no.rosbach.pass.app.text.newLoginTitle
 import no.rosbach.pass.app.text.question
 import no.rosbach.pass.app.text.renewHint
+import no.rosbach.pass.app.text.rightEntryQuestion
 import no.rosbach.pass.app.text.savedForNote
 import no.rosbach.pass.app.text.text
 import no.rosbach.pass.app.text.updateForNote
@@ -254,7 +255,7 @@ private class Sheet(
         is SaveProblem.NotOpened -> ErrorText(problem.error.message())
         is SaveProblem.OtherUser -> ErrorText(problem.text())
         is SaveProblem.Unsure -> PlainText(
-            problem.question.text(appName), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            model.target.rightEntryQuestion(appName), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
         SaveProblem.OldPasswordGone -> ErrorText(OLD_PASSWORD_GONE)
     }

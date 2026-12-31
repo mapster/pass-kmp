@@ -71,6 +71,16 @@ fun FillTarget.insecureNote(): String? = when (this) {
     is FillTarget.App -> null
 }.takeIf { isInsecure }
 
+/** Before the password of an entry that is only a guess is replaced. The entry is what the sheet shows above that. */
+fun FillTarget.rightEntryQuestion(appName: String): String {
+    val whose = when (this) {
+        // The page is in a browser, which is an app too.
+        is FillTarget.Website -> "${host.forDisplay()} in ${browser.shownName(appName)}"
+        is FillTarget.App, is FillTarget.Claimed -> shownName(appName)
+    }
+    return "Is this the entry for $whose?"
+}
+
 /** What the sheet for a [NewLogin][no.rosbach.pass.app.fill.NewLogin] is for. */
 fun FillTarget.newLoginTitle(appName: String, isTyped: Boolean): String =
     (if (isTyped) "Save the login for " else "New password for ") + shownName(appName)
