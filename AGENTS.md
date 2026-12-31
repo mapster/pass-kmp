@@ -71,7 +71,8 @@ installed by it takes the option above from the environment, as
 No module outside `test/` may depend on one in it, except for its own tests. `scripts/check-manifests.py` checks that.
 
 - `test/cardsim`: a software OpenPGP card simulator.
-- `test/gitsim`: a git server over SSH, in the test's process. JVM only, so it goes in `test-dependencies@jvm`.
+- `test/gitsim`: a git server over SSH, in the test's process. JVM only, so a module that is also for
+  Android has it in `test-dependencies@jvm`.
 - `test/androidTestApp`: `phone` with a simulated card, and the self-tests. Its manifest, `res` and `proguard-rules.pro`
   are those of `androidApp`: change them together. `scripts/check-manifests.py` fails otherwise, and says what may
   differ.

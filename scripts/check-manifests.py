@@ -9,6 +9,7 @@ packaging/version. And no module may depend on one in `test`, such as the simula
 With --apk, it also looks into a release build of androidApp, where the libraries have added theirs. That needs --aapt2.
 """
 import argparse
+import posixpath
 import re
 import struct
 import subprocess
@@ -153,21 +154,36 @@ def check_files():
             problems.append(f"Not the same in both apps: {path}")
 
 
+def words_in(file, section):
+    """What is in the sections of a YAML file whose name begins so: names and values, however the file is laid out."""
+    inside = False
+    for line in file.read_text().splitlines():
+        line = re.sub(r"(^|\s)#.*", "", line)
+        if match := re.match(r"""["']?([\w@+-]+)["']?\s*:(?=\s|$)""", line):
+            inside = match[1].startswith(section)
+            line = line[match.end():]
+        if inside:
+            yield from (word.rstrip(":") for word in re.findall(r"""[^\s,"'\[\]{}]+""", line))
+
+
 def check_dependencies():
     """That no module names one that is only for tests, but for its own tests."""
-    modules = re.findall(r"^\s+- ([\w/]+)", (ROOT / "project.yaml").read_text(), re.MULTILINE)
+    modules = [posixpath.normpath(word) for word in words_in(ROOT / "project.yaml", "modules") if word != "-"]
     if "androidApp" not in modules:
         problems.append("androidApp isn't in project.yaml, so this can't read it")
     for module in modules:
         if module.startswith(TEST_DIRECTORY):
             continue
-        section = ""
-        for line in (ROOT / module / "module.yaml").read_text().splitlines():
-            if match := re.match(r"([\w@-]+):", line):
-                section = match[1]
-            elif match := re.match(r"\s+- //([\w/]+)", line):
-                if section.startswith("dependencies") and match[1].startswith(TEST_DIRECTORY):
-                    problems.append(f"{module} must not depend on {match[1]}, which is only for tests")
+        found = set()
+        for word in words_in(ROOT / module / "module.yaml", "dependencies"):
+            # A path begins at the project with "//", and at the module with a dot. The rest are libraries and such.
+            if word.startswith("//"):
+                found.add(posixpath.normpath(word[2:]))
+            elif word.startswith("."):
+                found.add(posixpath.normpath(posixpath.join(module, word)))
+        for path in sorted(found):
+            if path.startswith(TEST_DIRECTORY):
+                problems.append(f"{module} must not depend on {path}, which is only for tests")
 
 
 def check_versions():
