@@ -319,13 +319,14 @@ class MainScreenTest {
             onNodeWithText("Unlock").performClick()
             // Not even a frame between the click and the PIN.
             typeText("739164")
-            runOnUiThread { insert?.invoke(AnnotatedString("852")) }
+            // Letters that no hash code has, as the semantics are full of those.
+            runOnUiThread { insert?.invoke(AnnotatedString("zq8")) }
             mainClock.autoAdvance = true
             waitForIdle()
 
             pinField().assertIsFocused()
             assertEquals("••••••", dots())
-            assertTrue("739164" !in semantics() && "852" !in semantics())
+            for (typed in listOf("739164", "zq8")) assertTrue(typed !in semantics(), "$typed is in ${semantics()}")
             press(Key.Escape)
             assertNotReadable("739164")
             ready.countDown()
