@@ -33,7 +33,7 @@
     "2001 Eric Ford & Hubert Holin"
    ],
    "source": "https://www.boost.org",
-   "note": "Some functions of Kotlin's `kotlin.math` are derived from them. The text of its licence is at https://www.boost.org/LICENSE_1_0.txt."
+   "note": "Some functions of Kotlin's package kotlin.math are derived from them. The text of its licence is at https://www.boost.org/LICENSE_1_0.txt."
   },
   {
    "name": "Bouncy Castle",
@@ -156,7 +156,7 @@
     "2007-present Stephen Colebourne & Michael Nascimento Santos"
    ],
    "source": "https://github.com/ThreeTen/threetenbp",
-   "note": "Kotlin's `kotlin.time` is derived from it, and so is kotlinx-datetime, which only the desktop app has."
+   "note": "Kotlin's package kotlin.time is derived from it, and so is kotlinx-datetime, which only the desktop app has."
   },
   {
    "name": "yubikit-android",

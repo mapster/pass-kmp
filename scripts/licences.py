@@ -142,6 +142,11 @@ def problems_of_source(root, trees):
           "./kotlin show dependencies prints something new" for app, tree in trees.items() for line in unread(tree)),
         *library_problems(components, found),
         *licence_problems(root, components, names),
+        *(f'"{component["name"]}" has a backtick in its {key}, which the apps show as it is'
+          for component in components for key in ("name", "copyright", "source", "note", "text_at")
+          if "`" in str(component.get(key, ""))),
+        *(f"[licences] has a backtick in the name of {licence}, which the apps show as it is"
+          for licence, name in names.items() if "`" in name),
     ]
 
 
@@ -197,10 +202,23 @@ def note_of(component):
     return " ".join(filter(None, [component.get("note"), place and f"The text of its licence is at {place}."]))
 
 
+def without_marks(text):
+    """The lines without the marks of comments, which the text of ICU has. A `*` is only one of those in `/* … */`."""
+    inside = False
+    for line in text.split("\n"):
+        if match := re.match(r"[ \t]*#[ \t]*(/\*)?", line):
+            line = line[match.end():]
+            inside = inside or match[1] is not None
+            if inside:
+                inside = "*/" not in line
+                line = re.sub(r"^\*(?=\s|$)|\*/", "", line)
+        yield line
+
+
 def paragraphs(text):
-    """What is between empty lines, each on one line. Without the marks of comments, which the text of ICU has."""
-    text = re.sub(r"^[ \t]*#[ \t]*(/\*|\*/|\*(?=\s|$))?", "", text, flags=re.MULTILINE)
-    return [" ".join(part.split()) for part in re.split(r"\n\s*\n", text.strip())]
+    """What is between empty lines, each on one line. Each point of a list is one of its own."""
+    lines = "\n".join(without_marks(text)).strip()
+    return [" ".join(part.split()) for part in re.split(r"\n\s*\n|\n(?=[ \t]*[*.-][ \t])", lines)]
 
 
 def shown(root, components, names, app):

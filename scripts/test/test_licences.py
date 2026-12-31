@@ -144,6 +144,24 @@ Module desktopApp
         (self.root / "packaging/licences/texts/Old-1.0.txt").write_text("Do as you like.\n")
         self.assert_problem("packaging/licences/texts/Old-1.0.txt is the licence of nothing")
 
+    def test_a_backtick_that_the_apps_would_show(self):
+        file = self.root / SOURCE
+        before = file.read_text()
+        for old, new, problem in (
+            ('"2007-present Stephen', '"2007-present `Stephen', '"ThreeTenBP" has a backtick in its copyright'),
+            ('source = "https://github.com/ThreeTen', 'source = "`https://github.com/ThreeTen',
+             '"ThreeTenBP" has a backtick in its source'),
+            ('note = "Some functions', 'note = "`Some` functions',
+             '"Boost\'s special math functions" has a backtick in its note'),
+            ('= "Eclipse Public', '= "`Eclipse` Public', "[licences] has a backtick in the name of EPL-2.0"),
+        ):
+            with self.subTest(place=new):
+                self.replace(old, new)
+                found = licences.problems(self.root, self.trees)
+                # Before anything can fail, so that what comes next is only about its own place.
+                file.write_text(before)
+                self.assertEqual([f"{problem}, which the apps show as it is"], found)
+
     def test_what_was_changed_by_hand(self):
         files = (
             "packaging/copyright",
@@ -175,6 +193,32 @@ Module desktopApp
     def test_paragraphs_of_a_text_in_comments(self):
         text = "Word list\n\n # A line\n #  and the next.\n #\n #  /*\n #   * In a comment,\n #       *   too.\n #   */"
         self.assertEqual(["Word list", "A line and the next.", "In a comment, too."], licences.paragraphs(text))
+
+    def test_paragraphs_of_a_list(self):
+        text = "Conditions:\n * One that\n   goes on - and on\n * Two\n- Three\n\nThe end\n"
+        self.assertEqual(
+            ["Conditions:", "* One that goes on - and on", "* Two", "- Three", "The end"], licences.paragraphs(text)
+        )
+
+    def test_paragraphs_of_a_list_in_comments(self):
+        text = """\
+ #  * One
+ #    - That goes
+ #      on
+ #  * Two
+ #  /*
+ #   * Conditions:
+ #   *
+ #   * . Three that
+ #   *   goes on
+ #   * . Four
+ #   */
+ #  * Five
+"""
+        self.assertEqual(
+            ["* One", "- That goes on", "* Two", "Conditions:", ". Three that goes on", ". Four", "* Five"],
+            licences.paragraphs(text),
+        )
 
     def test_the_apps_name_what_they_contain(self):
         made = {name: json.loads(text) for name, text in licences.outputs(self.root).items() if name.endswith(".json")}

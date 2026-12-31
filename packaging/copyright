@@ -18,10 +18,10 @@ Comment:
  Java, from https://github.com/adoptium/jdk25u
  .
  This is the part of OpenJDK that the app needs, built by Eclipse Adoptium, and the launcher that its jpackage makes.
- The file `release` in its directory names the version. It is under version 2 of the GNU General Public License, with
- the Classpath exception and the assembly exception. The exceptions, and the licences of what OpenJDK includes from
- others, are in its directory `legal`, which is /usr/lib/passkmp/lib/runtime/legal in the Debian package. The text of
- its licence is at java.base/LICENSE, with the licences of Java.
+ The file named release in its directory names the version. It is under version 2 of the GNU General Public License,
+ with the Classpath exception and the assembly exception. The exceptions, and the licences of what OpenJDK includes from
+ others, are in its directory named legal, which is /usr/lib/passkmp/lib/runtime/legal in the Debian package. The text
+ of its licence is at java.base/LICENSE, with the licences of Java.
 
 Files: usr/bin/passkmp
  usr/share/applications/passkmp.desktop
@@ -228,10 +228,10 @@ Comment:
  .
   * ThreeTenBP, from https://github.com/ThreeTen/threetenbp: BSD-3-Clause-ThreeTenBP
     Copyright 2007-present Stephen Colebourne & Michael Nascimento Santos
-    Kotlin's `kotlin.time` is derived from it, and so is kotlinx-datetime, which only the desktop app has.
+    Kotlin's package kotlin.time is derived from it, and so is kotlinx-datetime, which only the desktop app has.
   * Boost's special math functions, from https://www.boost.org: BSL-1.0
     Copyright 2001 Eric Ford & Hubert Holin
-    Some functions of Kotlin's `kotlin.math` are derived from them. The text of its licence is at
+    Some functions of Kotlin's package kotlin.math are derived from them. The text of its licence is at
     https://www.boost.org/LICENSE_1_0.txt.
 
 Files: usr/lib/passkmp/lib/app/commons-codec-*.jar

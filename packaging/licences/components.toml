@@ -55,9 +55,9 @@ text_at = "java.base/LICENSE, with the licences of Java"
 source = "https://github.com/adoptium/jdk25u"
 note = """\
 This is the part of OpenJDK that the app needs, built by Eclipse Adoptium, and the launcher that its jpackage makes. \
-The file `release` in its directory names the version. It is under version 2 of the GNU General Public License, with \
-the Classpath exception and the assembly exception. The exceptions, and the licences of what OpenJDK includes from \
-others, are in its directory `legal`, which is /usr/lib/passkmp/lib/runtime/legal in the Debian package."""
+The file named release in its directory names the version. It is under version 2 of the GNU General Public License, \
+with the Classpath exception and the assembly exception. The exceptions, and the licences of what OpenJDK includes \
+from others, are in its directory named legal, which is /usr/lib/passkmp/lib/runtime/legal in the Debian package."""
 
 [[component]]
 name = "pass-kmp"
@@ -431,7 +431,7 @@ inside = "Kotlin"
 copyright = ["2007-present Stephen Colebourne & Michael Nascimento Santos"]
 licence = ["BSD-3-Clause-ThreeTenBP"]
 source = "https://github.com/ThreeTen/threetenbp"
-note = "Kotlin's `kotlin.time` is derived from it, and so is kotlinx-datetime, which only the desktop app has."
+note = "Kotlin's package kotlin.time is derived from it, and so is kotlinx-datetime, which only the desktop app has."
 
 [[component]]
 name = "Boost's special math functions"
@@ -441,7 +441,7 @@ copyright = ["2001 Eric Ford & Hubert Holin"]
 licence = ["BSL-1.0"]
 text_at = "https://www.boost.org/LICENSE_1_0.txt"
 source = "https://www.boost.org"
-note = "Some functions of Kotlin's `kotlin.math` are derived from them."
+note = "Some functions of Kotlin's package kotlin.math are derived from them."
 
 [[component]]
 name = "Apache Commons Codec"
