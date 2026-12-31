@@ -44,14 +44,16 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
      * Whether that comes within 10 seconds. The keyboard now and then doesn't show what Android gives it. When it has
      * only just started, Android shows a menu in place of that, some seconds late, and never again once it was closed.
      */
-    fun isSuggested(text: String): Boolean {
-        val end = SystemClock.uptimeMillis() + SUGGESTION_MILLIS
-        while (placeNow(text, isWithKeyboard = true) == null) {
-            if (SystemClock.uptimeMillis() > end) return false
-            Thread.sleep(PAUSE_MILLIS)
-        }
+    fun isSuggested(text: String): Boolean = suggestedPlaceOf(text) != null
+
+    /** Taps that, if it comes within that time. It can go again before. */
+    fun tapIfSuggested(text: String): Boolean {
+        tapAt(suggestedPlaceOf(text) ?: return false)
         return true
     }
+
+    private fun suggestedPlaceOf(text: String): Rect? =
+        lookFor(SUGGESTION_MILLIS) { steadyPlaceNow(text, isWithKeyboard = true) }
 
     private fun tapAt(place: Rect) {
         val start = SystemClock.uptimeMillis()
@@ -76,10 +78,14 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
         touch(start, MotionEvent.ACTION_UP, place.exactCenterX() + width, place.exactCenterY())
     }
 
-    private fun steadyPlaceOf(text: String, isWithKeyboard: Boolean = false): Rect = waitFor("'$text' to tap") {
-        val first = placeNow(text, isWithKeyboard) ?: return@waitFor null
+    private fun steadyPlaceOf(text: String, isWithKeyboard: Boolean = false): Rect =
+        waitFor("'$text' to tap") { steadyPlaceNow(text, isWithKeyboard) }
+
+    /** Null also when it moves. */
+    private fun steadyPlaceNow(text: String, isWithKeyboard: Boolean): Rect? {
+        val first = placeNow(text, isWithKeyboard) ?: return null
         Thread.sleep(PAUSE_MILLIS)
-        first.takeIf { it == placeNow(text, isWithKeyboard) }
+        return first.takeIf { it == placeNow(text, isWithKeyboard) }
     }
 
     /** In a touch that began at [start]. */
@@ -145,6 +151,15 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
                 Bundle().apply { putCharSequence(ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) },
             )
         check(done) { "The field '$label' takes no text" }
+    }
+
+    /** Taps a field that hasn't [label], if there is one in sight. */
+    fun tapOtherField(label: String): Boolean {
+        val other = nodes().firstOrNull { field ->
+            field.isEditable && field.isVisibleToUser && field.withChildren().none { it.says(label) }
+        } ?: return false
+        tapAt(Rect().also(other::getBoundsInScreen))
+        return true
     }
 
     fun enter() = press(KeyEvent.KEYCODE_ENTER)

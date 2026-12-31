@@ -36,21 +36,41 @@ internal fun TestPhone.openForm(intent: Intent) = open(intent.addFlags(Intent.FL
 internal fun TestPhone.openNativeForm() = openForm(Intent(application, NativeFormActivity::class.java))
 
 /**
- * Taps the field, and then what is offered there. When the keyboard doesn't show it, a user closes that and taps the
- * field again. [look] is before the second tap.
+ * Taps the field, and then what is offered there. When the keyboard doesn't show it, or Android's menu for it closes
+ * before it is tapped, a user closes the keyboard and taps the field again, here at most twice.
+ *
+ * On a phone that has just started, the keyboard now and then starts anew. Android then shows nothing at that field any
+ * more until another one had the focus, so that is tapped in between. Android also asks the app again for that, which
+ * would hide that it gave no answer before. So it isn't done then.
+ *
+ * [look] runs once, with the suggestion there. With [mustStay] that one must still be there afterwards, and the field
+ * isn't tapped again, which would get a new one.
  */
-internal fun TestPhone.takeSuggestion(field: String, suggestion: String, look: () -> Unit = {}) {
-    screen.tap(field)
-    repeat(2) {
-        if (!screen.isSuggested(suggestion)) {
+internal fun TestPhone.takeSuggestion(
+    field: String,
+    suggestion: String,
+    mustStay: Boolean = false,
+    look: () -> Unit = {},
+) {
+    var hasLooked = false
+    repeat(SUGGESTION_TRIES) { before ->
+        if (before > 0) {
             screen.hideKeyboardIfAny()
-            screen.tap(field)
+            if (isBeingFilled() && screen.tapOtherField(field)) screen.hideKeyboardIfAny()
         }
+        screen.tap(field)
+        if (!hasLooked && screen.isSuggested(suggestion)) {
+            look()
+            hasLooked = true
+            if (mustStay) return screen.tapSuggestion(suggestion)
+        }
+        if (hasLooked && screen.tapIfSuggested(suggestion)) return
     }
-    screen.waitFor(suggestion)
-    look()
-    screen.tapSuggestion(suggestion)
+    error("'$suggestion' didn't come, or didn't stay, at '$field'. On the screen: ${screen.texts()}")
 }
+
+/** Whether Android still fills in the form on the screen. It gives up when the app has no answer within 5 seconds. */
+private fun TestPhone.isBeingFilled(): Boolean = Regex("[1-9] sessions:") in run("dumpsys autofill")
 
 /** From the search, for the entry that all of these fill in. */
 internal fun TestPhone.chooseEntry() {
@@ -202,7 +222,7 @@ fun TestPhone.`a suggestion from before the app ended opens the search`() {
     screen.tap("← Back")
     leave()
     openNativeForm()
-    takeSuggestion(NativeFormActivity.USER, ENTRY) {
+    takeSuggestion(NativeFormActivity.USER, ENTRY, mustStay = true) {
         endInBackground()
         // Android keeps the service for some seconds after the last answer.
         waitUntil("the app has ended") {
@@ -326,6 +346,7 @@ fun TestPhone.`cancelling leaves the form as it was`() {
     checkForm()
 }
 
+private const val SUGGESTION_TRIES = 3
 private const val AWAY_MILLIS = 20_000L
 
 /** Android draws the menu a moment after it has the answer. */
