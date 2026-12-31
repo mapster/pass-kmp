@@ -19,8 +19,8 @@ A change that breaks one of these is wrong, whatever else it brings.
 - **Have a private key.** Those stay on the YubiKey. A file with a secret key is refused when a key is imported
   (`LocalKeys`).
 - **Change the keys on a YubiKey.** The app has no command for making, moving or deleting one (`OpenPgpCard`).
-- **Encrypt to somebody whom the user hasn't trusted**, or to a revoked key. An expired key is only used after a
-  question (`PassEncryptor`).
+- **Encrypt to somebody whom the user hasn't trusted**, or to a key that is revoked in the store as it is now, see
+  section 5. A key that has expired there is only used after a question (`PassEncryptor`).
 - **Open an entry without protection against tampering**, except to show it for a repair that the user has asked for
   (`PassDecryptor`, `StoreHealth`).
 - **Force a push, or change what has been pushed** (`GitSync`).
@@ -45,8 +45,9 @@ sure that there is only one (`SingleInstance`), as two would each remember a PIN
   (`app`).
 - `PassAutofillService` offers names of entries when another app shows a login form. `FillActivity` and `SaveActivity`
   are the small windows over that app, where the user gives the PIN and the key.
-- `KeepAliveService` keeps the process alive while the PIN is remembered or a new password isn't saved yet. Its
-  notification shows that, and swiping it away forgets the PIN.
+- `KeepAliveService` keeps the process alive while the PIN is remembered, a draft isn't saved, or something copied is
+  still to be cleared. Its notification says which. Swiping it away forgets the PIN, or clears the clipboard if it is
+  there for that. It never touches a draft.
 
 Which module has what is in [CONTRIBUTING.md](./CONTRIBUTING.md#where-things-are).
 
@@ -107,7 +108,7 @@ commits it with git, and the app pushes that commit.
 Whoever runs the host, or can push to the repository, is taken for a possible attacker. What they **can't** do:
 
 - read an entry, as they have no private key.
-- have new passwords encrypted to a key that the user hasn't trusted.
+- have new passwords encrypted to a key that the user hasn't trusted. With one in `.gpg-id`, saving fails.
 - change a byte in an encrypted entry unnoticed. The app refuses what fails the integrity check, and looks at nothing in
   it before that is over (`PassDecryptor`). It also refuses entries that have no such check, as old versions of gpg made
   them.
@@ -125,7 +126,14 @@ What they **can** do:
   the name in a commit can be anyone's.
 - delete entries, or keep back changes. A deletion is in the history too.
 - see the names of the entries, when each was changed, and to whom they are encrypted.
-- choose, among the keys that the user has trusted, to whom new passwords are encrypted, by changing `.gpg-id`.
+- **Undo that a key was revoked**, by putting back its file in `.gpg-identities/` from before that. The app goes by the
+  file that is there now, and remembers no revocation that it has seen. So it encrypts to that key again, if the user
+  has trusted it. The same goes for when a key expires. Only a key that was imported on this device keeps what the
+  imported file said.
+- **Choose to whom passwords are encrypted from then on**, among the keys that the user has trusted, by changing
+  `.gpg-id`. They can add such a key, or leave one out, also the user's own. Saving doesn't warn of that. A rename to
+  where `.gpg-id` names other keys is refused, and entries that are there stay as they are. Store health lists those
+  that are for others than `.gpg-id` says. If `.gpg-id` is gone, or names a key that isn't found, saving fails.
 
 So use a repository that only you, or those you share the store with, can push to.
 
@@ -134,7 +142,7 @@ So use a repository that only you, or those you share the store with, can push t
 An address in a key is only text that somebody wrote. An e-mail address in `.gpg-id` matches a key only when that key
 has signed the address as its own. The same goes for its subkeys, when it expires, and whether it is revoked: only what
 the key itself has signed counts (`KeyInspector`). That doesn't show *who* has the key, so the user compares the
-fingerprint.
+fingerprint. Nor does it show that the file is the newest one, see what the git host can do.
 
 ### A web page or an app
 
@@ -145,7 +153,8 @@ fingerprint.
   left out, whatever is around it (`FormReader`).
 - **An answer goes only to the app whose form it is.** The other app has the offer too, and could start `FillActivity`
   with a form that isn't its own. So that is compared with who Android says is asking.
-- **A page that isn't encrypted** can be read and changed on the way. The user is asked each time.
+- **A page that isn't encrypted** can be read and changed on the way. Before an entry is filled in there, the user is
+  asked each time. The window for a new password only warns, and doesn't ask: saving fills it in.
 
 ### Another program on the computer
 
@@ -185,7 +194,9 @@ that. If the key was gone too soon, the next tap goes on, without the PIN.
 
 **The YubiKey is locked with that** (`OpenPgpCard.lock`). A YubiKey stays unlocked by itself until it is unplugged, for
 every program. From firmware 5.6 there is a command for locking it. An older one is reset, as if it were unplugged for a
-moment. This happens as soon as the YubiKey is free. If it isn't there then, there is nothing to lock.
+moment. This happens as soon as the YubiKey is free. If it isn't there then, there is nothing to lock. When the app
+ends, it only locks a YubiKey that has accepted a PIN from it, and waits 2 seconds at most (`PassApp.close`). An app
+that is killed locks nothing, and the YubiKey can stay unlocked until it is unplugged.
 
 **With gpg.** The app shares the YubiKey with others. gpg doesn't, unless it is told to. The app then says so, and what
 to run. It never ends gpg's processes itself.
@@ -202,11 +213,13 @@ to run. It never ends gpg's processes itself.
 | An entry whose user name was filled in, for the password on the next page | 2 minutes, one more fill, or the PIN is forgotten | `JustFilled` |
 | A password that was just replaced, see section 9 | 10 minutes, or the PIN is forgotten | `JustReplaced` |
 | A login typed in another app, until `SaveActivity` has it | 1 minute | `TypedLogin` |
+| An entry that is opened to update its password | it is saved. While the app asks something or couldn't save it, there is no time limit, until the user answers or leaves | `NewLogin` |
 | A draft of an entry | it is saved or discarded, or the app ends | `EntryEditor`, `NewLogin` |
 
 - The window is left when it is closed or minimised, or on the phone when the user goes to another app.
-- The clipboard is only cleared if it still has what the app copied. On a computer it is also cleared when that sleeps
-  or is locked, and when the app ends.
+- The clipboard is only cleared if it still has what the app copied. But on a phone, while the app is in the background,
+  Android doesn't let it see whose text is there, so it clears whatever there is. The clipboard is also cleared when the
+  app ends, unless it is stopped by force, and when a computer sleeps or is locked.
 - What is kept after a fill also goes when the user leaves the main window of the app (`KeptSecrets`).
 - When the computer sleeps or is locked, all of this goes but the draft. That is only hidden, as its password may
   already be in use at a site, and losing it would be worse.
@@ -236,8 +249,11 @@ It is only a guess when
 
 - it is for an app. `com.example.app` is only a name that somebody gave it.
 - the app isn't a known browser, but says which site it shows.
-- the name can be meant in two ways. Many names and file endings are also ends of domains: `jane.kim` can be a person or
-  a site. In a folder that looks like a site, any other name with a dot is a guess.
+- the name can be meant in two ways. Many names and file endings are also ends of domains, so
+  `personal/example.com/jane.kim` can be a person's login or another site. `personal/example.com/alice.smith` is
+  certain, as no domain ends in `smith`.
+- the folder at the top looks like a site. That is usually a profile, as `personal`. So in a store without profiles,
+  `example.com/alice` is a guess until the user has said yes once.
 - the name is one word, as `wifi`. In a strange network, any computer can be called that.
 
 Hosts are compared in one form only, `normalizedHost`, so that no two spellings of a name pass for different sites, or
@@ -251,8 +267,8 @@ When the user takes one, `FillActivity` reads the form again, asks for the PIN i
 the clipboard, that is the only place where a password leaves the app.
 
 **No fill waits for the git host to get changes.** That would make each one slower, and stop them all without a network.
-Only a password that was made on this phone and isn't pushed may hold one up, for at most 10 seconds and while the key
-is there. Until then, this phone is the only place that has it (`Sending`).
+Only changes that were made on this phone and aren't pushed may hold one up, for at most 10 seconds and while the key is
+there (`Sending`). Until they are pushed, this phone is the only place that has them.
 
 **A new password is saved before it is filled in** (`NewLogin`). A site takes a password at once. If the app filled it
 in first and then failed to save, the account would have a password that nobody knows. The other way around, the worst
@@ -260,7 +276,9 @@ is an entry with a password that the site hasn't taken, and the one from before 
 
 - Making an entry needs neither PIN nor key, only the public keys. An update opens the entry first, to change only the
   password in it.
-- An update asks first when the entry is only a guess, or is for another user than the form.
+- An update asks first when the entry is only a guess. It also does when the user has typed whom the password is for, in
+  the other app or in our window, and the entry is for another user, or doesn't say for whom. The user name that a form
+  shows when a new password is made isn't compared.
 - Sites refuse new passwords for being too long, or for a symbol. They then want the old one again. So it is kept for 10
   minutes.
 - When the user has typed a login by hand, Android asks whether to save it. The app then shows it as a draft.
@@ -329,7 +347,6 @@ is a git server over SSH. What only a real YubiKey can show is in the manual tes
 - Which entry was chosen for a site is remembered on each device by itself, and forgotten when another device renames
   the entry.
 - Nothing is offered at a site whose address is an IPv6 address.
-- When the app is stopped by force, what was copied stays on the clipboard. In the background, Android doesn't let the
-  app see whose text is there, so it then clears whatever there is.
+- When the app is stopped by force, what was copied stays on the clipboard.
 - The panel that Android shows after a copy has a button for sharing, which shows the password. No app can prevent that.
 - When Android gets new settings for autofill, it can drop a fill. The form stays empty, and a second try works.

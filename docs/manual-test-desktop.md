@@ -11,10 +11,13 @@ they are empty here for the next one.
   nothing has been tried either.
 
 **The test YubiKey** is a spare one, whose keys may be erased. If you have none, you can't do part A, nor D1 to D9. Then
-don't let the app change your real store without a backup, as D10 makes one.
+don't let the app change your real store without a backup. Do part B, and then these of part D:
 
-On Ubuntu with Sway, parts A and B and D1 to D10 have been done with a YubiKey 4 and a YubiKey 5, but not the days of use
-in B3 and D11.
+- of D1, only the block that makes `~/passkmp-versions.sh`, without its last line, which is for the test store.
+- D10 from its second point on, which begins with the backup. Then D11.
+
+On Ubuntu with Sway, parts A and B and D1 to D10 have been done with a YubiKey 4 and a YubiKey 5, but not the days of
+use in B3 and D11.
 
 Rules that keep this safe:
 
@@ -442,7 +445,8 @@ Nothing here has ever been tried, so expect to find faults. It can be done with 
 ## Part D: changing the store
 
 **D1 to D9 use the test YubiKey and the test repository, and D12 and D13 do too. Nothing here touches your real store
-before D10. Don't begin on D10 until every box in D1 to D8 is ticked.**
+before D10. Don't begin on D10 until every box in D1 to D8 is ticked.** Only if you have no test YubiKey, do what the
+beginning of this file says instead.
 
 **If a password seems to be lost: stop, and don't delete anything.** Every version that was ever saved is in the git
 history, as the app never rewrites that. The script that you make in D1, `~/passkmp-versions.sh`, prints all of them,

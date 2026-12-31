@@ -14,7 +14,9 @@ Whoever else gets the key can make an app that your phone takes for an update of
 **The test YubiKey** is a spare one, whose keys may be erased. **Tick the boxes in a copy of this file**, so that they
 are empty here for the next one.
 
-All of this has been done with a YubiKey 4 and a YubiKey 5. The `ykman` commands are described in
+This has been done with a YubiKey 4 and a YubiKey 5, but for what has to do with `packaging/android-certificate`: that
+1.5 moves it away and 1.7 puts it back, and that part 2 writes yours before 1.5. Those steps have only been compared
+with what `scripts/build-apk.sh` does. The `ykman` commands are described in
 [Yubico's documentation](https://docs.yubico.com/software/yubikey/tools/ykman/PIV_Commands.html).
 
 ## Whose key this repository expects
