@@ -59,6 +59,7 @@ import no.rosbach.pass.gitsim.GitTestServer
 import no.rosbach.pass.gitsim.RemoteFile
 import no.rosbach.pass.gitsim.commitFiles
 import no.rosbach.pass.gitsim.file
+import no.rosbach.pass.ui.main.EXAMPLE_ABOUT
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -138,7 +139,7 @@ class AppScreenTest {
                     MainModel(ready.store, ready.sync, browser, copier, app.settings, app.card, clipboard, scope)
                 }
             }
-            window { AppScreen(state, main, app.card, clipboard, scope) { quits++ } }
+            window { AppScreen(state, main, app.card, clipboard, scope, EXAMPLE_ABOUT) { quits++ } }
         }
     }
 

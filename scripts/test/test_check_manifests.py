@@ -94,6 +94,14 @@ class CheckManifestsTest(unittest.TestCase):
         file.write_text(f"{file.read_text()}\ntest-dependencies@jvm:\n  - //test/gitsim\n")
         self.assertEqual([], self.check())
 
+    def test_a_version_that_was_forgotten(self):
+        (self.root / "packaging/version").write_text("0.4.1\n")
+        problems = self.check()
+        self.assertEqual(3, len(problems), problems)
+        for app in ("androidApp", "androidTestApp"):
+            self.assertTrue(any(problem.startswith(f"{app}: its module.yaml must have") for problem in problems))
+        self.assertIn('app/src/about/About.kt: VERSION must be "0.4.1", as in packaging/version', problems)
+
 
 if __name__ == "__main__":
     unittest.main()

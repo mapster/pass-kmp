@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -89,16 +90,22 @@ internal fun RowOrLines(arrangement: Arrangement.Horizontal, content: @Composabl
         itemVerticalAlignment = Alignment.CenterVertically,
     ) { content() } else Row(Modifier.fillMaxWidth(), arrangement, Alignment.CenterVertically) { content() }
 
-/** The [line] to add at a git host. It stays on the clipboard, since the user takes a while to get there. */
+/**
+ * A [text] that is no secret, to take elsewhere, such as the key to add at a git host. It stays on the clipboard, since
+ * the user takes a while to get there. [what] it is tells its button from others, for who can't see where that is.
+ */
 @Composable
-internal fun PublicKey(line: String, clipboard: SecretClipboard) = Column(
+internal fun TextToCopy(text: String, what: String, clipboard: SecretClipboard) = Column(
     modifier = Modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(8.dp),
 ) {
-    var outcome by remember(line) { mutableStateOf<Outcome<Unit, ClipboardBusy>?>(null) }
-    ExactlyText(line.forDisplay(), maxLines = 3)
+    var outcome by remember(text) { mutableStateOf<Outcome<Unit, ClipboardBusy>?>(null) }
+    ExactlyText(text.forDisplay(), maxLines = 3)
     Buttons {
-        OutlinedButton(onClick = { outcome = clipboard.copyToKeep(line.toCharArray()) }) { Text("Copy") }
+        OutlinedButton(
+            onClick = { outcome = clipboard.copyToKeep(text.toCharArray()) },
+            modifier = Modifier.semantics { contentDescription = "Copy $what" },
+        ) { Text("Copy") }
         if (outcome is Outcome.Ok) NoteText("Copied.", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
     (outcome as? Outcome.Err)?.let { ErrorText(it.error.message()) }

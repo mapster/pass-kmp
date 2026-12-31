@@ -313,7 +313,7 @@ class SetupScreenTest {
         )
         val steps = listOf(
             SetupStep.Card(busy = false, error = CardUnavailable(NO_CARD)) to listOf("Use this YubiKey"),
-            remote to listOf("Copy", "Clone"),
+            remote to listOf("Copy the SSH key", "Clone"),
             hostKey to listOf("Trust", "Don't trust"),
             SetupStep.TrustKeys(keys, canStartOver = true, error = null) to listOf("Trust these keys"),
         )

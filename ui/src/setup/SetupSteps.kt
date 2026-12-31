@@ -34,7 +34,7 @@ import no.rosbach.pass.ui.components.HostKeyQuestion
 import no.rosbach.pass.ui.components.NoteText
 import no.rosbach.pass.ui.components.PinGuard
 import no.rosbach.pass.ui.components.PlainText
-import no.rosbach.pass.ui.components.PublicKey
+import no.rosbach.pass.ui.components.TextToCopy
 import no.rosbach.pass.ui.components.onEnter
 
 @Composable
@@ -66,7 +66,7 @@ internal fun RemoteStep(
 
     StepTitle("Get your passwords")
     PlainText("Add the SSH key of this YubiKey at your git host, if it isn't there yet:")
-    PublicKey(step.publicKey, clipboard)
+    TextToCopy(step.publicKey, "the SSH key", clipboard)
     PlainText("Then enter the address of the repository.")
     OutlinedTextField(
         state = url,

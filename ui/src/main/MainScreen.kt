@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import no.rosbach.pass.app.HotkeyStatus
+import no.rosbach.pass.app.about.About
 import no.rosbach.pass.app.browse.Browser
 import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.copy.Copied
@@ -67,12 +68,12 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The entries on the left, and on the right the selected one, the form for the draft, the settings, the entries in
- * conflict, or the health of the store, with the sync below it. Esc goes back from what is going on, then from a
- * question, the form and the others.
+ * conflict, the health of the store, or what the app contains from others, with the sync below it. Esc goes back from
+ * what is going on, then from a question, the form and the others.
  *
  * For [waitingCopy], see `AppScreen`. [onQuit] ends the app. While [isQuitWanted], it is called if there is no changed
  * draft, or when the user has discarded that. Otherwise [onStay] is. For [chooseFile], [discardFile], [hotkey] and
- * [startAtLogin], see `AppScreen`.
+ * [startAtLogin], see `AppScreen`. Without [about], the settings have no button for the licences.
  */
 @Composable
 internal fun MainScreen(
@@ -84,6 +85,7 @@ internal fun MainScreen(
     discardFile: (suspend (Path) -> Unit)? = null,
     hotkey: HotkeyStatus? = null,
     startAtLogin: StartAtLogin? = null,
+    about: About? = null,
     onQuit: () -> Unit,
 ) {
     val state = rememberMainState(model, isQuitWanted, onStay, chooseFile, discardFile, onQuit)
@@ -107,18 +109,20 @@ internal fun MainScreen(
             state.phases, state::phase, asked, state::back, state.canGoBack, keyboard = keyboard,
             cardSince = model.cardBusySince,
         ) { guard ->
-            if (device.isPhone) PhoneMain(state, waitingCopy, guard, onQuit)
-            else WideMain(state, waitingCopy, guard) { MainContent(state, guard, hotkey, startAtLogin, onQuit) }
+            if (device.isPhone) PhoneMain(state, waitingCopy, guard, about, onQuit)
+            else WideMain(state, waitingCopy, guard) {
+                MainContent(state, guard, hotkey, startAtLogin, about, onQuit)
+            }
         }
     }
 }
 
 /** The layout that fits. What is typed and shown stays when the phone is turned. */
 @Composable
-private fun PhoneMain(state: MainState, waitingCopy: Copied?, guard: PinGuard, onQuit: () -> Unit) {
+private fun PhoneMain(state: MainState, waitingCopy: Copied?, guard: PinGuard, about: About?, onQuit: () -> Unit) {
     val currentOnQuit by rememberUpdatedState(onQuit)
-    val content = remember(state, guard) {
-        movableContentOf { MainContent(state, guard, hotkey = null, startAtLogin = null) { currentOnQuit() } }
+    val content = remember(state, guard, about) {
+        movableContentOf { MainContent(state, guard, hotkey = null, startAtLogin = null, about) { currentOnQuit() } }
     }
     val list = rememberLazyListState()
     // That of the whole window, so that nothing moves when the keyboard comes.
@@ -143,14 +147,18 @@ private fun MainContent(
     guard: PinGuard,
     hotkey: HotkeyStatus?,
     startAtLogin: StartAtLogin?,
+    about: About?,
     onQuit: () -> Unit,
 ) {
     val model = state.model
     val draft = state.draft
     val fields = state.fields
     when {
-        state.panel == Panel.SETTINGS ->
-            SettingsPanel(model, guard, hotkey, startAtLogin, onHealth = state::showHealth, onQuit = onQuit)
+        state.panel == Panel.SETTINGS -> SettingsPanel(
+            model, guard, hotkey, startAtLogin, onHealth = state::showHealth,
+            onLicences = if (about != null) state::showLicences else null, onQuit = onQuit,
+        )
+        state.panel == Panel.LICENCES && about != null -> LicencesScreen(about, guard)
         state.panel == Panel.HEALTH -> HealthScreen(model, guard)
         state.panel == Panel.CONFLICTS -> ConflictScreen(model.conflicts, guard)
         draft != null && fields != null -> key(draft.draftNumber) {

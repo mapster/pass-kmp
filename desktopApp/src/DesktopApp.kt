@@ -233,6 +233,8 @@ class DesktopApp(
         else -> null
     }
 
+    internal val about = aboutDesktop()
+
     private val closing = lazy { thread(name = "closing", isDaemon = true) { closeAll() } }
 
     init {
@@ -588,6 +590,7 @@ private fun MainWindow(desktop: DesktopApp) {
                 card = desktop.app.card,
                 clipboard = desktop.secrets,
                 scope = desktop.scope,
+                about = desktop.about,
                 waitingCopy = copies?.waiting,
                 isQuitWanted = desktop.isQuitWanted,
                 onStay = desktop::stay,

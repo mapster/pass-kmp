@@ -51,7 +51,9 @@ internal abstract class MainOnPhone {
     protected fun test(phone: Phone, block: suspend ComposeUiTest.() -> Unit) = runPhoneTest(phone) {
         setContent {
             phone.Screen {
-                MainScreen(fixture.main, isQuitWanted = isQuitWanted, onStay = { isQuitWanted = false }) { quits++ }
+                MainScreen(
+                    fixture.main, isQuitWanted = isQuitWanted, onStay = { isQuitWanted = false }, about = EXAMPLE_ABOUT,
+                ) { quits++ }
             }
         }
         await { browser.state.value.hits.size == fixture.listed.size }

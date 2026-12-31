@@ -31,6 +31,7 @@ import no.rosbach.pass.app.HotkeyAnswer
 import no.rosbach.pass.app.HotkeyStatus
 import no.rosbach.pass.app.PhoneRules
 import no.rosbach.pass.app.SettingsFile
+import no.rosbach.pass.app.about.VERSION
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.fill.FillRules
 import no.rosbach.pass.app.quick.QuickPhase
@@ -68,6 +69,7 @@ class SettingsPanelTest {
     private val fixture by lazy { PopupFixture(directory, phone = phone) }
     private val settings get() = fixture.settings.current.value
     private var quits = 0
+    private var onLicences: (() -> Unit)? = null
 
     @AfterTest
     fun stop() = fixture.close()
@@ -76,7 +78,9 @@ class SettingsPanelTest {
         fixture.start(listOf("personal/mail"))
         val guard = PinGuard { QuickPhase.Searching }
         setContent {
-            AppTheme { SettingsPanel(fixture.main, guard, hotkey(), startAtLogin, onHealth = {}) { quits++ } }
+            AppTheme {
+                SettingsPanel(fixture.main, guard, hotkey(), startAtLogin, onHealth = {}, onLicences) { quits++ }
+            }
         }
         waitForIdle()
     }
@@ -143,10 +147,37 @@ class SettingsPanelTest {
                 it.copy(cardIdentity = line, trustedKeys = setOf("0123456789ABCDEF0123456789ABCDEF01234567"))
             }
             waitForIdle()
-            onNodeWithText("Copy").performScrollTo().performClick()
+            onNodeWithContentDescription("Copy the SSH key").performScrollTo().performClick()
             assertEquals(line, fixture.clipboard)
             assertNull(fixture.main.clipboard.clearsAt.value)
             onNodeWithText("0123 4567 89AB CDEF 0123 4567 89AB CDEF 0123 4567").performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `the settings say what this is, and where it is from`() {
+        runComposeUiTest {
+            show()
+            for (text in listOf("pass-kmp $VERSION", "Copyright 2026 Alexander Hoem Rosbach", "Apache License 2.0")) {
+                onNodeWithText(text).performScrollTo().assertIsDisplayed()
+            }
+            onNodeWithContentDescription("Copy the address").performScrollTo().performClick()
+            await { fixture.clipboard == "https://github.com/mapster/pass-kmp" }
+        }
+    }
+
+    @Test
+    fun `the licences are only offered where there is a list of them`() {
+        runComposeUiTest {
+            show()
+            onNodeWithText("Licences").assertDoesNotExist()
+        }
+        var opened = 0
+        onLicences = { opened++ }
+        runComposeUiTest {
+            show()
+            onNodeWithText("Licences").performScrollTo().performClick()
+            assertEquals(1, opened)
         }
     }
 

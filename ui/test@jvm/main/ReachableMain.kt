@@ -109,12 +109,20 @@ internal abstract class ReachableMain : MainOnPhone() {
         withoutKeyboard(phone) { click("Settings") }
         assertListGone()
         val settings = assertReachable()
-        assertTrue(settings.containsAll(listOf("Copy", "Store health", "Forget PIN", "Quit")), "$settings")
+        val expected = listOf("Store health", "Copy the address", "Licences", "Forget PIN", "Quit")
+        assertTrue(settings.containsAll(expected), "$settings")
 
         scrollAndClick("Store health")
         await { fixture.main.health.state.value.scan != null && !fixture.main.health.state.value.isScanning }
         assertListGone()
         assertTrue("Scan again" in assertReachable())
+        phone.goBack(this)
+        onNodeWithText("Trusted keys").assertExists()
+
+        scrollAndClick("Licences")
+        assertListGone()
+        onNodeWithText("Trusted keys").assertDoesNotExist()
+        revealed(onNodeWithText(LAST_PARAGRAPH)).assertIsDisplayed()
         phone.goBack(this)
         onNodeWithText("Trusted keys").assertExists()
         phone.goBack(this)

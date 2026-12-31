@@ -37,7 +37,7 @@ import java.nio.file.Path
 import java.security.MessageDigest
 
 /** What takes the place of the entry, when there is no form. */
-internal enum class Panel { ENTRY, SETTINGS, CONFLICTS, HEALTH }
+internal enum class Panel { ENTRY, SETTINGS, CONFLICTS, HEALTH, LICENCES }
 
 /**
  * What the main window shows, and what its keys and buttons do, without how it is laid out. [draftState],
@@ -111,7 +111,7 @@ internal class MainState(
             when (shown) {
                 Panel.CONFLICTS -> versions.phase
                 Panel.HEALTH -> repair.phase
-                Panel.ENTRY, Panel.SETTINGS -> entry.phase
+                Panel.ENTRY, Panel.SETTINGS, Panel.LICENCES -> entry.phase
             }
         }
 
@@ -119,7 +119,7 @@ internal class MainState(
     fun phase(): QuickPhase = when (panel) {
         Panel.CONFLICTS -> conflicts.state.value.phase
         Panel.HEALTH -> health.state.value.phase
-        Panel.ENTRY, Panel.SETTINGS -> browser.state.value.phase
+        Panel.ENTRY, Panel.SETTINGS, Panel.LICENCES -> browser.state.value.phase
     }
 
     /**
@@ -188,6 +188,8 @@ internal class MainState(
     }
 
     fun showHealth() = goTo { show(Panel.HEALTH) }
+
+    fun showLicences() = goTo { show(Panel.LICENCES) }
 
     fun showConflicts() = goTo {
         browser.hide()
@@ -263,7 +265,7 @@ internal class MainState(
         val _ = when (panel) {
             Panel.CONFLICTS -> conflicts.back()
             Panel.HEALTH -> health.stopOpening()
-            Panel.ENTRY, Panel.SETTINGS -> browser.back()
+            Panel.ENTRY, Panel.SETTINGS, Panel.LICENCES -> browser.back()
         }
     }
 
@@ -283,7 +285,7 @@ internal class MainState(
             draft != null -> actions.cancel()
             browser.changing.value != null -> browser.cancelChange()
             // There, one comes from the other.
-            isNarrow && panel == Panel.HEALTH -> show(Panel.SETTINGS)
+            isNarrow && (panel == Panel.HEALTH || panel == Panel.LICENCES) -> show(Panel.SETTINGS)
             panel != Panel.ENTRY -> show(Panel.ENTRY)
             isNarrow && isSyncOpen -> place.isSyncOpen = false
             isNarrow && isEntryOpen -> {

@@ -18,6 +18,7 @@ import no.rosbach.pass.ui.LocalIsAsking
 class MainActivity : ProtectedActivity() {
     private val phone get() = (application as PhoneApplication).phone
     private val question = NotificationQuestion(this) { phone.lookAtNotifications() }
+    private val about = aboutPhone()
     private val picker = KeyFilePicker(this) { phone.copiedKeys() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,6 +51,7 @@ class MainActivity : ProtectedActivity() {
                     card = phone.app.card,
                     clipboard = phone.secrets.collectAsState().value,
                     scope = phone.scope,
+                    about = about,
                     isQuitWanted = phone.isQuitWanted.collectAsState().value,
                     onStay = phone::stay,
                     chooseFile = picker::choose,

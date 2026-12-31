@@ -231,8 +231,8 @@ class DesktopEndToEndTest {
             key("Return")
         }
         assertTrue(app.desktop.app.card.pinCached.value)
-        // Past two more numbers, the SSH key and Store health.
-        press(tabs = 5)
+        // Past two more numbers, the SSH key, Store health, the address of the project and Licences.
+        press(tabs = 7)
         until("the PIN is forgotten") { !app.desktop.app.card.pinCached.value }
         closeMain()
 

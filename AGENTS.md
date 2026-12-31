@@ -45,8 +45,8 @@ It looks for the token with `scripts/list-tokens.py`, before the build and right
 SoftHSM knows its slots from the start, but ykcs11 has none before `C_GetSlotList`, so what works with one may not with
 the other.
 
-A new version goes in `packaging/version` and in the `module.yaml` of both Android apps. `scripts/check-manifests.py`
-says what is missing.
+A new version goes in `packaging/version`, in `VERSION` in `app/src/about/About.kt`, and in the `module.yaml` of both
+Android apps. `scripts/check-manifests.py` says what is missing.
 
 A new library goes in `packaging/licences/components.toml`, with the licence and the copyright lines that its own source
 has, and never from memory. So does what a library brings inside it. `scripts/licences.py --write` makes the rest:

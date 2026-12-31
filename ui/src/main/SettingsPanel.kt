@@ -43,6 +43,10 @@ import no.rosbach.pass.app.HotkeyAnswer
 import no.rosbach.pass.app.HotkeyStatus
 import no.rosbach.pass.app.PhoneRules
 import no.rosbach.pass.app.Settings
+import no.rosbach.pass.app.about.COPYRIGHT
+import no.rosbach.pass.app.about.LICENCE
+import no.rosbach.pass.app.about.PROJECT_PAGE
+import no.rosbach.pass.app.about.VERSION
 import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.fill.FillRules
 import no.rosbach.pass.app.hotkey
@@ -62,12 +66,12 @@ import no.rosbach.pass.ui.components.ExactlyText
 import no.rosbach.pass.ui.components.NoteText
 import no.rosbach.pass.ui.components.PinGuard
 import no.rosbach.pass.ui.components.PlainText
-import no.rosbach.pass.ui.components.PublicKey
 import no.rosbach.pass.ui.components.ScrollArea
+import no.rosbach.pass.ui.components.TextToCopy
 import no.rosbach.pass.ui.components.fingerHeight
 import no.rosbach.pass.ui.components.onEnter
 
-/** For [hotkey] and [startAtLogin], see `AppScreen`. */
+/** For [hotkey] and [startAtLogin], see `AppScreen`. There is no button for the licences without [onLicences]. */
 @Composable
 internal fun SettingsPanel(
     model: MainModel,
@@ -75,6 +79,7 @@ internal fun SettingsPanel(
     hotkey: HotkeyStatus?,
     startAtLogin: StartAtLogin?,
     onHealth: () -> Unit,
+    onLicences: (() -> Unit)?,
     onQuit: () -> Unit,
 ) = ScrollArea(Modifier.fillMaxSize()) {
     val settings by model.settings.collectAsState()
@@ -147,7 +152,7 @@ internal fun SettingsPanel(
     Title("SSH key of your YubiKey")
     val line = settings.cardIdentity?.takeIf { CardSshIdentity.parse(it) != null }
     if (line != null) {
-        PublicKey(line, model.clipboard)
+        TextToCopy(line, "the SSH key", model.clipboard)
     } else {
         PlainText("No YubiKey has been chosen for the sync.")
         if (model.syncState != null) UseConnectedCard(model, guard)
@@ -162,6 +167,14 @@ internal fun SettingsPanel(
     Title("Entries")
     NoteText("Finds those that aren't protected against tampering, or have other problems.")
     OutlinedButton(onHealth) { Text("Store health") }
+
+    HorizontalDivider()
+    Title("About")
+    PlainText("pass-kmp $VERSION")
+    PlainText(COPYRIGHT)
+    PlainText(LICENCE)
+    TextToCopy(PROJECT_PAGE, "the address", model.clipboard)
+    if (onLicences != null) OutlinedButton(onLicences) { Text("Licences") }
 
     HorizontalDivider()
     val isPinCached by model.pinCached.collectAsState()

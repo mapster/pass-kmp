@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import no.rosbach.pass.app.AppState
 import no.rosbach.pass.app.HotkeyStatus
+import no.rosbach.pass.app.about.About
 import no.rosbach.pass.app.browse.MainModel
 import no.rosbach.pass.app.card.CardAccess
 import no.rosbach.pass.app.copy.Copied
@@ -56,6 +57,7 @@ sealed interface StartAtLogin {
  * `editor`.
  * [card] and [clipboard] are the ones of the app; [clipboard] is null until the settings have been read. The setup
  * works in [scope], so that it goes on when the window is closed; cancel and join it before closing the app.
+ * [about] is what the app contains from others, for the settings.
  * [waitingCopy] is what was copied, when other programs only get it once this window has the focus.
  *
  * [onQuit] ends the app. For quitting that is chosen elsewhere, the caller sets [isQuitWanted] while there is a changed
@@ -75,6 +77,7 @@ fun AppScreen(
     card: CardAccess,
     clipboard: SecretClipboard?,
     scope: CoroutineScope,
+    about: About,
     waitingCopy: Copied? = null,
     isQuitWanted: Boolean = false,
     onStay: () -> Unit = {},
@@ -90,7 +93,8 @@ fun AppScreen(
         is AppState.Ready ->
             if (main == null) Starting()
             else MainScreen(
-                main, waitingCopy, isQuitWanted, onStay, chooseFile, discardFile, hotkey, startAtLogin, onQuit,
+                main, waitingCopy, isQuitWanted, onStay, chooseFile, discardFile, hotkey, startAtLogin, about,
+                onQuit,
             )
         is AppState.Broken -> Centered {
             ErrorText(app.error.message())

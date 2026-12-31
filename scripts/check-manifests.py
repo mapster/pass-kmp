@@ -4,7 +4,8 @@
 The toolchain doesn't merge the manifest or resources of a library, so both apps have their own copies. They may only
 differ in what is listed below. Nothing may be exported but the launcher activity and the autofill service. Both must
 ask Android about the browsers that `Browsers.kt` trusts, or they couldn't be told from others. Both have the version in
-packaging/version. And no module may depend on one in `test`, such as the simulated card, except for its own tests.
+packaging/version, as has `About.kt`. And no module may depend on one in `test`, such as the simulated card, except for
+its own tests.
 
 With --apk, it also looks into a release build of androidApp, where the libraries have added theirs. That needs --aapt2.
 """
@@ -190,7 +191,7 @@ def check_dependencies():
 
 
 def check_versions():
-    """That both apps have the version in packaging/version, as the toolchain can't read it from there."""
+    """That both apps and the constant have the version in packaging/version, as nothing reads it from there."""
     version = (ROOT / "packaging/version").read_text().strip()
     major, minor, patch = map(int, version.split("."))
     if minor > 99 or patch > 99:
@@ -200,6 +201,9 @@ def check_versions():
         found = dict(re.findall(r"^    (version\w+): (\S+)", (APPS[app] / "module.yaml").read_text(), re.MULTILINE))
         if found != wanted:
             problems.append(f"{app}: its module.yaml must have {wanted} for packaging/version, and has {found}")
+    constant = "app/src/about/About.kt"
+    if f'const val VERSION = "{version}"' not in (ROOT / constant).read_text().splitlines():
+        problems.append(f'{constant}: VERSION must be "{version}", as in packaging/version')
 
 
 def classes_in(dex):
