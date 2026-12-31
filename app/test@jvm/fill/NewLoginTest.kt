@@ -457,25 +457,16 @@ class NewLoginTest {
     fun `an entry that has changed since keeps the new version, and what was typed`() = runBlocking {
         start()
         begin(SITE, typed = "typed", username = "alice")
-        // The commit of the other change gets there after the entry was opened.
-        val held = CountDownLatch(1)
-        val reached = CompletableDeferred<Unit>()
-        val holding = clone.scope.launch {
-            checkNotNull(clone.store.repository).exclusive {
-                reached.complete(Unit)
-                held.await()
-            }
-        }
-        reached.await()
-        model.update(clone.name(SHOP))
-        untilTap()
-        phone.hold(checkNotNull(clone.reader.card))
-        clone.until { clone.card.wanted.value == null && clone.card.busySince.value == null && !phoneIsAsked() }
         val file = clone.paths.store.resolve("$SHOP.gpg").toFile()
         val before = file.readBytes()
-        file.writeBytes(clone.paths.store.resolve("$BANK.gpg").toFile().readBytes())
-        held.countDown()
-        holding.join()
+        // The commit of the other change gets there after the entry was opened.
+        whileStoreIsHeld {
+            model.update(clone.name(SHOP))
+            untilTap()
+            phone.hold(checkNotNull(clone.reader.card))
+            clone.until { clone.card.wanted.value == null && clone.card.busySince.value == null && !phoneIsAsked() }
+            file.writeBytes(clone.paths.store.resolve("$BANK.gpg").toFile().readBytes())
+        }
         val problem = problem()
         assertIs<EntryChanged>(assertIs<SaveProblem.NotSaved>(problem).error)
         assertEquals("typed", password())
@@ -491,6 +482,25 @@ class NewLoginTest {
         assertEquals("theirs", saved().oldPassword?.concatToString())
         phone.hold(checkNotNull(clone.reader.card))
         assertEquals("typed\nlogin: alice\nanother: line\n", clone.content(SHOP))
+    }
+
+    /** Runs [block] while nothing can be changed in the store, and waits until that is over. */
+    private suspend fun <T> whileStoreIsHeld(block: suspend () -> T): T {
+        val held = CountDownLatch(1)
+        val reached = CompletableDeferred<Unit>()
+        val holding = clone.scope.launch {
+            checkNotNull(clone.store.repository).exclusive {
+                reached.complete(Unit)
+                held.await()
+            }
+        }
+        reached.await()
+        return try {
+            block()
+        } finally {
+            held.countDown()
+            holding.join()
+        }
     }
 
     private fun phoneIsAsked() = model.phase.value is QuickPhase.Tap || model.phase.value is QuickPhase.Pin
@@ -794,6 +804,74 @@ class NewLoginTest {
         assertEquals(now, saved().oldPassword?.concatToString())
     }
 
+    /** Another change of [SHOP] soon after the first, up to a question. By then, the password from before is wiped. */
+    private suspend fun askAfterItIsWiped() {
+        val _ = changeShop()
+        begin(SITE, isChange = true)
+        model.editor.change { it.copy(login = "bob") }
+        model.update(clone.name(SHOP))
+        tap()
+        assertIs<SaveProblem.OtherUser>(problem())
+        kept.justReplaced.clear()
+    }
+
+    @Test
+    fun `while a question is open, the sheet names the old password that the change uses`() = runBlocking {
+        start()
+        askAfterItIsWiped()
+        whileStoreIsHeld {
+            model.updateAnyway()
+            assertTrue(open.isBusy)
+            assertEquals(OldPassword.BEFORE, open.old)
+        }
+        assertEquals("pw", saved().oldPassword?.concatToString())
+    }
+
+    @Test
+    fun `after the question, the sheet names the old password that the next change would use`() = runBlocking {
+        start()
+        askAfterItIsWiped()
+        model.dismiss()
+        assertNull(open.old)
+    }
+
+    @Test
+    fun `an old password that is kept only after the question isn't said to be the one that the change uses`() =
+        runBlocking {
+            start()
+            begin(SITE, isChange = true)
+            model.editor.change { it.copy(login = "bob") }
+            model.update(clone.name(SHOP))
+            tap()
+            assertIs<SaveProblem.OtherUser>(problem())
+            kept.justReplaced.keep(SITE, clone.name(SHOP), "from before".toCharArray())
+            whileStoreIsHeld {
+                model.updateAnyway()
+                assertTrue(open.isBusy)
+                assertNull(open.old)
+            }
+            assertEquals("pw", saved().oldPassword?.concatToString())
+        }
+
+    @Test
+    fun `the question about an expired key doesn't change which old password the sheet names`() = runBlocking {
+        start(recipients = listOf(testKey, expiringKey))
+        clone.clock.time += 2.days
+        clone.forgetPin()
+        kept.justReplaced.keep(SITE, clone.name(SHOP), "from before".toCharArray())
+        begin(SITE, isChange = true)
+        model.update(clone.name(SHOP))
+        tapAfterPin()
+        assertIs<SaveProblem.Expired>(problem())
+        kept.justReplaced.clear()
+        whileStoreIsHeld {
+            model.confirmExpired()
+            assertTrue(open.isBusy)
+            assertEquals(OldPassword.BEFORE, open.old)
+        }
+        assertEquals("from before", saved().oldPassword?.concatToString())
+    }
+
     @Test
     fun `nothing is kept of an update that failed, of a new entry, or when the PIN is forgotten`() = runBlocking {
         start()
@@ -808,23 +886,14 @@ class NewLoginTest {
         assertNull(kept.justReplaced.copy(SITE, entry))
 
         // The PIN goes while the change is recorded.
-        val held = CountDownLatch(1)
-        val reached = CompletableDeferred<Unit>()
-        val holding = clone.scope.launch {
-            checkNotNull(clone.store.repository).exclusive {
-                reached.complete(Unit)
-                held.await()
-            }
+        whileStoreIsHeld {
+            begin(SITE, isChange = true)
+            model.update(clone.name(SHOP))
+            untilTap()
+            phone.hold(checkNotNull(clone.reader.card))
+            clone.until { clone.card.wanted.value == null && clone.card.busySince.value == null && !phoneIsAsked() }
+            clone.forgetPin()
         }
-        reached.await()
-        begin(SITE, isChange = true)
-        model.update(clone.name(SHOP))
-        untilTap()
-        phone.hold(checkNotNull(clone.reader.card))
-        clone.until { clone.card.wanted.value == null && clone.card.busySince.value == null && !phoneIsAsked() }
-        clone.forgetPin()
-        held.countDown()
-        holding.join()
         assertEquals("pw", saved().oldPassword?.concatToString())
         assertNull(replaced())
     }
@@ -851,24 +920,15 @@ class NewLoginTest {
     @Test
     fun `what was replaced is kept also when the window goes while it is saved`() = runBlocking {
         start()
-        val held = CountDownLatch(1)
-        val reached = CompletableDeferred<Unit>()
-        val holding = clone.scope.launch {
-            checkNotNull(clone.store.repository).exclusive {
-                reached.complete(Unit)
-                held.await()
-            }
+        whileStoreIsHeld {
+            begin(SITE, isChange = true)
+            model.update(clone.name(SHOP))
+            untilTap()
+            phone.hold(checkNotNull(clone.reader.card))
+            clone.until { clone.card.wanted.value == null && clone.card.busySince.value == null && !phoneIsAsked() }
+            assertTrue(open.isBusy)
+            model.close()
         }
-        reached.await()
-        begin(SITE, isChange = true)
-        model.update(clone.name(SHOP))
-        untilTap()
-        phone.hold(checkNotNull(clone.reader.card))
-        clone.until { clone.card.wanted.value == null && clone.card.busySince.value == null && !phoneIsAsked() }
-        assertTrue(open.isBusy)
-        model.close()
-        held.countDown()
-        holding.join()
         // The form never got the new one.
         assertEquals("pw", replaced())
     }

@@ -40,7 +40,8 @@ sealed interface NewLoginState {
      * is why it isn't saved. While it [isBusy], it is being saved, or the entry decrypted for that.
      *
      * [old] is which password the form gets as the old one, when the user can choose, see [NewLogin.chooseOld].
-     * Otherwise it is null, and the form gets the one that the entry has now.
+     * Otherwise it is null, and the form gets the one that the entry has now. From [NewLogin.update] until that is
+     * over, also while it asks a question, it is what that change uses, whatever is wiped meanwhile.
      */
     data class Open(
         val updates: EntryName?,
@@ -166,6 +167,9 @@ class NewLogin private constructor(
 
     /** What the user wants as the old password when there is a choice, for the entry [updates]. */
     private var oldFrom = OldPassword.BEFORE
+
+    /** What [old] was when the change that goes on, or asks a question, began. It only says which, and has none. */
+    private var oldOfChange: OldPassword? = null
 
     /** What is being saved. */
     private var values: Values? = null
@@ -313,6 +317,7 @@ class NewLogin private constructor(
         if (isClosed || isBusy() || !draft.canSave) return
         turnTo(null)
         forgetProblem()
+        oldOfChange = null
         hold(Values(draft.username, editor.password(), oldPassword = null))
         editor.save()
         refresh()
@@ -331,7 +336,10 @@ class NewLogin private constructor(
             val question = FillQuestion(target, entry, FormKind.NEW_PASSWORD, isGuess = true, isInsecure = false)
             problem = SaveProblem.Unsure(question)
         } else {
-            waiting = Reading(entry, isOldFromBefore = oldFrom == OldPassword.BEFORE && replaced.has(target, entry))
+            // Only looked at once, as its time may be over right after that.
+            val from = oldFrom.takeIf { replaced.has(target, entry) }
+            oldOfChange = from.takeIf { isChange }
+            waiting = Reading(entry, isOldFromBefore = from == OldPassword.BEFORE)
         }
         refresh()
     }
@@ -525,14 +533,23 @@ class NewLogin private constructor(
         return when {
             // While it goes on, there is nothing to answer yet.
             saved == null -> isBusy().let { NewLoginState.Open(updates, if (it) null else currentProblem(), it, old) }
-            sending.state == Sending.State.LOOKING -> NewLoginState.Open(updates, problem = null, isBusy = true)
+            sending.state == Sending.State.LOOKING -> NewLoginState.Open(updates, problem = null, isBusy = true, old)
             sending.state == Sending.State.SHOWN -> NewLoginState.Sending(saved.entry)
             else -> NewLoginState.Saved(saved)
         }
     }
 
+    /** What the change that goes on or asks a question uses, and otherwise what the next [update] would. */
     private val old: OldPassword?
-        get() = updates?.let { entry -> oldFrom.takeIf { isChange && replaced.has(target, entry) } }
+        get() = if (isBusy() || currentProblem().isAskedInChange()) oldOfChange
+        else updates?.let { entry -> oldFrom.takeIf { isChange && replaced.has(target, entry) } }
+
+    /** Whether the change goes on from there with a yes. After any other problem, it begins anew. */
+    private fun SaveProblem?.isAskedInChange(): Boolean = when (this) {
+        is SaveProblem.Expired, is SaveProblem.OtherUser -> true
+        is SaveProblem.NotSaved, is SaveProblem.NotOpened, is SaveProblem.Unsure, SaveProblem.OldPasswordGone, null ->
+            false
+    }
 
     /** Doesn't wait for the change to be sent any more, and returns whether it did. */
     @IgnorableReturnValue
