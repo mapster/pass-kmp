@@ -63,15 +63,15 @@ The commands say `"${KEY:?}"`, so that they stop when you have forgotten this.
 
 ### What is needed
 
-- [ ] `ykman`, and the packages `ykcs11` and `pcscd`: `sudo apt install yubikey-manager ykcs11 pcscd`
-- [ ] A JDK on the `PATH`, 17 or newer, `python3`, and the Android SDK with build-tools.
+- [x] `ykman`, and the packages `ykcs11` and `pcscd`: `sudo apt install yubikey-manager ykcs11 pcscd`
+- [x] A JDK on the `PATH`, 17 or newer, `python3`, and the Android SDK with build-tools.
 
 ## Part 1: the rehearsal, with the test YubiKey
 
 ### 1.1 Look at it
 
-- [ ] Unplug your real YubiKey, and plug in the test one. Set `KEY` as above, to **the number of the test YubiKey**.
-- [ ] This only reads:
+- [x] Unplug your real YubiKey, and plug in the test one. Set `KEY` as above, to **the number of the test YubiKey**.
+- [x] This only reads:
 
   ```sh
   ykman --device "${KEY:?}" piv info
@@ -87,13 +87,13 @@ The commands say `"${KEY:?}"`, so that they stop when you have forgotten this.
 
 Choose a PIN and a PUK of 6 to 8 digits, and write them down. All of these ask, and show nothing of what you type.
 
-- [ ] The PIN. The current one is `123456`, unless you have changed it.
+- [x] The PIN. The current one is `123456`, unless you have changed it.
 
   ```sh
   ykman --device "${KEY:?}" piv access change-pin
   ```
 
-- [ ] The PUK. The current one is `12345678`.
+- [x] The PUK. The current one is `12345678`.
 
   ```sh
   ykman --device "${KEY:?}" piv access change-puk
@@ -102,21 +102,21 @@ Choose a PIN and a PUK of 6 to 8 digits, and write them down. All of these ask, 
   - *If one of them is refused:* it says how many tries are left. Stop, and find out which one is right. A blocked PIN is
     unblocked with the PUK: `ykman --device "${KEY:?}" piv access unblock-pin`. When both are blocked, only
     `ykman --device "${KEY:?}" piv reset` helps, which erases all of PIV.
-- [ ] The management key, which importing needs. This makes a random one that only the YubiKey has, behind the PIN. When it
+- [x] The management key, which importing needs. This makes a random one that only the YubiKey has, behind the PIN. When it
   asks for the current one, press Enter for the default. Then it asks for the PIN.
 
   ```sh
   ykman --device "${KEY:?}" piv access change-management-key --protect
   ```
 
-- [ ] `ykman --device "${KEY:?}" piv info` now also says that the management key is stored on the YubiKey, protected by
+- [x] `ykman --device "${KEY:?}" piv info` now also says that the management key is stored on the YubiKey, protected by
   the PIN. It still has 3 tries.
 
 ### 1.3 A key
 
 In the rehearsal, make it on this computer. The files are in the memory, and gone when the computer is turned off.
 
-- [ ] Think of a password for the backup. Then:
+- [x] Think of a password for the backup. Then:
 
   ```sh
   mkdir -m 700 /dev/shm/signing && cd /dev/shm/signing && umask 077 &&
@@ -128,7 +128,7 @@ In the rehearsal, make it on this computer. The files are in the memory, and gon
 
   openssl asks for the password twice. `signing.p12` has the key and the certificate, encrypted with it. The last line is
   the SHA-256 of the certificate. Write it down.
-- [ ] Check that the backup can be read. It asks for the password, and prints the same SHA-256:
+- [x] Check that the backup can be read. It asks for the password, and prints the same SHA-256:
 
   ```sh
   openssl pkcs12 -in /dev/shm/signing/signing.p12 -nokeys | openssl x509 -noout -fingerprint -sha256
@@ -136,8 +136,8 @@ In the rehearsal, make it on this computer. The files are in the memory, and gon
 
 ### 1.4 Onto the YubiKey
 
-- [ ] Look once more which YubiKey is there: `ykman list`.
-- [ ] The key. It asks for the password of the file, and then for the PIN of PIV.
+- [x] Look once more which YubiKey is there: `ykman list`.
+- [x] The key. It asks for the password of the file, and then for the PIN of PIV.
 
   ```sh
   ykman --device "${KEY:?}" piv keys import --pin-policy ONCE --touch-policy ALWAYS 9c /dev/shm/signing/signing.p12
@@ -145,7 +145,7 @@ In the rehearsal, make it on this computer. The files are in the memory, and gon
 
   **Both options matter.** They can't be changed later without importing the key again. Without the first, slot 9c wants the
   PIN before each signature, which Java can't do.
-- [ ] The certificate, which Java finds the key by. This asks for the password of the file and for the PIN again, and from
+- [x] The certificate, which Java finds the key by. This asks for the password of the file and for the PIN again, and from
   firmware 5.3 on for the PIN once more. With `--verify`, ykman then has the key sign something, so touch the YubiKey
   when it blinks.
 
@@ -153,12 +153,12 @@ In the rehearsal, make it on this computer. The files are in the memory, and gon
   ykman --device "${KEY:?}" piv certificates import --verify 9c /dev/shm/signing/signing.p12
   ```
 
-- [ ] `ykman --device "${KEY:?}" piv info` has a slot 9C, whose fingerprint is the one that you wrote down, without
+- [x] `ykman --device "${KEY:?}" piv info` has a slot 9C, whose fingerprint is the one that you wrote down, without
   the colons.
 
 ### 1.5 Build and sign
 
-- [ ] In the root of the repository:
+- [x] In the root of the repository:
 
   ```sh
   PASSKMP_SIGN=piv PASSKMP_SIGN_ALIAS='X.509 Certificate for Digital Signature' scripts/build-apk.sh ~/passkmp-rehearsal
@@ -176,13 +176,13 @@ In the rehearsal, make it on this computer. The files are in the memory, and gon
   - *If it can't sign at all, though the PIN is right:* note what it says. Until that is solved,
     `PASSKMP_SIGN=/dev/shm/signing/signing.p12 scripts/build-apk.sh ~/passkmp-rehearsal` signs with the file. It is the same
     key, so the phone doesn't see a difference.
-- [ ] It prints the SHA-256 that you wrote down, and the name of the APK.
+- [x] It prints the SHA-256 that you wrote down, and the name of the APK.
 
 This APK is the one for part 3 of the [manual test](./manual-test-android.md).
 
 ### 1.6 The backup works, too
 
-- [ ] Sign the app with the file:
+- [x] Sign the app with the file:
 
   ```sh
   PASSKMP_SIGN=/dev/shm/signing/signing.p12 scripts/build-apk.sh ~/passkmp-rehearsal
@@ -192,7 +192,7 @@ This APK is the one for part 3 of the [manual test](./manual-test-android.md).
 
 ### 1.7 Clean up
 
-- [ ] Delete the files of the rehearsal: `rm -r /dev/shm/signing`. The key stays on the test YubiKey, for part 3 of the
+- [x] Delete the files of the rehearsal: `rm -r /dev/shm/signing`. The key stays on the test YubiKey, for part 3 of the
   manual test. To take it away after that, with **the test YubiKey** plugged in and its number in `KEY`:
   `ykman --device "${KEY:?}" piv reset`. It erases all of PIV on that YubiKey, and its PIN and PUK are those from the
   factory again.
@@ -204,29 +204,29 @@ It is the same as part 1, but for what is here. Its APK can't replace one from p
 `~/passkmp-rehearsal` wherever part 1 has it. First delete the APK of the rehearsal, once you are done with part 3 of the
 manual test: `rm -r ~/passkmp-rehearsal`.
 
-- [ ] Unplug the test YubiKey, and plug in your real one. Open a **new terminal**, and set `KEY` to **the number of your
+- [x] Unplug the test YubiKey, and plug in your real one. Open a **new terminal**, and set `KEY` to **the number of your
   real YubiKey**.
-- [ ] Do 1.1. **Here it matters**: if you use PIV for something else, such as logging in to a computer, what is in slot 9c
+- [x] Do 1.1. **Here it matters**: if you use PIV for something else, such as logging in to a computer, what is in slot 9c
   would be replaced, and the PIN, PUK and management key are those that you chose for it. If you know a PIN for PIV, skip
   what is done already in 1.2. Never run `piv reset` on this YubiKey while you use PIV for something else.
-- [ ] Do 1.2, with another PIN and PUK than in the rehearsal, and than those of OpenPGP.
-- [ ] **Make the key on a computer without a network.** Best is one that was started from a USB stick with a live system,
+- [x] Do 1.2, with another PIN and PUK than in the rehearsal, and than those of OpenPGP.
+- [x] **Make the key on a computer without a network.** Best is one that was started from a USB stick with a live system,
   such as Debian's or Ubuntu's, with the cable unplugged and the Wi-Fi off. It has `openssl`, and forgets all when it is
   turned off. There, do 1.3 with a long password that you use nowhere else, and with `-subj '/CN=pass-kmp'`. Everybody who
   gets the APK can read that name, so don't write yours.
-- [ ] Copy **only `signing.p12`** to two USB sticks. Check each: take it out, put it in again, and run the second command of
+- [x] Copy **only `signing.p12`** to two USB sticks. Check each: take it out, put it in again, and run the second command of
   1.3 with the path of the file on the stick. Then turn the computer off.
-- [ ] On your usual computer, plug in one of the sticks. Do 1.4, with the path of the file on the stick in place of
+- [x] On your usual computer, plug in one of the sticks. Do 1.4, with the path of the file on the stick in place of
   `/dev/shm/signing/signing.p12`. ykman reads the file from there, so don't copy it to the computer.
-- [ ] Do 1.5. Compare the SHA-256 with the one that you wrote down.
-- [ ] Have the script refuse any other key from now on, before it asks for the PIN. The SHA-256 is no secret, as every APK
+- [x] Do 1.5. Compare the SHA-256 with the one that you wrote down.
+- [x] Have the script refuse any other key from now on, before it asks for the PIN. The SHA-256 is no secret, as every APK
   has the certificate. Put it in this file, and commit it:
 
   ```sh
   echo THE_SHA_256 > packaging/android-certificate
   ```
 
-- [ ] Do 1.6 with the file on the stick, once. With a file, another key is only noticed after signing, and nothing is
+- [x] Do 1.6 with the file on the stick, once. With a file, another key is only noticed after signing, and nothing is
   made. Then keep the two sticks in different places, and the password in a third, **not only in the store that this app
   opens**. If you copied `signing.p12` anywhere else, delete that.
 
