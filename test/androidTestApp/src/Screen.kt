@@ -155,14 +155,24 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
 
     fun waitForKeyboard() = waitFor("the keyboard") { if (hasKeyboard()) Unit else null }
 
-    /** Closes the keyboard on the screen, which covers a part of the app, if there is one within 3 seconds. */
+    /**
+     * Waits for the keyboard on the screen, which covers a part of the app, and closes it. It comes a while after the
+     * field that it is for, on a phone that has just started more than 3 seconds, and would take a [back] from then.
+     */
     fun hideKeyboard() {
-        // It comes a while after the field that it is for.
-        val end = SystemClock.uptimeMillis() + KEYBOARD_MILLIS
-        while (!hasKeyboard()) {
-            if (SystemClock.uptimeMillis() > end) return
-            Thread.sleep(PAUSE_MILLIS)
-        }
+        waitForKeyboard()
+        closeKeyboard()
+    }
+
+    /**
+     * Closes the keyboard if there is one within 3 seconds. Only for where there may be none, as after a form was
+     * filled in, and not before [back], which one that comes later would take.
+     */
+    fun hideKeyboardIfAny() {
+        if (lookFor(KEYBOARD_MILLIS) { if (hasKeyboard()) Unit else null } != null) closeKeyboard()
+    }
+
+    private fun closeKeyboard() {
         Thread.sleep(SETTLING_MILLIS)
         var pressed = 0L
         waitFor("the keyboard to go away") {
@@ -258,11 +268,15 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
         return null
     }
 
-    private fun <T : Any> waitFor(what: String, look: () -> T?): T {
-        val end = SystemClock.uptimeMillis() + WAITING_MILLIS
+    private fun <T : Any> waitFor(what: String, look: () -> T?): T =
+        lookFor(WAITING_MILLIS, look) ?: error("Waited in vain for $what. On the screen: ${texts()}")
+
+    /** What [look] finds within [millis], or null. */
+    private fun <T : Any> lookFor(millis: Long, look: () -> T?): T? {
+        val end = SystemClock.uptimeMillis() + millis
         while (true) {
             look()?.let { return it }
-            if (SystemClock.uptimeMillis() > end) error("Waited in vain for $what. On the screen: ${texts()}")
+            if (SystemClock.uptimeMillis() > end) return null
             Thread.sleep(PAUSE_MILLIS)
         }
     }

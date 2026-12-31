@@ -136,6 +136,8 @@ one first.
   `tapKey(…)`, which waits until the app asks for it, and `move(…)`, which can also take it away too soon.
 - Self-tests share one git server, so one that pushes must change an entry that no other reads. Android's clipboard
   outlives a test: `setUp` empties it. The phone drops keys now and then: type with `typeAll` what must be complete.
+  Where a keyboard must come, close it with `hideKeyboard`, which waits for it, as a late one takes the next `back`;
+  `hideKeyboardIfAny` is only for where there may be none.
 - For a person, `androidTestApp` has a yellow strip above every `ProtectedActivity`, with buttons that hold the
   simulated key and take it away. It is hidden while a self-test runs. To try the app by hand on a virtual phone: start
   `./kotlin run -m phoneServer -- <empty directory>`, install the app, `adb push` the server's `key.asc` to

@@ -43,7 +43,7 @@ internal fun TestPhone.takeSuggestion(field: String, suggestion: String, look: (
     screen.tap(field)
     repeat(2) {
         if (!screen.isSuggested(suggestion)) {
-            screen.hideKeyboard()
+            screen.hideKeyboardIfAny()
             screen.tap(field)
         }
     }
@@ -263,7 +263,7 @@ fun TestPhone.`a user name on one page and the password on the next need one tap
         chooseEntry()
         agree()
         tapKey("The page has alice")
-        screen.hideKeyboard()
+        screen.hideKeyboardIfAny()
         screen.tap("Next")
         takeSuggestion("Web password", ENTRY)
         agree()

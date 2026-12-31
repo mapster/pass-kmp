@@ -175,7 +175,8 @@ fun TestPhone.`the back button of the phone leaves every screen`() {
         screen.tap(question)
         screen.waitFor("Cancel")
         screen.screenshot("entry-${question.lowercase()}")
-        screen.hideKeyboard()
+        // The other one has no field.
+        if (question == "Rename") screen.hideKeyboard()
         screen.back()
         screen.isGone("Cancel")
     }

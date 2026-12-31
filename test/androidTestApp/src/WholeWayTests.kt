@@ -105,7 +105,7 @@ private fun TestPhone.changeOnAnotherDevice(name: String) {
 private fun TestPhone.changeHere(name: String) {
     screen.back()
     screen.fill("Search", name.substringAfter('/').dropLast(1))
-    screen.hideKeyboard()
+    screen.hideKeyboardIfAny()
     screen.tap(name.substringAfter('/'))
     screen.waitFor(name)
     screen.tap("Unlock")

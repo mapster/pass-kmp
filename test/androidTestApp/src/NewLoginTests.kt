@@ -114,7 +114,7 @@ fun TestPhone.`a new account gets a password that is saved and pushed with the n
         screen.waitFor("The page has carol and $password and $password")
         check(unpushed == 1) { "It isn't saved" }
         check(FillActivity::class.java.name !in application.filledActivities) { "The sheet was offered to autofill" }
-        screen.hideKeyboard()
+        screen.hideKeyboardIfAny()
         screen.tap("Send")
         screen.waitFor("Welcome")
         checkNotAskedToSave()
@@ -160,7 +160,7 @@ fun TestPhone.`a changed password replaces the old one with one tap`() {
         val password = draftPassword()
         screen.tap("Update and fill")
         tapKey("The page has made-here and $password and $password")
-        screen.hideKeyboard()
+        screen.hideKeyboardIfAny()
         screen.tap("Send")
         screen.waitFor("Welcome")
         checkNotAskedToSave()
@@ -184,7 +184,7 @@ fun TestPhone.`after a site refused a new password the old one is still there fo
             screen.scrollTo("Update and fill")
             screen.tap("Update and fill")
             tapKey("The page has $old and $password and $password")
-            screen.hideKeyboard()
+            screen.hideKeyboardIfAny()
             screen.tap("Send")
             screen.waitFor("The page has nothing and nothing and nothing")
             return password
@@ -232,13 +232,13 @@ fun TestPhone.`a typed login is saved after the question of Android`() {
     tapKey(TYPED)
     screen.waitFor("bob")
     // What was filled in is no news, but one more letter is.
-    screen.hideKeyboard()
+    screen.hideKeyboardIfAny()
     screen.tap(NativeFormActivity.LOG_IN)
     checkNotAskedToSave()
     openNativeForm()
     takeSuggestion(NativeFormActivity.USER, name)
     tapKey(TYPED)
-    screen.hideKeyboard()
+    screen.hideKeyboardIfAny()
     screen.tap(TYPED)
     screen.typeAll("x")
     screen.hideKeyboard()
