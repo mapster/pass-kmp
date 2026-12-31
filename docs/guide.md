@@ -5,7 +5,8 @@ All that pass-kmp does, and what to do when something fails. How to get it and w
 
 - On the computer: [Sway, hotkeys and starting at login](#sway-hotkeys-and-starting-at-login) ·
   [the PIN](#the-pin) · [the clipboard](#the-clipboard) · [a Debian package](#a-debian-package)
-- The store: [entries](#entries) · [sync](#sync) · [conflicts](#conflicts) ·
+- The store: [the public keys in the store](#the-public-keys-in-the-store) · [keys that expire](#keys-that-expire) ·
+  [entries](#entries) · [sync](#sync) · [conflicts](#conflicts) ·
   [keys that you trust, and sharing](#keys-that-you-trust-and-sharing-a-store) · [store health](#store-health) ·
   [an old password](#an-old-password)
 - [The phone](#the-phone): building and installing it, filling in, and the PIN there
@@ -94,9 +95,71 @@ sudo apt install ~/passkmp-package/passkmp_*.deb
 ```
 
 The app is then in the menu of the desktop too. It was tried on Ubuntu, but only started with the command, and not from
-the menu. If you
-write a relative path for the package, begin it with `./`. If you have the app in `~/.local` as well,
+the menu. If you write a relative path for the package, begin it with `./`. If you have the app in `~/.local` as well,
 [remove that one](#removing-it) first, as its `passkmp` may be the one that starts.
+
+## The public keys in the store
+
+The app has no keys from gpg. It takes the public keys from the folder `.gpg-identities` in the store, from all files
+that end in `.asc` or `.gpg`. Their names don't matter otherwise. It needs the key of **everybody that a `.gpg-id`
+names**. Where one is missing, nothing can be saved, though the setup may go through. The commands in the
+[README](../README.md#the-first-start) put them there.
+
+**When gpg exports nothing,** it doesn't have that key, or knows it by another name. Ask whoever has the key for a file
+with the public one, and put that in `.gpg-identities`. If nobody uses the key any more, take it out of `.gpg-id`.
+
+**When `.gpg-id` has a form that the app doesn't know.** gpg and pass take more of them than the app does:
+
+| In `.gpg-id` | |
+|---|---|
+| a fingerprint, 40 digits | works, and is best |
+| a long key ID, 16 digits | works |
+| an e-mail address | works if the key has it as `Alice <alice@example.com>`. An address without `<` and `>` in the key isn't found. |
+| a name, a short key ID of 8 digits, or anything else | isn't found |
+
+Put the fingerprint there in place of what isn't found, or when gpg shows more than one key for a line. It is the long
+number that `gpg --show-keys` shows below `pub`. `pass init` writes the file anew, so give the fingerprints of **all**
+that are in it, with a space between them. This is for the `.gpg-id` at the top of the store, and for one in the folder
+`work`:
+
+```sh
+pass init FINGERPRINT
+pass init -p work FINGERPRINT OTHER_FINGERPRINT
+pass git push
+```
+
+It makes the commit itself. When the keys are the same as before, it leaves the entries alone. Otherwise it encrypts
+them again, and needs the YubiKey for that.
+
+## Keys that expire
+
+If a key has a date when it expires, the app warns 60 days before: in a notification, and at the top of the main window.
+The settings can change the number of days. It warns about the keys of others in the store too.
+
+**When you save to a key that has expired,** the app asks. **Encrypt anyway** does it, and the app doesn't ask again
+until it is restarted. **Cancel** saves nothing. What is encrypted already can still be opened.
+
+**When you have renewed a key with gpg, export it again and push it.** The app goes by the file in the store, and warns
+until that is new. Renew the subkeys too, as they have dates of their own. Put what `.gpg-id` says about the key in
+place of the address:
+
+```sh
+cd ~/.password-store
+KEY=alice@example.com
+gpg --yes --armor --output ".gpg-identities/$KEY.asc" --export "$KEY" &&
+gpg --show-keys ".gpg-identities/$KEY.asc" &&
+git add .gpg-identities &&
+git commit -m 'Renew a public key' &&
+git push
+```
+
+If gpg says "nothing exported", it doesn't know the key by that. Nothing is committed then, and
+`git restore .gpg-identities` brings the old file back.
+
+The new date is after `expires:`. Then sync the app. You needn't trust the key again, as its fingerprint is the same.
+With a new key in place of the old one, that is different, see [below](#keys-that-you-trust-and-sharing-a-store).
+
+If the file in the store says that a key was revoked, the app doesn't encrypt to it. Then the store needs a new key.
 
 ## Entries
 
@@ -114,8 +177,9 @@ In the main window:
 - **Unlock** shows what is in an entry, with the password hidden until you choose **Show**. It is locked again after a
   minute, and when you close or minimise the window.
 - Each change is a commit of its own, as `pass` makes them. So the earlier versions stay in the git history.
-- If an entry was changed elsewhere while you were editing it, the app asks: **Replace it with mine**, **Discard mine**,
-  or **Save as a new entry**.
+- If an entry was changed elsewhere while you were editing it, the app asks: **Replace it with mine** or **Discard
+  mine**. The version that you replace stays in the git history. To keep both, copy what you need from yours first. If
+  the entry was deleted or renamed elsewhere, the choice is **Save as a new entry** or **Discard mine**.
 
 **The generator** makes a password with **Generate**. You choose the length, from 4 to 128, the kinds of characters, how
 many of each there must be at least, and which symbols. It remembers what you chose last. It has no rules for single
@@ -155,13 +219,13 @@ push to the repository can change both. So the app has a list of its own: **it o
 trusted**, by their fingerprint. That list is on each device, and never in the store. The settings show it under
 **Trusted keys**.
 
-A line in `.gpg-id` must be a fingerprint, a long key ID (16 digits), or an e-mail address. A fingerprint is best, as
-nobody else can have the same.
+In `.gpg-id`, a fingerprint is best, as nobody else can have the same. [Not all that gpg
+takes](#the-public-keys-in-the-store) works in the app.
 
 **To share the store, or a folder of it, with somebody:**
 
-1. Put their public key in `.gpg-identities/`, as you did with yours, and their fingerprint in the `.gpg-id` of the
-   folder. Commit and push both. On a computer with `pass`, `pass init` with the fingerprints of all of you, and
+1. Put their public key in `.gpg-identities/`, in a file that ends in `.asc`, and their fingerprint in the `.gpg-id` of
+   the folder. Commit and push both. On a computer with `pass`, `pass init` with the fingerprints of all of you, and
    `-p <folder>` for a folder, writes `.gpg-id` and also encrypts the entries that are there again.
 2. Sync the app. It says that you haven't trusted the key. Choose **Trust…**, and compare the fingerprint with them, by
    phone or when you meet. Then choose **Trust this key**. Do this on each of your devices.
@@ -241,8 +305,8 @@ there. So you build the app, and sign it with a key of your own.
 ### Build and install it
 
 You need a computer with Linux, the [Android SDK](https://developer.android.com/studio) with build-tools and
-platform-tools, a JDK, 17 or newer, and `python3`, 3.11 or later. Set `ANDROID_SDK_ROOT` to the directory of the SDK,
-unless that is `~/Android/Sdk`.
+platform-tools, a JDK, 17 or newer, and `python3`, 3.11 or later. Accept the licences of the SDK, and set both
+`ANDROID_HOME` and `ANDROID_SDK_ROOT` to its directory.
 
 1. **Make the key.** [The key that signs the Android app](./android-signing-key.md) has all the steps. It puts the key
    on a YubiKey, and keeps an encrypted backup. **If you lose both, you can never update the app**, only uninstall it.
@@ -275,8 +339,8 @@ unless that is `~/Android/Sdk`.
 ### The first start
 
 It asks the same as [on the computer](../README.md#the-first-start). When it wants the YubiKey, hold it to the back of
-the phone, or plug it in. If your git server is at home, Android also asks whether the app may reach devices on the
-local network.
+the phone, or plug it in. If your git server is at home, Android should also ask whether the app may reach devices on
+the local network. That has not been tried.
 
 The list has your entries, and a button beside each that copies the password. At the bottom are **Sync** and
 **Details**, which says what isn't pushed.
@@ -308,16 +372,25 @@ YubiKey to the phone.
 **A new account:** tap the field for the new password, and choose **New password…**. The app suggests a name for the
 entry and a password. **Save and fill** saves it first, and then fills it in.
 
-**A new password for an account that you have:** also choose **New password…**. The app shows which entry it will
-change. **Update and fill** saves the new password, and fills in both the old and the new one. **Save as another** makes
-a new entry instead.
+**A new password for an account that you have:** also choose **New password…**. Then look at the button:
+
+- **Update and fill:** the app has chosen an entry, and says which. Look at the name. When you have several logins at
+  the site, it may be another than the one that the page shows: the app doesn't compare them. **Save as another** goes
+  back to a new entry.
+- **Save and fill:** the app isn't sure, and would make a **new** entry. Choose yours below "Or replace the password of
+  an entry:" first. The button is then **Update and fill**. If yours isn't there, choose **Cancel**, and change it with
+  **Edit** in the app itself.
+
+**Update and fill** saves the new password and fills it in, with the old one if the form asks for that too.
 
 **If the site refuses the new password,** choose **New password…** there again. For 10 minutes, the app still has the
 password from before, and asks which one the site wants as the old one. It loses that when the PIN is forgotten, and
 when you leave the main window of the app. Then get it from the [git history](#an-old-password).
 
 **When you have typed a login yourself,** Android asks whether to save it. Yes opens the app, with what you typed. If
-you leave without saving, the notification "Unsaved password" leads back to it.
+you leave without saving, a notification leads back to it when you tap it. While the PIN is remembered, that is the one
+named **YubiKey PIN remembered**, which then also says "A password isn't saved yet." **Don't swipe that away**, as this
+forgets the PIN. Otherwise it is named **Unsaved password**.
 
 ### The PIN on the phone
 
@@ -396,7 +469,7 @@ Your store at the git host, the YubiKey and your other devices stay as they are.
 
 | What it says | What to do |
 |---|---|
-| "The store has no key for …" in the setup | Your public key isn't in the store. [Add and push it](../README.md#the-first-start), choose **Start over**, and give the address again. **Try again** doesn't get anything new from the server. |
+| "The store has no key for …" in the setup | Either the public key isn't in the store, or `.gpg-id` names it in a way that the app doesn't know. [The public keys in the store](#the-public-keys-in-the-store) says what to do about both. Push that, choose **Start over**, and give the address again. **Try again** doesn't get anything new from the server. |
 | "gpg is holding your YubiKey." | Run `gpgconf --kill scdaemon`, see [above](#gpg-and-pass-beside-the-app). |
 | "No smart-card service is running" | `pcscd` is missing: `sudo apt install pcscd`. |
 | "No smart-card reader found." | Connect the YubiKey. If it is there, pull it out and connect it again. |

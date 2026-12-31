@@ -14,7 +14,8 @@ repository.
 ## Is it for you?
 
 You need a store of pass in a git repository that you reach over SSH, and a YubiKey with RSA keys for encryption and
-authentication.
+authentication. The store must also have the public keys that it is encrypted to, which `pass` doesn't put there. [The
+first start](#the-first-start) says how you do.
 
 | System | |
 |---|---|
@@ -43,7 +44,8 @@ scripts/install-local.sh
 ```
 
 This takes some minutes the first time, and a few GB in `~/.cache` and `~/.konan`, as it also downloads what the build
-needs. It installs the app in `~/.local`, for you only, with the command `passkmp`.
+needs. It installs the app in `~/.local`, for you only, with the command `passkmp`. For another place, give the script a
+directory.
 
 **To update it,** run `git pull` and `scripts/install-local.sh` again. Then quit the app and start it anew.
 
@@ -55,26 +57,41 @@ steps](./docs/guide.md#the-phone).
 
 ## The first start
 
-**Your public key must be in the store,** in a folder named `.gpg-identities`. `pass` doesn't put it there, so most
-stores don't have it. Do this once, on a computer where you use `pass`:
+**The public keys must be in the store,** in a folder named `.gpg-identities`: yours, and those of everybody that a
+`.gpg-id` names, also in a folder. On a computer where you use `pass`, this puts them there:
 
 ```sh
 cd ~/.password-store
 mkdir -p .gpg-identities
-gpg --armor --export "$(head -n 1 .gpg-id)" > .gpg-identities/me.asc
+find . -name .gpg-id -exec sed 's/ *#.*//' {} + | sort -u | while read -r key; do
+    [ -n "$key" ] || continue
+    echo "== $key"
+    gpg --armor --output ".gpg-identities/$key.asc" --export "$key" && gpg --show-keys ".gpg-identities/$key.asc"
+done
+```
+
+**Look at what it shows.** After each `==` comes what a `.gpg-id` says, and below it must be the one key that is meant.
+"Nothing exported" means that gpg doesn't have that key. The app knows a key by its fingerprint (40 digits), its long ID
+(16 digits), or an e-mail address that the key has between `<` and `>`. If a `.gpg-id` has something else, such as a
+name or a shorter ID, or if a key is missing, see [the guide](./docs/guide.md#the-public-keys-in-the-store) first. Then:
+
+```sh
 git add .gpg-identities
-git commit -m 'Add my public key'
+git commit -m 'Add the public keys'
 git push
 ```
 
-Then run `passkmp`. It asks three things:
+Now run `passkmp`. If the terminal doesn't find it, run `~/.local/bin/passkmp`, or log out and in. If the app says that
+gpg is holding your YubiKey, run `gpgconf --kill scdaemon`, see [the
+guide](./docs/guide.md#gpg-and-pass-beside-the-app). It asks three things:
 
 1. **Which YubiKey?** Connect it, and choose **Use this YubiKey**. The app shows its SSH key. Your git host must know
    that key, so add it there if it doesn't.
 2. **Where is the store?** Give the address of the repository, such as `git@example.com:store.git`, and your PIN. If the
    app doesn't know the host, it shows the fingerprint of the host's key. Compare that before you choose **Trust**.
-3. **Whose keys do you trust?** It shows those that the store is encrypted to. Yours says "On this YubiKey". New
-   passwords are only encrypted to keys that you have trusted.
+3. **Whose keys do you trust?** It shows those that the store is encrypted to. Yours says "On this YubiKey". Compare
+   each fingerprint, as **Trust these keys** takes all of them. If you don't know one, stop there: whoever has that key
+   could read your new passwords.
 
 The app makes a clone of its own, and leaves `~/.password-store` alone. You can go on using `pass` beside it.
 

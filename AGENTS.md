@@ -219,8 +219,7 @@ See [KEEP-0462: Rich errors](https://github.com/Kotlin/KEEP/blob/main/proposals/
   - **Library exceptions are caught at the boundary** and translated right where we call the library: java.nio
     `IOException` → `StoreIoFailure`, Bouncy Castle `PGPException`/`IOException` on parse → `MalformedMessage`,
     `javax.smartcardio.CardException` → `CardUnavailable`. Catch the narrowest type.
-  - **`throwIfError()` is for tests, and for app entry points in later plans.** Production code in
-    `core`/`crypto`/`card` never calls it.
+  - **`throwIfError()` is only for tests**, and for what is in `test/`. No other code calls it, in any module.
   - **"Absent" is not an error.** Lookups like `PublicKeyring.resolve` return `T?`.
   - `-Xreturn-value-checker=full` is enabled in `core`/`crypto`/`card`/`git`/`app`, so ignored results are
     warnings. Don't ignore or suppress them.

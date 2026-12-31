@@ -214,7 +214,7 @@ to run. It never ends gpg's processes itself.
 | An entry whose user name was filled in, for the password on the next page | 2 minutes, one more fill, or the PIN is forgotten | `JustFilled` |
 | A password that was just replaced, see section 9 | 10 minutes, or the PIN is forgotten | `JustReplaced` |
 | A login typed in another app, until `SaveActivity` has it | 1 minute | `TypedLogin` |
-| An entry that is opened to update its password | it is saved. While the app asks something or couldn't save it, there is no time limit, until the user answers or leaves | `NewLogin` |
+| An entry that is opened to update its password | it is saved, or that fails. While the app asks something about it, there is no time limit, until the user answers or leaves | `NewLogin` |
 | A draft of an entry | it is saved or discarded, or the app ends | `EntryEditor`, `NewLogin` |
 
 - The window is left when it is closed or minimised, or on the phone when the user goes to another app.

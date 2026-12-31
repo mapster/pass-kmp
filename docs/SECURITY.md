@@ -10,8 +10,10 @@ What pass-kmp protects, what it doesn't, and how to report a hole. How it does t
 
 - **The private keys stay on the YubiKey.** The YubiKey itself does what needs them. The app has no command for making,
   replacing or deleting a key there, and refuses a file with a secret key when you import a public one.
-- **The app writes no password and no PIN to a file, a log or a notification.** Entries are only written encrypted. The
-  names of entries are another matter, see [below](#what-it-doesnt-protect).
+- **The app writes no password and no PIN to a file, a log or a notification.** Entries are only written encrypted. When
+  the app fails in a way that it didn't expect, it logs that without the message, which could have something from an
+  entry. On the phone there is an exception, which the app can't prevent: if a library fails in a thread of its own,
+  Android logs the whole message. The names of entries are another matter, see [below](#what-it-doesnt-protect).
 - **Whoever controls the git host can't read your entries**, and can't have new ones encrypted to a key that you haven't
   trusted. That list of keys is only on your device. Nor can they change a part of an entry unnoticed: the app refuses
   one that was damaged or changed after it was encrypted. They can replace a whole entry, though.
@@ -22,13 +24,14 @@ What pass-kmp protects, what it doesn't, and how to report a hole. How it does t
   is. It offers entries by the site that the browser names, and only believes that from browsers that it knows by their
   certificate. Fields of another site within the page are left out. It asks you when it isn't sure that an entry belongs
   there, and each time when the page isn't encrypted. A window for a new password only warns of such a page. **In the
-  search, you can choose any entry for any site.** The app doesn't warn you then, and may offer that entry there from
-  then on.
+  search, you can choose any entry for any site.** The app doesn't warn you that it is for another site, and may offer
+  it there from then on.
 - **On the phone, the windows of the app** can't be seen in screenshots or among the recent apps, and no other app can
   put something over them. Nothing is offered for filling in while the phone is locked.
-- **The PIN is forgotten** after a time without use, and the app then also locks the YubiKey, if it can reach it. On the
-  phone, the PIN stays until you swipe its notification away, unless you set a time. The guide has the details for
-  [the computer](./guide.md#the-pin) and for [the phone](./guide.md#the-pin-on-the-phone).
+- **The PIN is forgotten** at some time, and the app then also locks the YubiKey, if it can reach it. On the computer,
+  that is after 15 minutes without use. **On the phone, there is no limit, unless you set one**: the PIN stays until you
+  swipe its notification away. [Until then, nobody needs the PIN](#what-it-doesnt-protect). The guide has the details
+  for [the computer](./guide.md#the-pin) and for [the phone](./guide.md#the-pin-on-the-phone).
 
 ## What it doesn't protect
 
@@ -56,11 +59,21 @@ It also doesn't help against
 - **clipboard managers** that keep what is copied. Sway doesn't tell them that it is a password. See
   [the guide](./guide.md#the-clipboard).
 - **someone who has both the YubiKey and the PIN.**
+- **someone who has the YubiKey and your unlocked computer or phone, while the PIN is remembered.** They don't need the
+  PIN.
+  - On the computer, that is until 15 minutes after the last use, or as the settings say. **Forget PIN**, quitting the
+    app, sleep, and locking the session end it at once. **`swaylock` alone doesn't**, see [the
+    guide](./guide.md#the-pin).
+  - On the phone, it is without a limit. Swiping the notification away, **Forget PIN**, and a restart end it, and
+    so does Android when it ends the app. **Locking the phone doesn't.** The settings can turn on a limit.
+
+  So take the YubiKey with you.
 - **someone who can read the disk of your computer.** The names of the entries are there, with how often you use each,
   and in the log if there is an error about one. The system may also write memory to the disk, when it runs short or
   hibernates, and a password can be in that. Encrypt the disk.
 
-On the computer, a notification says which entry you have copied, by its name. On the phone, no notification has a name.
+On the computer, a notification says which entry you have copied, by its name. On the phone, no notification has the
+name of an entry. One about a key that expires says whose key it is, as `.gpg-id` does.
 
 After a fill, the password is with the browser or the app that you filled it in to. pass-kmp can't take it back.
 
