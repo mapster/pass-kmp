@@ -4,6 +4,9 @@ This project uses the [Kotlin Toolchain](https://kotlin-toolchain.org/) (a dedic
 the `./kotlin` wrapper.
 Run `./kotlin --help` to see the available commands, or `./kotlin <command> --help` to see command-specific options.
 
+[docs/CONTRIBUTING.md](./docs/CONTRIBUTING.md) says how to build, run and test it all, and where things are.
+[docs/design.md](./docs/design.md) says how the app works, and why. This file has the rules for changing it.
+
 ## UI Development
 
 Use the Compose Hot Reload MCP server to develop and validate UI changes. It significantly shortens the feedback loop
@@ -14,8 +17,8 @@ Prefer headless mode when available.
 To use MCP server make sure that the app is running in `--compose-hot-reload` mode. Use `./kotlin run --help` to learn
 more.
 
-**Never open a window on the owner's desktop.** Run everything that has a window through `scripts/ui-session.sh`, which
-gives it a private display that nobody sees, and ends with the command's exit code. It stops the command after
+**Never open a window on the developer's desktop.** Run everything that has a window through `scripts/ui-session.sh`,
+which gives it a private display that nobody sees, and ends with the command's exit code. It stops the command after
 `UI_SESSION_TIMEOUT` seconds (default 60). Inside, `grim <file>` takes a screenshot. UI tests with `runComposeUiTest`
 need no display; run them without `DISPLAY` and `WAYLAND_DISPLAY`.
 
@@ -38,8 +41,11 @@ unpack it with `dpkg-deb -x`. `package-macos.sh`, `package-windows.ps1`, and all
 run.
 
 `scripts/build-apk.sh <directory>` builds and signs the release of `androidApp`. Try it only with a throwaway key in a
-temp directory, as `PASSKMP_SIGN=<file>`, or with `PASSKMP_SIGN=piv` and `PASSKMP_PKCS11` set to SoftHSM's library. Never
-let it load `libykcs11`, which is its default, as the owner's YubiKey may be plugged in. Never run `ykman`.
+temp directory, as `PASSKMP_SIGN=<file>`, or with `PASSKMP_SIGN=piv` and `PASSKMP_PKCS11` set to SoftHSM's library.
+Never let it load `libykcs11`, which is its default, as the developer's YubiKey may be plugged in. Never run `ykman`.
+`packaging/android-certificate` has the SHA-256 of the certificate that the developer of this project signs with, and
+the script refuses every other key, so also a throwaway one. Move that file away for such a run, and put it back
+afterwards.
 
 It looks for the token with `scripts/list-tokens.py`, before the build and right before the PIN. That must never log in.
 SoftHSM knows its slots from the start, but ykcs11 has none before `C_GetSlotList`, so what works with one may not with
@@ -88,8 +94,8 @@ it's `python3 -m unittest discover -s scripts/test`. Those test a copy of the fi
 one first.
 
 - Hardware tests carry `@Tag("hardware")` and `assumeTrue(System.getenv("PASSKMP_HW_TEST") == "1")`.
-  `scripts/setup-hw-test-card.sh` turns a spare YubiKey into the test card (it erases that card's OpenPGP keys); the
-  owner runs it, never an agent.
+  `scripts/setup-hw-test-card.sh` turns a spare YubiKey into the test card (it erases that card's OpenPGP keys); a
+  person runs it, never an agent.
 - gpg-dependent tests carry `@Tag("gpg")` and assume `gpg` is on `PATH`.
 - Tests that run the git command line carry `@Tag("git")` and assume `git` is on `PATH`. They run it with a cleared
   environment, and a home directory and config in a temp directory, never the developer's own.
@@ -98,7 +104,7 @@ one first.
   `desktopApp` need `UI_SESSION_TIMEOUT=240`. `DesktopEndToEndTest` is the whole app, from setup to quitting.
 - In those, `xdotool` types only ASCII reliably. After closing a window, wait until it is gone before asking for it again.
 - What needs a real YubiKey, or a person, is in `docs/manual-test-desktop.md`, `docs/manual-test-android.md` and
-  `docs/android-signing-key.md`. The owner does it, never an agent. When a text of a screen changes, look for it there.
+  `docs/android-signing-key.md`. A person does it, never an agent. When a text of a screen changes, look for it there.
 - Never use a real key or store in tests, fixtures or docs. Use test keys with
   `uid "pass-kmp test <test@example.invalid>"` and example entry names (`personal/example.com`).
 
@@ -112,8 +118,8 @@ one first.
   changing a screen.
 - `scripts/android-session.sh <command…>` runs anything else with such a phone. In it, `android-selftest.sh` uses that
   phone, which saves starting it anew. **Agents use only this phone, and only `androidTestApp` on it.** Never a real
-  phone, the owner's virtual one, or `adb kill-server`. Always `adb -s "$ANDROID_SERIAL"`. Never open Chrome or another
-  app that asks to accept terms.
+  phone, the developer's virtual one, or `adb kill-server`. Always `adb -s "$ANDROID_SERIAL"`. Never open Chrome or
+  another app that asks to accept terms.
 - To add a self-test, write a function of `TestPhone`, and name it in the list in `SelfTests.kt`. Each starts as after
   the app was installed, in a process of its own. It finds things by the texts that the user sees. One that ends the
   app needs `isOutside`, and finds nothing of the app in its memory. So does one about the app in the background, as

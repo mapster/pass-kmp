@@ -107,8 +107,7 @@ internal interface CarbonCalls {
  * until the process ends. **It has never run on macOS.**
  *
  * There is no reference for this on Apple's site any more, so it is from the headers in the macOS 11.3 SDK:
- * `CarbonEvents.h`, `CarbonEventsCore.h` and `Events.h` in Carbon's `HIToolbox`, and `dispatch/queue.h`. They can be
- * read at https://github.com/phracker/MacOSX-SDKs/tree/master/MacOSX11.3.sdk.
+ * `CarbonEvents.h`, `CarbonEventsCore.h` and `Events.h` in Carbon's `HIToolbox`, and `dispatch/queue.h`.
  */
 internal class Carbon : CarbonCalls {
     // By text and not as a Path, since Java wants a file for that. macOS 11 and later have these without a file.
