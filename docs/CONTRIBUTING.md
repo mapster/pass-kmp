@@ -2,7 +2,7 @@
 
 This says how to build, run and test the project, where things are, and how to propose a change.
 [AGENTS.md](../AGENTS.md) has the rules for the code, which count for people too. [design.md](./design.md) says how the
-app works, and why.
+app works, and why. How to use it is in [the guide](./guide.md).
 
 ## What you need
 
@@ -21,7 +21,8 @@ sudo apt install git curl python3 libgl1 libfontconfig1 fonts-noto-core
   already. In a container, run `export LANG=C.UTF-8`.
 
 **To run the desktop app**, also `sudo apt install pcscd libxi6 libxrender1 libxtst6`. A desktop has the last three
-already. `pcscd` is what the app reaches a YubiKey through.
+already. `pcscd` is what the app reaches a YubiKey through. **To install it** with `scripts/install-local.sh`, also
+`binutils`.
 
 **For the tests that open windows**, also these. The tests run on a display of their own that nobody sees, whatever your
 desktop is.
@@ -150,7 +151,9 @@ These build the packages, each in the directory that you give:
 
 ## Propose a change
 
-- **Open an issue first for anything large**, so that you don't work on something that won't be taken.
+- **Open an issue first for anything large**, so that you don't work on something that won't be taken. The
+  [wanted features](./wanted-features.md) are a good place to begin.
+- **A security hole is reported in private**, as [SECURITY.md](./SECURITY.md#report-a-hole) says.
 - A change comes with its tests, and the tests that were there pass.
 - It is under the same licence as the project, the [Apache License 2.0](../LICENSE).
 - **Never put anything real in it**: no names of your entries, no address of your store, no key, serial number or

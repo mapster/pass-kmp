@@ -1,0 +1,38 @@
+name: A problem
+description: Something doesn't work as it should
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Everybody can read this.** Leave out passwords, the names of your entries, and the address of your store.
+        Look for them in pictures and logs too.
+
+        If it is about security, don't report it here, but
+        [in private](https://github.com/mapster/pass-kmp/security/advisories/new).
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: As the settings of the app show it, under "About".
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: For example Ubuntu 26.04 with Sway, or Android 17 and the model of the phone.
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: What you did, step by step, and what the app said.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: false

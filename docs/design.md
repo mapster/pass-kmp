@@ -2,7 +2,8 @@
 
 This is for whoever wants to change the app, or to know whether to trust it with their passwords. It says what the app
 does, why it does it that way, and which class to look at. The comments there have the details. How to build and test it
-is in [CONTRIBUTING.md](./CONTRIBUTING.md).
+is in [CONTRIBUTING.md](./CONTRIBUTING.md). What users should know is in [the guide](./guide.md) and in
+[SECURITY.md](./SECURITY.md).
 
 The app opens the store of [pass](https://www.passwordstore.org/), whose key is on a YubiKey. Each entry is a file that
 is encrypted to that key, and the store is a git repository that several devices share. The app does the encryption, the
@@ -316,7 +317,8 @@ is a git server over SSH. What only a real YubiKey can show is in the manual tes
   wants the PIN hashed (KDF).
 - Trust is in a key, not in one of its addresses. Somebody whose key you trust can put your friend's address in their
   own key, and be taken for that friend in `.gpg-id`. With fingerprints there, that can't happen.
-- The app can't take back the trust in a key. The manual test for the desktop says how to do that by hand, in D8.
+- The app can't take back the trust in a key. [The guide](./guide.md#take-back-the-trust-in-a-key) says how to do
+  that by hand.
 - On Android, a YubiKey that stays in the USB port isn't locked when the PIN is forgotten while the app isn't in front.
 - An NFC card in the case of the phone hides a YubiKey in its USB port.
 
