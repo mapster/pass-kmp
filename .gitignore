@@ -14,3 +14,5 @@ xcuserdata
 *.pfx
 signing.key
 keystore.properties
+# What Python makes of the scripts.
+__pycache__/

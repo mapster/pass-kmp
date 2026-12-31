@@ -9,7 +9,7 @@ dependencies@android:
   - $libs.yubikit.android
 
 test-dependencies:
-  - //cardsim
+  - //test/cardsim
   - $libs.kotlinx.coroutines.core
 
 settings:

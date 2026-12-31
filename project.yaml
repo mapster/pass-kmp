@@ -1,15 +1,15 @@
 modules:
   - androidApp
-  - androidTestApp
   - app
   - card
-  - cardsim
   - core
   - crypto
   - desktopApp
   - git
-  - gitsim
   - phone
-  - phoneServer
   - quick
+  - test/androidTestApp
+  - test/cardsim
+  - test/gitsim
+  - test/phoneServer
   - ui

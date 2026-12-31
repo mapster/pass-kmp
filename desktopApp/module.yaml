@@ -13,8 +13,8 @@ dependencies:
   - $libs.dbus.java.unixsocket
 
 test-dependencies:
-  - //cardsim
-  - //gitsim
+  - //test/cardsim
+  - //test/gitsim
   - $libs.bouncycastle.pgp # what a test key is
 
 # For `card`. Running the app needs no arguments for it, as the module is there for everything on the class path.

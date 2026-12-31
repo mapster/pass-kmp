@@ -3,7 +3,7 @@ product: android/app
 
 dependencies:
   - //phone
-  - //cardsim
+  - //test/cardsim
   - //git # for another clone, of what was pushed
   - $libs.yubikit.android # with slf4j, which a self-test asks where it logs
   - $libs.bouncycastle.pgp # what a test key is

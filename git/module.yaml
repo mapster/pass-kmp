@@ -10,12 +10,12 @@ dependencies:
 
 test-dependencies:
   - //card
-  - //cardsim
+  - //test/cardsim
   - $libs.bouncycastle.pgp
 
 # It is JVM only, so it can't be a dependency of the Android tests.
 test-dependencies@jvm:
-  - //gitsim
+  - //test/gitsim
 
 settings:
   android:

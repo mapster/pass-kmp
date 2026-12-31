@@ -21,8 +21,8 @@ dependencies@jvm:
   - $compose.desktop.currentOs
 
 test-dependencies@jvm:
-  - //cardsim
-  - //gitsim
+  - //test/cardsim
+  - //test/gitsim
   - $compose.uiTest
   - $libs.bouncycastle.pgp # what a test key is
 

@@ -142,13 +142,14 @@ The project is built with the [Kotlin Toolchain](https://kotlin-toolchain.org/la
 - [/desktopApp](./desktopApp) contains the desktop (JVM) application.
 - [/quick](./quick) contains the `passkmp` command for Linux, which opens the desktop app's windows without a delay.
 - [/androidApp](./androidApp) contains the Android application, and [/phone](./phone) what it does.
-- [/androidTestApp](./androidTestApp) is the same with a simulated YubiKey, and with the tests that run on a phone.
-  [/phoneServer](./phoneServer) is the git server for it.
 - [/ui](./ui) holds the Compose UI that the applications share. [src](./ui/src) is for common code; a sibling
   `src@<platform>` folder (for example `src@android`) holds code compiled only for the platform named in the folder.
 - [/app](./app) holds what the applications do, without any UI.
 - [/core](./core), [/crypto](./crypto), [/card](./card) and [/git](./git) hold the store, OpenPGP, smartcards, and
-  history and sync. [/cardsim](./cardsim) and [/gitsim](./gitsim) stand in for a card and a git server in tests.
+  history and sync.
+- [/test](./test) has what is only for tests. [/test/cardsim](./test/cardsim) and [/test/gitsim](./test/gitsim) stand in
+  for a card and a git server. [/test/androidTestApp](./test/androidTestApp) is the Android application with a simulated
+  YubiKey, and with the tests that run on a phone. [/test/phoneServer](./test/phoneServer) is the git server for it.
 
 The `kotlin` (macOS/Linux) and `kotlin.bat` (Windows) scripts in the project root are self-bootstrapping wrappers for
 the Kotlin Toolchain: they download the pinned toolchain version on first use, so no separate installation is required.

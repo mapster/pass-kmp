@@ -4,8 +4,8 @@ product: jvm/app
 
 dependencies:
   - //crypto
-  - //gitsim
-  - //cardsim
+  - //test/gitsim
+  - //test/cardsim
   - $libs.bouncycastle.pgp # what a test key is
 
 settings:

@@ -2,9 +2,9 @@
 """Checks that androidApp is what androidTestApp tests, and that it lets nobody else in.
 
 The toolchain doesn't merge the manifest or resources of a library, so both apps have their own copies. They may only
-differ in what is listed below. Nothing may be exported but the launcher activity and the autofill service. And
-androidApp must never get `cardsim` or `gitsim`, the simulated card and git server. Both must ask Android about the
-browsers that `Browsers.kt` trusts, or they couldn't be told from others. Both have the version in packaging/version.
+differ in what is listed below. Nothing may be exported but the launcher activity and the autofill service. Both must
+ask Android about the browsers that `Browsers.kt` trusts, or they couldn't be told from others. Both have the version in
+packaging/version. And no module may depend on one in `test`, such as the simulated card, except for its own tests.
 
 With --apk, it also looks into a release build of androidApp, where the libraries have added theirs. That needs --aapt2.
 """
@@ -20,7 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 TOOLS = "{http://schemas.android.com/tools}"
-APPS = ("androidApp", "androidTestApp")
+APPS = {"androidApp": ROOT / "androidApp", "androidTestApp": ROOT / "test/androidTestApp"}
 
 LAUNCHER = "no.rosbach.pass.phone.MainActivity"
 AUTOFILL_PERMISSION = "android.permission.BIND_AUTOFILL_SERVICE"
@@ -42,7 +42,10 @@ MAY_DIFFER = {ANDROID + "name", ANDROID + "label"}
 MAY_BE_ADDED = {ANDROID + "usesCleartextTraffic", ANDROID + "networkSecurityConfig"}
 
 COMPONENTS = ("activity", "activity-alias", "service", "receiver", "provider")
-TEST_ONLY_MODULES = ("cardsim", "gitsim")
+
+# Where the modules are that are only for tests, and those of them whose classes would be found in an app.
+TEST_DIRECTORY = "test/"
+SIMULATORS = ("cardsim", "gitsim")
 
 # In the resources of `phone`, which both apps get. Without its end, sites of different people would pass for one.
 SUFFIX_LIST = "no/rosbach/pass/phone/public_suffix_list.dat"
@@ -84,7 +87,7 @@ def check_component(app, element):
 def check_manifests():
     roots = {}
     for app in APPS:
-        root = roots[app] = ElementTree.parse(ROOT / app / "src/AndroidManifest.xml").getroot()
+        root = roots[app] = ElementTree.parse(APPS[app] / "src/AndroidManifest.xml").getroot()
         application = root.find("application")
         for element in application:
             if element.tag in COMPONENTS:
@@ -126,7 +129,7 @@ def check_browsers():
     if not trusted:
         problems.append("There are no browsers in Browsers.kt, so this can't read it")
     for app in APPS:
-        root = ElementTree.parse(ROOT / app / "src/AndroidManifest.xml").getroot()
+        root = ElementTree.parse(APPS[app] / "src/AndroidManifest.xml").getroot()
         asked = {name_of(package) for package in root.findall("queries/package")}
         for name in sorted(asked ^ trusted):
             problems.append(f"{app}: {name} must be both in <queries> and in Browsers.kt")
@@ -135,7 +138,7 @@ def check_browsers():
 def check_files():
     """The resources and the rules for R8 must be the same, but for the name of the app."""
     def files(app):
-        directory = ROOT / app
+        directory = APPS[app]
         paths = [*directory.glob("res/**/*"), *directory.glob("assets/**/*"), directory / "proguard-rules.pro"]
         return {path.relative_to(directory): path.read_bytes() for path in paths if path.is_file()}
 
@@ -151,23 +154,20 @@ def check_files():
 
 
 def check_dependencies():
-    """That no module which androidApp is made of names one that is only for tests, but for its own tests."""
-    seen, left = set(), ["androidApp"]
-    while left:
-        module = left.pop()
-        if module in seen:
+    """That no module names one that is only for tests, but for its own tests."""
+    modules = re.findall(r"^\s+- ([\w/]+)", (ROOT / "project.yaml").read_text(), re.MULTILINE)
+    if "androidApp" not in modules:
+        problems.append("androidApp isn't in project.yaml, so this can't read it")
+    for module in modules:
+        if module.startswith(TEST_DIRECTORY):
             continue
-        seen.add(module)
         section = ""
         for line in (ROOT / module / "module.yaml").read_text().splitlines():
             if match := re.match(r"([\w@-]+):", line):
                 section = match[1]
             elif match := re.match(r"\s+- //([\w/]+)", line):
-                if section.split("@")[0] != "dependencies":
-                    continue
-                left.append(match[1])
-                if match[1] in TEST_ONLY_MODULES:
-                    problems.append(f"androidApp must not depend on {match[1]}, which {module} does")
+                if section.startswith("dependencies") and match[1].startswith(TEST_DIRECTORY):
+                    problems.append(f"{module} must not depend on {match[1]}, which is only for tests")
 
 
 def check_versions():
@@ -178,9 +178,9 @@ def check_versions():
         problems.append(f"packaging/version: {version} has no versionCode, as that has two digits for each part")
     wanted = {"versionName": version, "versionCode": str(major * 10000 + minor * 100 + patch)}
     for app in APPS:
-        found = dict(re.findall(r"^    (version\w+): (\S+)", (ROOT / app / "module.yaml").read_text(), re.MULTILINE))
+        found = dict(re.findall(r"^    (version\w+): (\S+)", (APPS[app] / "module.yaml").read_text(), re.MULTILINE))
         if found != wanted:
-            problems.append(f"{app}/module.yaml: it must have {wanted} for packaging/version, and has {found}")
+            problems.append(f"{app}: its module.yaml must have {wanted} for packaging/version, and has {found}")
 
 
 def classes_in(dex):
@@ -243,7 +243,7 @@ def check_apk(apk, aapt2):
         problems.append(f"{apk.name}: it doesn't have the Public Suffix List as it is in phone/resources")
     if not any(b"Lno/rosbach/pass/phone/PhoneApp;" in dex for dex in code):
         problems.append(f"{apk.name}: it doesn't have the names of the classes, so this can't read it")
-    for module in TEST_ONLY_MODULES:
+    for module in SIMULATORS:
         if any(f"Lno/rosbach/pass/{module}/".encode() in dex for dex in code):
             problems.append(f"{apk.name}: it has classes of {module}")
     # yubikit logs whole commands, with the PIN, for whoever listens.

@@ -10,12 +10,12 @@ dependencies:
   - $kotlin.serialization.json
 
 test-dependencies:
-  - //cardsim
+  - //test/cardsim
   - $libs.kotlinx.coroutines.test
 
 # It is JVM only, so it can't be a dependency of the Android tests.
 test-dependencies@jvm:
-  - //gitsim
+  - //test/gitsim
 
 settings:
   android:

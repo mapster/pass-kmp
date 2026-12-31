@@ -1,6 +1,6 @@
 product: android/app
 
-# Never `cardsim` or `gitsim`, see scripts/check-manifests.py.
+# Never `test/cardsim` or `test/gitsim`, see scripts/check-manifests.py.
 dependencies:
   - //phone
 

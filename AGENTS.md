@@ -60,23 +60,25 @@ installed by it takes the option above from the environment, as
   Android.
 - `git`: git history and sync of a store with JGit and MINA SSHD, isolated from the user's git config. No Compose.
   JGit stays on 7.x, because JGit 8 needs Java 25 bytecode, which Android can't use.
-- `cardsim`: a software OpenPGP card simulator. Only ever used as a `test-dependencies` entry, and by `androidTestApp`
-  and `phoneServer`.
-- `gitsim`: a git server over SSH, in the test's process. JVM only, and only ever used as a `test-dependencies@jvm`
-  entry, and by `phoneServer`.
 - `app`: what the apps do, without how it looks. No Compose, AWT or `java.smartcardio`.
 - `ui`: Compose UI shared by the apps. No `card` or AWT.
 - `phone`: what the Android app does, for both Android apps. Kotlin only: the toolchain doesn't merge the manifest or
   `res` of a library, so both apps declare what is here by its full name. Files in `phone/resources` do get into both.
-- `androidApp`, `desktopApp`: the application entry points. `androidApp` must never depend on `cardsim` or `gitsim`, not
-  through another module either.
-- `androidTestApp`: `phone` with a simulated card, and the self-tests. Its manifest, `res` and `proguard-rules.pro` are
-  those of `androidApp`: change them together. `scripts/check-manifests.py` fails otherwise, and says what may differ.
-- `phoneServer`: starts the git server of `gitsim` for the self-tests, with a store and a test key.
+- `androidApp`, `desktopApp`: the application entry points.
 - `quick`: the `passkmp` command, in Kotlin/Native for Linux. No dependencies. It finds the socket by the same rules as
   `DesktopPaths` and sends what `ipc/Commands.kt` reads, both in `desktopApp`: change them together.
 
-Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m quick -p linuxX64`.
+No module outside `test/` may depend on one in it, except for its own tests. `scripts/check-manifests.py` checks that.
+
+- `test/cardsim`: a software OpenPGP card simulator.
+- `test/gitsim`: a git server over SSH, in the test's process. JVM only, so it goes in `test-dependencies@jvm`.
+- `test/androidTestApp`: `phone` with a simulated card, and the self-tests. Its manifest, `res` and `proguard-rules.pro`
+  are those of `androidApp`: change them together. `scripts/check-manifests.py` fails otherwise, and says what may
+  differ.
+- `test/phoneServer`: starts the git server of `gitsim` for the self-tests, with a store and a test key.
+
+Default test run: `./kotlin test -p jvm`. For `quick`, it's `./kotlin test -m quick -p linuxX64`. For `scripts`,
+it's `python3 -m unittest discover -s scripts/test`.
 
 - Hardware tests carry `@Tag("hardware")` and `assumeTrue(System.getenv("PASSKMP_HW_TEST") == "1")`.
   `scripts/setup-hw-test-card.sh` turns a spare YubiKey into the test card (it erases that card's OpenPGP keys); the
