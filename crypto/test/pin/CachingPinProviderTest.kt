@@ -400,6 +400,32 @@ class CachingPinProviderTest {
         assertEquals(serials.size, delegate.accepted)
     }
 
+    @Test
+    fun `a new policy doesn't bring back a PIN whose time was over by the old one`() {
+        val next = listOf(PinCachePolicy.UntilCleared, PinCachePolicy.IdleTimeout(60.minutes), PinCachePolicy.Never)
+        for (policy in next) for (pass in listOf<() -> Unit>({ time += 15.minutes }, { clock.now += 15.minutes })) {
+            expired = 0
+            val p = provider(PinCachePolicy.IdleTimeout(15.minutes))
+            p.unlock()
+            pass()
+            p.policy = policy
+            assertEquals(1, expired, "$policy")
+            assertNull(p.cachedPinForTest)
+            assertFalse(p.isCached)
+        }
+    }
+
+    @Test
+    fun `a longer policy keeps a PIN whose time isn't over`() {
+        val p = provider(PinCachePolicy.IdleTimeout(15.minutes))
+        p.unlock()
+        time += 14.minutes
+        p.policy = PinCachePolicy.UntilCleared
+        time += 60.minutes
+        assertTrue(p.isCached)
+        assertEquals(0, expired)
+    }
+
     private fun <T> runSync(block: suspend () -> T): T {
         var result: Result<T>? = null
         block.startCoroutine(Continuation(EmptyCoroutineContext) { result = it })

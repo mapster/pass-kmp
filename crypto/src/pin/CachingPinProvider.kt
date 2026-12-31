@@ -11,8 +11,9 @@ import kotlin.time.TimeSource
  *
  * The cache holds its own copy of the PIN; every hit returns a fresh copy, and the cached copy is zeroed on
  * [clear], on [pinRejected], when [policy] becomes [PinCachePolicy.Never], and on expiry. Expiry is checked lazily:
- * an expired PIN stays in memory until the next [isCached], [requestPin] or [clear], so callers that want it gone
- * promptly should call [isCached] or [clear] on a schedule.
+ * an expired PIN stays in memory until the next [isCached], [requestPin] or [clear], or until [policy] is set, so
+ * callers that want it gone promptly should call [isCached] or [clear] on a schedule. A new [policy] is only for a PIN
+ * whose time isn't over by the old one, so a longer limit never brings back one that has expired.
  *
  * [PinCachePolicy.IdleTimeout] expires when either the monotonic [timeSource] or the wall-clock [clock] has advanced
  * by at least the idle duration since the last store or hit. The wall clock covers time the computer spent
@@ -57,7 +58,9 @@ class CachingPinProvider(
     var policy: PinCachePolicy = policy
         get() = synchronized(lock) { field }
         set(value) {
-            synchronized(lock) {
+            lockedReportingExpiry {
+                // By the old one, which held until now.
+                val _ = liveSlotLocked()
                 field = value
                 if (value == PinCachePolicy.Never) clearLocked()
             }
