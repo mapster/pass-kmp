@@ -25,6 +25,7 @@
 "BSD-3-Clause-Eclipse" = "BSD 3-Clause License (Eclipse)"
 "BSD-3-Clause-libjpeg-turbo" = "BSD 3-Clause License (libjpeg-turbo)"
 "BSD-3-Clause-Skia" = "BSD 3-Clause License (Skia)"
+"BSD-3-Clause-ThreeTenBP" = "BSD 3-Clause License (ThreeTenBP)"
 "BSD-3-Clause-WebP" = "BSD 3-Clause License (WebP)"
 "BSL-1.0" = "Boost Software License 1.0"
 "DNG-SDK" = "DNG SDK License Agreement"
@@ -33,11 +34,13 @@
 "GPL-2 with Classpath exception" = "GNU General Public License 2 with the Classpath exception"
 "GPL-3 with GCC exception" = "GNU General Public License 3 with the GCC Runtime Library Exception"
 "HarfBuzz" = "Old MIT License (HarfBuzz)"
+"ICU" = "Unicode License 3, with those of what ICU includes"
 "IJG" = "Independent JPEG Group License"
+"ISC" = "ISC License"
+"ISC-jBCrypt" = "ISC License (jBCrypt)"
 "libpng-2.0" = "PNG Reference Library License 2"
 "MIT" = "MIT License"
 "MPL-2.0" = "Mozilla Public License 2.0"
-"Unicode-3.0" = "Unicode License 3"
 "Zlib" = "zlib License"
 
 # --- What isn't a library ---
@@ -211,9 +214,9 @@ copyright = ["JetBrains s.r.o. and contributors"]
 licence = ["Apache-2.0"]
 source = "https://github.com/JetBrains/skiko"
 note = """\
-It contains code adapted from "The Android Open Source Project", under the Apache License 2.0. Its native libraries \
-contain Skia, and what Skia includes. The jar has no notices for those, so they were found by the names in \
-the libraries."""
+It contains code adapted from "The Android Open Source Project", under the Apache License 2.0: \
+https://android.googlesource.com/platform/frameworks/base. Its native libraries contain Skia, and what Skia includes. \
+The jar has no notices for those, so they were found by the names in the libraries."""
 
 # --- What is inside Skiko: the versions are those in the file DEPS of its Skia ---
 
@@ -284,19 +287,37 @@ copyright = [
     "2018,2021 Khaled Hosny",
     "2018,2019,2020 Adobe, Inc",
     "2013-2015 Alexei Podtelezhnikov",
+    "2012 Grigori Goronzy <greg@kinoho.net>",
+    "Microsoft Corporation",
 ]
-licence = ["HarfBuzz"]
-text_at = "java.desktop/harfbuzz.md, with the licences of Java"
+licence = ["HarfBuzz", "ISC", "MIT"]
 source = "https://github.com/harfbuzz/harfbuzz"
+note = """\
+What is by Grigori Goronzy is under the ISC License, and what is by Microsoft, for some scripts, is under the \
+MIT License."""
 
 [[component]]
 name = "ICU"
 apps = ["desktop"]
 inside = "Skiko"
-copyright = ["2016-2025 Unicode, Inc.", "1995-2016 International Business Machines Corporation and others"]
-licence = ["Unicode-3.0"]
-text_at = "java.base/icu.md, with the licences of Java"
+copyright = [
+    "2016-2025 Unicode, Inc.",
+    "1995-2016 International Business Machines Corporation and others",
+    "2006-2008 Google Inc.",
+    "1999 TaBE Project",
+    "1999 Pai-Hsiang Hsiao",
+    "1999 Computer Systems and Communication Lab, Institute of Information Science, Academia Sinica",
+    "1996 Chih-Hao Tsai @ Beckman Institute, University of Illinois",
+    "2000, 2001, 2002, 2003 Nara Institute of Science and Technology",
+    "2013 Brian Eugene Wilson, Robert Martin Campbell",
+    "2013 LeRoy Benjamin Sharon",
+    "2006-2011 the V8 project authors",
+]
+licence = ["ICU"]
 source = "https://chromium.googlesource.com/chromium/deps/icu"
+note = """\
+It includes word lists for Chinese, Japanese, Lao and Burmese, and double-conversion by Google. The text of its \
+licence also names files that are only there to build ICU, and aren't in the app."""
 
 [[component]]
 name = "libjpeg-turbo"
@@ -324,7 +345,6 @@ copyright = [
     "1995-1996 Guy Eric Schalnat, Group 42, Inc.",
 ]
 licence = ["libpng-2.0"]
-text_at = "java.desktop/libpng.md, with the licences of Java"
 source = "https://github.com/pnggroup/libpng"
 
 [[component]]
@@ -374,7 +394,6 @@ apps = ["desktop"]
 inside = "Skiko"
 copyright = ["1995-2023 Jean-loup Gailly and Mark Adler"]
 licence = ["Zlib"]
-text_at = "java.base/zlib.md, with the licences of Java"
 source = "https://zlib.net"
 
 # --- The other libraries ---
@@ -393,12 +412,36 @@ files = [
     "kotlinx-serialization-core-jvm-*.jar",
     "kotlinx-serialization-json-jvm-*.jar",
 ]
-copyright = ["JetBrains s.r.o. and contributors"]
+copyright = [
+    "JetBrains s.r.o. and contributors",
+    "2010-2024 JetBrains s.r.o and respective authors and developers",
+    "2016-2025 JetBrains s.r.o and contributors",
+    "2017-2019 JetBrains s.r.o and respective authors and developers",
+]
 licence = ["Apache-2.0"]
 source = "https://github.com/JetBrains/kotlin"
 note = """\
 With its libraries, such as kotlinx.coroutines, whose sources are at https://github.com/Kotlin, and the annotations at \
 https://github.com/JetBrains/java-annotations."""
+
+[[component]]
+name = "ThreeTenBP"
+apps = ["desktop", "android"]
+inside = "Kotlin"
+copyright = ["2007-present Stephen Colebourne & Michael Nascimento Santos"]
+licence = ["BSD-3-Clause-ThreeTenBP"]
+source = "https://github.com/ThreeTen/threetenbp"
+note = "Kotlin's `kotlin.time` is derived from it, and so is kotlinx-datetime, which only the desktop app has."
+
+[[component]]
+name = "Boost's special math functions"
+apps = ["desktop", "android"]
+inside = "Kotlin"
+copyright = ["2001 Eric Ford & Hubert Holin"]
+licence = ["BSL-1.0"]
+text_at = "https://www.boost.org/LICENSE_1_0.txt"
+source = "https://www.boost.org"
+note = "Some functions of Kotlin's `kotlin.math` are derived from them."
 
 [[component]]
 name = "Apache Commons Codec"
@@ -408,7 +451,9 @@ files = ["commons-codec-*.jar"]
 copyright = ["2002-2026 The Apache Software Foundation"]
 licence = ["Apache-2.0"]
 source = "https://github.com/apache/commons-codec"
-note = "This product includes software developed at The Apache Software Foundation (https://www.apache.org/)."
+note = """\
+This product includes software developed at The Apache Software Foundation (https://www.apache.org/). Some portions of \
+its PureJavaCrc32C are Copyright (c) 2004-2006 Intel Corporation, and licensed under the BSD license."""
 
 [[component]]
 name = "Apache MINA SSHD"
@@ -419,6 +464,14 @@ copyright = ["2008-2026 The Apache Software Foundation"]
 licence = ["Apache-2.0"]
 source = "https://github.com/apache/mina-sshd"
 note = "This product includes software developed at The Apache Software Foundation (http://www.apache.org/)."
+
+[[component]]
+name = "jBCrypt"
+apps = ["desktop", "android"]
+inside = "Apache MINA SSHD"
+copyright = ["2006 Damien Miller <djm@mindrot.org>"]
+licence = ["ISC-jBCrypt"]
+source = "https://github.com/kruton/jbcrypt"
 
 [[component]]
 name = "Bouncy Castle"

@@ -38,11 +38,22 @@ SHOWN = {
 }
 ALWAYS_THERE = ("name", "apps", "copyright", "licence", "source")
 
-# Where the Debian package has the libraries, and the texts that Debian has itself and wants named rather than repeated.
+# Where the Debian package has the libraries, and what it says of the texts that Debian has itself, and wants named
+# rather than repeated.
 JARS = "usr/lib/passkmp/lib/app/"
-DEBIAN_HAS = {"Apache-2.0": "/usr/share/common-licenses/Apache-2.0"}
+DEBIAN_HAS = {
+    "Apache-2.0": "The text of the Apache License 2.0 is in /usr/share/common-licenses/Apache-2.0.",
+    "GPL-2 with Classpath exception":
+        "The text of version 2 of the GNU General Public License is in /usr/share/common-licenses/GPL-2.",
+}
 
-LIBRARY = re.compile(r"([\w.\-]+):([\w.\-]+):([\w.\-+]+)(?: -> ([\w.\-+]+))?((?:, implicit)?(?: \([*c]\))*)\s*$")
+LIBRARY = re.compile(
+    r"([\w.\-]+):([\w.\-]+):([\w.\-+]+)(?: -> ([\w.\-+]+))?"
+    r"((?:, implicit(?: \(because [^()]*\))?)?(?: \([*c]\))*)\s*$"
+)
+# What any library looks like, however its version is written, and what is drawn before it.
+COORDINATES = re.compile(r"[\w.\-]+:[\w.\-]+")
+BRANCHES = " │├╰─"
 
 HEAD = """\
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
@@ -69,6 +80,13 @@ def libraries(tree):
         if match and "(c)" not in match[5]:
             found[f"{match[1]}:{match[2]}"] = match[4] or match[3]
     return found
+
+
+def unread(tree):
+    """The lines of the tree that name a library, but not in a way that `libraries` can read."""
+    return [
+        line.strip(BRANCHES) for line in tree.splitlines() if COORDINATES.search(line) and not LIBRARY.search(line)
+    ]
 
 
 def read_trees(root):
@@ -119,7 +137,12 @@ def problems_of_source(root, trees):
     ]
     if missing:
         return missing
-    return [*library_problems(components, found), *licence_problems(root, components, names)]
+    return [
+        *(f'{MODULES[app]} gets "{line}", which scripts/licences.py must learn to read: '
+          "./kotlin show dependencies prints something new" for app, tree in trees.items() for line in unread(tree)),
+        *library_problems(components, found),
+        *licence_problems(root, components, names),
+    ]
 
 
 def library_problems(components, found):
@@ -175,7 +198,8 @@ def note_of(component):
 
 
 def paragraphs(text):
-    """What is between empty lines, each on one line."""
+    """What is between empty lines, each on one line. Without the marks of comments, which the text of ICU has."""
+    text = re.sub(r"^[ \t]*#[ \t]*(/\*|\*/|\*(?=\s|$))?", "", text, flags=re.MULTILINE)
     return [" ".join(part.split()) for part in re.split(r"\n\s*\n", text.strip())]
 
 
@@ -231,17 +255,18 @@ def files_paragraph(component, components):
 
 def licence_paragraph(root, licence, name, components):
     """The paragraph with the text of a licence, or where that is."""
-    if licence in DEBIAN_HAS:
-        lines = wrapped(f"The text of the {name} is in {DEBIAN_HAS[licence]}.")
-    elif text_of(root, licence).is_file():
+    if licence not in DEBIAN_HAS and text_of(root, licence).is_file():
         text = text_of(root, licence).read_text().strip("\n")
         lines = [f" {line.rstrip()}" if line.strip() else " ." for line in text.split("\n")]
     else:
         places = [
             f"{component['name']}: {component['text_at']}." for component in components
-            if licence in component["licence"]
+            if licence in component["licence"] and "text_at" in component
         ]
-        lines = [f" {name}. Its text is at:", *(line for place in places for line in wrapped(place, "  * ", "    "))]
+        lines = wrapped(DEBIAN_HAS[licence]) if licence in DEBIAN_HAS else []
+        if places:
+            lines += [f" All of the {name} is at:"]
+            lines += [line for place in places for line in wrapped(place, "  * ", "    ")]
     return "\n".join([f"License: {licence}", *lines]) + "\n"
 
 

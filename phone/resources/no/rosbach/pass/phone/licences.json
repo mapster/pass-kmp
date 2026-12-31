@@ -15,7 +15,7 @@
     "2002-2026 The Apache Software Foundation"
    ],
    "source": "https://github.com/apache/commons-codec",
-   "note": "This product includes software developed at The Apache Software Foundation (https://www.apache.org/)."
+   "note": "This product includes software developed at The Apache Software Foundation (https://www.apache.org/). Some portions of its PureJavaCrc32C are Copyright (c) 2004-2006 Intel Corporation, and licensed under the BSD license."
   },
   {
    "name": "Apache MINA SSHD",
@@ -25,6 +25,15 @@
    ],
    "source": "https://github.com/apache/mina-sshd",
    "note": "This product includes software developed at The Apache Software Foundation (http://www.apache.org/)."
+  },
+  {
+   "name": "Boost's special math functions",
+   "licence": "Boost Software License 1.0",
+   "copyright": [
+    "2001 Eric Ford & Hubert Holin"
+   ],
+   "source": "https://www.boost.org",
+   "note": "Some functions of Kotlin's `kotlin.math` are derived from them. The text of its licence is at https://www.boost.org/LICENSE_1_0.txt."
   },
   {
    "name": "Bouncy Castle",
@@ -70,6 +79,14 @@
    "source": "https://github.com/lemire/javaewah"
   },
   {
+   "name": "jBCrypt",
+   "licence": "ISC License (jBCrypt)",
+   "copyright": [
+    "2006 Damien Miller <djm@mindrot.org>"
+   ],
+   "source": "https://github.com/kruton/jbcrypt"
+  },
+  {
    "name": "JGit",
    "licence": "BSD 3-Clause License (Eclipse)",
    "copyright": [
@@ -90,7 +107,10 @@
    "name": "Kotlin",
    "licence": "Apache License 2.0",
    "copyright": [
-    "JetBrains s.r.o. and contributors"
+    "JetBrains s.r.o. and contributors",
+    "2010-2024 JetBrains s.r.o and respective authors and developers",
+    "2016-2025 JetBrains s.r.o and contributors",
+    "2017-2019 JetBrains s.r.o and respective authors and developers"
    ],
    "source": "https://github.com/JetBrains/kotlin",
    "note": "With its libraries, such as kotlinx.coroutines, whose sources are at https://github.com/Kotlin, and the annotations at https://github.com/JetBrains/java-annotations."
@@ -128,6 +148,15 @@
     "2004-2022 QOS.ch Sarl (Switzerland)"
    ],
    "source": "https://github.com/qos-ch/slf4j"
+  },
+  {
+   "name": "ThreeTenBP",
+   "licence": "BSD 3-Clause License (ThreeTenBP)",
+   "copyright": [
+    "2007-present Stephen Colebourne & Michael Nascimento Santos"
+   ],
+   "source": "https://github.com/ThreeTen/threetenbp",
+   "note": "Kotlin's `kotlin.time` is derived from it, and so is kotlinx-datetime, which only the desktop app has."
   },
   {
    "name": "yubikit-android",
@@ -185,6 +214,25 @@
     "- Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.",
     "- Neither the name of the Eclipse Foundation, Inc. nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.",
     "THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE."
+   ]
+  },
+  {
+   "name": "BSD 3-Clause License (ThreeTenBP)",
+   "paragraphs": [
+    "Copyright (c) 2007-present, Stephen Colebourne & Michael Nascimento Santos.",
+    "All rights reserved.",
+    "Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:",
+    "* Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.",
+    "* Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.",
+    "* Neither the name of JSR-310 nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.",
+    "THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE."
+   ]
+  },
+  {
+   "name": "ISC License (jBCrypt)",
+   "paragraphs": [
+    "Permission to use, copy, modify, and distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.",
+    "THE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE."
    ]
   },
   {

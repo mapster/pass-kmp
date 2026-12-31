@@ -49,6 +49,8 @@ Module desktopApp
 │    ├─── core:jvm:org.jetbrains.kotlin:kotlin-stdlib:2.5.0, implicit
 │    ├─── org.jetbrains.kotlin:kotlin-stdlib:2.2.20 -> 2.5.0 (*)
 │    ├─── org.slf4j:slf4j-api:2.0.18 (*)
+│    ├─── core:jvm:org.jetbrains.compose.runtime:runtime:1.13.0, implicit (because Compose is enabled)
+│    ├─── org.jetbrains.compose.ui:ui:1.12.0 -> 1.13.0, implicit (because Compose is enabled) (*)
 │    ├─── org.example:only-a-constraint:1.0 (c)
 │    ╰─── org.eclipse.jgit:org.eclipse.jgit:7.8.1.202611041320-r
 """
@@ -58,10 +60,14 @@ Module desktopApp
                 "org.jetbrains:annotations": "23.0.0",
                 "org.jetbrains.kotlin:kotlin-stdlib": "2.5.0",
                 "org.slf4j:slf4j-api": "2.0.18",
+                "org.jetbrains.compose.runtime:runtime": "1.13.0",
+                "org.jetbrains.compose.ui:ui": "1.13.0",
                 "org.eclipse.jgit:org.eclipse.jgit": "7.8.1.202611041320-r",
             },
             licences.libraries(tree),
         )
+        # Neither headings nor our own modules are lines that it can't read.
+        self.assertEqual([], licences.unread(tree))
 
     def test_the_project_is_right(self):
         self.assertEqual([], licences.problems(self.root, self.trees))
@@ -72,6 +78,28 @@ Module desktopApp
             "Add it there, with its licence.",
             desktop="├─── org.example:new:1.0\n",
         )
+
+    def test_a_library_that_is_there_because_of_a_setting(self):
+        self.assert_problem(
+            "desktopApp gets org.example:new 1.0, which nothing in packaging/licences/components.toml names. "
+            "Add it there, with its licence.",
+            desktop="├─── desktopApp:main:org.example:new:1.0, implicit (because Compose is enabled)\n",
+        )
+
+    def test_a_line_that_cant_be_read(self):
+        for line in (
+            "org.example:new:[1.0,2.0)",
+            "org.example:new:1.0 (something new)",
+            "org.example:new:1.0 -> [1.0,2.0)",
+            "org.example:new",
+            "core:jvm:org.example:new:1.0, implied",
+        ):
+            with self.subTest(line=line):
+                self.assert_problem(
+                    f'desktopApp gets "{line}", which scripts/licences.py must learn to read: '
+                    "./kotlin show dependencies prints something new",
+                    desktop=f"│    ├─── {line}\n",
+                )
 
     def test_a_library_of_the_other_app(self):
         self.assert_problem(
@@ -144,6 +172,10 @@ Module desktopApp
             ["First line, and the second.", "1. A point that goes on", "The end"], licences.paragraphs(text)
         )
 
+    def test_paragraphs_of_a_text_in_comments(self):
+        text = "Word list\n\n # A line\n #  and the next.\n #\n #  /*\n #   * In a comment,\n #       *   too.\n #   */"
+        self.assertEqual(["Word list", "A line and the next.", "In a comment, too."], licences.paragraphs(text))
+
     def test_the_apps_name_what_they_contain(self):
         made = {name: json.loads(text) for name, text in licences.outputs(self.root).items() if name.endswith(".json")}
         desktop = made["desktopApp/resources/no/rosbach/pass/licences.json"]
@@ -164,6 +196,8 @@ Module desktopApp
     def test_the_copyright_file_is_in_debians_format(self):
         text = licences.outputs(self.root)["packaging/copyright"]
         self.assertTrue(text.endswith("\n") and not text.endswith("\n\n"))
+        self.assertIn("/usr/share/common-licenses/Apache-2.0", text)
+        self.assertIn("/usr/share/common-licenses/GPL-2", text)
         used, explained = set(), set()
         for number, paragraph in enumerate(text.removesuffix("\n").split("\n\n")):
             [first, *others] = paragraph.split("\n")
