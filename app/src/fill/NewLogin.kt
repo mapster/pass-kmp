@@ -40,8 +40,9 @@ sealed interface NewLoginState {
      * is why it isn't saved. While it [isBusy], it is being saved, or the entry decrypted for that.
      *
      * [old] is which password the form gets as the old one, when the user can choose, see [NewLogin.chooseOld].
-     * Otherwise it is null, and the form gets the one that the entry has now. From [NewLogin.update] until that is
-     * over, also while it asks a question, it is what that change uses, whatever is wiped meanwhile.
+     * Otherwise it is null, and the form gets the one that the entry has now. Once a change has begun, it is
+     * what that uses until it is over, whatever is wiped meanwhile, also while [SaveProblem.Expired] or
+     * [SaveProblem.OtherUser] asks. [SaveProblem.Unsure] asks before the change begins.
      */
     data class Open(
         val updates: EntryName?,
@@ -537,7 +538,10 @@ class NewLogin private constructor(
         }
     }
 
-    /** What the change that goes on or asks a question uses, and otherwise what the next [update] would. */
+    /**
+     * What the change uses that goes on, or asks [SaveProblem.Expired] or [SaveProblem.OtherUser]. Otherwise what the
+     * next one would, also for [SaveProblem.Unsure], which asks before it begins.
+     */
     private val old: OldPassword?
         get() = if (isBusy() || currentProblem().isAskedInChange()) oldOfChange
         else updates?.let { entry -> oldFrom.takeIf { isChange && replaced.has(target, entry) } }

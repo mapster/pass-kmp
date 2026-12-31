@@ -804,6 +804,19 @@ class NewLoginTest {
         assertEquals(now, saved().oldPassword?.concatToString())
     }
 
+    /**
+     * Waits until [state] was made anew from all that is so now. A sync waits for the key and is stopped, and
+     * [NewLogin.phase] shows both. When it shows the second, the state from the first is there.
+     */
+    private suspend fun untilStateIsNew() {
+        assertFalse(model.phase.value is QuickPhase.Tap)
+        val sync = clone.scope.launch { val _ = clone.sync.now() }
+        untilTap()
+        clone.card.stopWaiting()
+        sync.join()
+        clone.until { model.phase.value !is QuickPhase.Tap }
+    }
+
     /** Another change of [SHOP] soon after the first, up to a question. By then, the password from before is wiped. */
     private suspend fun askAfterItIsWiped() {
         val _ = changeShop()
@@ -813,12 +826,15 @@ class NewLoginTest {
         tap()
         assertIs<SaveProblem.OtherUser>(problem())
         kept.justReplaced.clear()
+        untilStateIsNew()
     }
 
     @Test
     fun `while a question is open, the sheet names the old password that the change uses`() = runBlocking {
         start()
         askAfterItIsWiped()
+        assertIs<SaveProblem.OtherUser>(open.problem)
+        assertEquals(OldPassword.BEFORE, open.old)
         whileStoreIsHeld {
             model.updateAnyway()
             assertTrue(open.isBusy)
@@ -845,6 +861,9 @@ class NewLoginTest {
             tap()
             assertIs<SaveProblem.OtherUser>(problem())
             kept.justReplaced.keep(SITE, clone.name(SHOP), "from before".toCharArray())
+            untilStateIsNew()
+            assertIs<SaveProblem.OtherUser>(open.problem)
+            assertNull(open.old)
             whileStoreIsHeld {
                 model.updateAnyway()
                 assertTrue(open.isBusy)
@@ -864,6 +883,9 @@ class NewLoginTest {
         tapAfterPin()
         assertIs<SaveProblem.Expired>(problem())
         kept.justReplaced.clear()
+        untilStateIsNew()
+        assertIs<SaveProblem.Expired>(open.problem)
+        assertEquals(OldPassword.BEFORE, open.old)
         whileStoreIsHeld {
             model.confirmExpired()
             assertTrue(open.isBusy)
