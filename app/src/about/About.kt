@@ -9,7 +9,7 @@ const val LICENCE = "Apache License 2.0"
 const val PROJECT_PAGE = "https://github.com/mapster/pass-kmp"
 
 /**
- * [licences] reads what this app contains from others. [javaLicences] has those of the Java in it, or is null on
- * a phone.
+ * [licences] reads what this app contains from others. [javaLicences] is the directory with those of the Java that it
+ * runs on. It is null on a phone, and where that Java has no such directory.
  */
 class About(val licences: suspend () -> Licences, val javaLicences: Path? = null)

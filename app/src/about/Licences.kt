@@ -19,8 +19,8 @@ data class Licences(val components: List<LicensedComponent>, val texts: List<Lic
 }
 
 /**
- * Something by others. [copyright] has its lines without "Copyright" or "©". [licence] is the name of one of the
- * [texts][Licences.texts], or [note] says where its text is.
+ * Something by others. [copyright] has its lines without "Copyright" or "©". [licence] names one or more licences, with
+ * " and " between them. The text of each is in [texts][Licences.texts] by that name, or [note] says where it is.
  */
 @Serializable
 data class LicensedComponent(
