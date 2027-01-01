@@ -168,6 +168,8 @@ internal fun ComposeUiTest.assertReachable(): List<String> {
         check(whole.y >= 0 && whole.y + node.size.height <= screen.height, "is above or below the screen")
         // Rounded, and a field may be scrolled within.
         check(visible.width >= node.size.width - 1 && visible.height >= node.size.height - 1, "is partly hidden")
+        // What has no room left is as large to the finger as ever, but can't be seen or pressed.
+        check(node.size.width >= 16 && node.size.height >= 16, "has no room")
         check(touched.width >= 47.5f && touched.height >= 47.5f, "is too small for a finger")
         for (text in node.layouts()) {
             val said = text.layoutInput.text.text

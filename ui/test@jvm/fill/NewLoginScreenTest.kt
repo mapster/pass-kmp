@@ -31,8 +31,6 @@ import no.rosbach.pass.ui.edit.EditFixture
 import no.rosbach.pass.ui.reveal
 import no.rosbach.pass.ui.runPhoneTest
 import org.junit.jupiter.api.Timeout
-import org.junit.jupiter.api.condition.DisabledOnOs
-import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.test.Test
@@ -72,9 +70,10 @@ class NewLoginScreenTest {
     ) {
         fixture = EditFixture(directory.resolve("${fixtures++}"), recipients, tap)
         try {
+            // Before the quick search begins, which otherwise may write back what was there.
+            runBlocking { fixture.settings.update { it.copy(activeProfile = "personal") }.throwIfError() }
             fixture.start(SHOP to "hunter2-example\nlogin: alice\nnote\n", OTHER to "pw\n")
             tap.remove()
-            runBlocking { fixture.settings.update { it.copy(activeProfile = "personal") }.throwIfError() }
             if (isAgain) changeOnce(target)
             val login = typed?.let { TypedLogin(target, "bob", it.toCharArray()) }
             model = runBlocking { NewLogin.begin(fixture.filling, target, "Shop", isChange, login) }
@@ -348,10 +347,6 @@ class NewLoginScreenTest {
         }
 
     @Test
-    @DisabledOnOs(
-        OS.WINDOWS,
-        disabledReason = "Fill now often takes too long there, and nobody knows why. Only phones have this screen",
-    )
     fun `everything can be reached, on each phone`() {
         for (phone in phones) {
             test(phone(), target = SITE) {

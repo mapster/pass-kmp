@@ -135,7 +135,10 @@ fun NewLoginScreen(
                 }
             }
             is NewLoginState.Sending -> Window {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     Title(title)
                     PinSubject(state.entry.path.forDisplay())
                     PlainText(

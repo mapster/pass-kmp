@@ -340,7 +340,8 @@ class StoreHealthTest {
         health.repair(listOf(clone.name(OLD)))
         val second = awaitShown(OLD)
         clone.scope.coroutineContext.job.cancelAndJoin()
-        assertWiped(second)
+        // What wipes it then may still be at it.
+        clone.until { second.password.all { it == '\u0000' } }
         assertEquals(RepairPhase.Closed, state.repair?.phase)
     }
 
