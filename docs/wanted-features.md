@@ -1,10 +1,17 @@
 # Wanted features
 
-What the app can't do yet, and what would be good to have. It is in no order, and without promises. "Tried by nobody"
-means that it may work already.
+What the app can't do yet, and what would be good to have. "Next" is what comes first, and the rest is in no order. None
+of it is a promise. "Tried by nobody" means that it may work already.
 
 If you want one of these, or miss something, [open an issue](https://github.com/mapster/pass-kmp/issues). If you want to
 make one, also begin with an issue, as [CONTRIBUTING.md](./CONTRIBUTING.md#propose-a-change) says.
+
+## Next
+
+- Setting up the app with an ordinary store of `pass`. The app takes the public keys from `.gpg-identities/` in the
+  store, which `pass` doesn't make. So today you [put them there](../README.md#the-first-start) yourself, or the setup
+  can't be finished. It should let you import them from files. The main window already does that, for a key that is
+  missing later.
 
 ## Keys and smartcards
 
