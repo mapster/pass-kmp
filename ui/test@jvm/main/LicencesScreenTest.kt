@@ -73,9 +73,10 @@ class LicencesScreenTest {
 
     @Test
     fun `with Java, it says where its licences are`() {
-        val sentence = "The licences of Java are in /opt/example/legal."
+        val legal = Path.of("/opt/example/legal")
+        val sentence = "The licences of Java are in $legal."
         runComposeUiTest {
-            show(About({ EXAMPLE_LICENCES }, Path.of("/opt/example/legal")))
+            show(About({ EXAMPLE_LICENCES }, legal))
             onNodeWithText(sentence).performScrollTo().assertIsDisplayed()
         }
         runComposeUiTest {

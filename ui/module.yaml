@@ -33,3 +33,9 @@ settings:
       packageName: no.rosbach.pass.ui.resources
       # Generate public accessors so other modules (and previews) can use Res.*
       exposedAccessors: true
+
+settings@jvm:
+  jvm:
+    test:
+      # As the app has it on Windows, where git's own files are read-only: scripts/package-windows.ps1 says why.
+      freeJvmArgs: [-Djdk.io.File.allowDeleteReadOnlyFiles=true]

@@ -54,6 +54,7 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.DosFileAttributeView
 import java.nio.file.attribute.FileAttribute
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
@@ -527,6 +528,12 @@ class GitStoreRepository private constructor(
         @OptIn(ExperimentalPathApi::class)
         private fun deleteQuietly(directory: Path) {
             try {
+                // Git makes its objects read-only, and Windows then keeps them.
+                for (path in Files.walk(directory).use { it.toList() }) {
+                    if ("posix" in path.fileSystem.supportedFileAttributeViews()) break
+                    Files.getFileAttributeView(path, DosFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+                        ?.setReadOnly(false)
+                }
                 directory.deleteRecursively()
             } catch (_: IOException) {
                 // The reason the clone failed says more.

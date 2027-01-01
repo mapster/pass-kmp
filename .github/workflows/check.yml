@@ -36,6 +36,7 @@ jobs:
           name: reports-linux
           path: build/reports
           if-no-files-found: ignore
+          retention-days: 7
 
   android-and-scripts:
     runs-on: ubuntu-26.04
@@ -73,6 +74,7 @@ jobs:
           name: reports-macos
           path: build/reports
           if-no-files-found: ignore
+          retention-days: 7
 
   windows:
     runs-on: windows-2025
@@ -94,3 +96,4 @@ jobs:
           name: reports-windows
           path: build/reports
           if-no-files-found: ignore
+          retention-days: 7

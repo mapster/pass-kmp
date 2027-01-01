@@ -57,6 +57,8 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -167,6 +169,7 @@ class StoreSessionTest {
     }
 
     @Test
+    @DisabledOnOs(OS.MAC, OS.WINDOWS, disabledReason = "Names that differ only in case are one file there")
     fun `an entry can be listed and read`() = runBlocking {
         clone(*files(testKey, entries = listOf(NAME, "Work/a/b", "top", "work/c")))
 
@@ -182,6 +185,7 @@ class StoreSessionTest {
     }
 
     @Test
+    @DisabledOnOs(OS.MAC, OS.WINDOWS, disabledReason = "Names that differ only in case are one file there")
     fun `profiles are sorted by their own names`() = runBlocking {
         // As whole paths, `work-old/a` comes before `work/a`.
         write(*files(testKey, entries = listOf("work/a", "work-old/a", "Work/a", "a/b")))

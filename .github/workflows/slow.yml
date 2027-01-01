@@ -34,6 +34,7 @@ jobs:
           name: reports-windows-of-the-app
           path: build/reports
           if-no-files-found: ignore
+          retention-days: 7
 
   phone:
     runs-on: ubuntu-26.04

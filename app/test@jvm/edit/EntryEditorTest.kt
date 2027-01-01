@@ -24,6 +24,8 @@ import no.rosbach.pass.core.generator.PasswordGenerator
 import no.rosbach.pass.core.throwIfError
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
@@ -442,6 +444,7 @@ class EntryEditorTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows can't have such a name")
     fun `an old name that can't be typed can be changed when it is saved as new`() = runBlocking {
         start(" /mail" to CONTENT, SHOP to CONTENT)
         edit(" /mail")

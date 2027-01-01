@@ -12,10 +12,12 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
+import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readBytes
+import kotlin.io.path.relativeTo
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 import kotlin.io.path.ExperimentalPathApi
@@ -60,7 +62,7 @@ class PasswordStoreTest {
         file("personal/example.com.gpg")
         file("work/mail.example/alice.gpg")
         file("root-entry.gpg")
-        file("personal/example.com:8080.gpg")
+        if (!isWindows()) file("personal/example.com:8080.gpg")
         file(".git/x.gpg")
         file(".passkmp/tags.json")
         file(".gpg-identities/k.asc")
@@ -72,10 +74,8 @@ class PasswordStoreTest {
 
         val names = store.list().throwIfError().names.map { it.path }
 
-        assertEquals(
-            listOf("personal/example.com", "personal/example.com:8080", "root-entry", "work/mail.example/alice"),
-            names,
-        )
+        val withPort = "personal/example.com:8080".takeUnless { isWindows() }
+        assertEquals(listOfNotNull("personal/example.com", withPort, "root-entry", "work/mail.example/alice"), names)
     }
 
     @Test
@@ -165,7 +165,7 @@ class PasswordStoreTest {
     /** Notes each directory that is synced, relative to the root, with the names in it at the time. */
     private val syncingStore = PasswordStore(root) { directory ->
         val names = directory.toFile().list().orEmpty().filterNot { ".tmp-" in it }.sorted()
-        synced += "${root.relativize(directory)}: ${names.joinToString()}"
+        synced += "${directory.relativeTo(root).invariantSeparatorsPathString}: ${names.joinToString()}"
     }
 
     private fun assertSynced(vararg expected: String) {
@@ -207,7 +207,8 @@ class PasswordStoreTest {
 
     @Test
     fun `unicode and space names round-trip through write, list and read`() {
-        val names = listOf(name("personal/ærøy.no"), name("personal/my bank #2"), name("personal/example.com:8080"))
+        val withPort = "personal/example.com:8080".takeUnless { isWindows() }
+        val names = listOfNotNull("personal/ærøy.no", "personal/my bank #2", withPort).map(::name)
         names.forEachIndexed { i, n -> store.write(n, Ciphertext(byteArrayOf(i.toByte(), 42))).throwIfError() }
 
         assertEquals(names.sorted(), store.list().throwIfError().names)

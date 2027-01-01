@@ -35,6 +35,8 @@ import org.eclipse.jgit.treewalk.TreeWalk
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -148,6 +150,9 @@ class IntegratorTest {
             }
         }
     }
+
+    /** Whether the system that this runs on takes names that differ only in case for the same. */
+    private val ignoresCase get() = repository.isWorkTreeCaseInsensitive
 
     private fun integrate(caseInsensitive: Boolean = false, tip: ObjectId = remote) =
         Integrator(repository, identity, caseInsensitive).integrate(tip)
@@ -523,6 +528,7 @@ class IntegratorTest {
         val expected = UnrepresentableNames(listOf("Example.com.gpg", "example.com.gpg"))
         assertEquals(expected.err(), unchanged { integrate(caseInsensitive = true) })
 
+        if (ignoresCase) return
         assertDone(1, integrate(caseInsensitive = false))
         assertStore("Example.com.gpg" to "1", "a.gpg" to "a", "example.com.gpg" to "2")
     }
@@ -565,6 +571,7 @@ class IntegratorTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows can't have such a name")
     fun `a name this system can't store`() {
         start(file("a.gpg", "a"))
         remote("aux.gpg" to "1", "personal/what?.gpg" to "2", "b.gpg" to "b")
@@ -593,7 +600,7 @@ class IntegratorTest {
     private fun interrupt(vararg changes: Pair<String, String?>, everything: Boolean = false): ObjectId {
         val before = head
         val old = disk()
-        assertIs<Integration.Done>(integrate().throwIfError())
+        assertIs<Integration.Done>(integrate(ignoresCase).throwIfError())
         val tip = head
         if (everything) {
             moveHead(before)
@@ -744,16 +751,18 @@ class IntegratorTest {
 
         reopen()
 
-        val expected = arrayOf(
+        // Where JGit deletes a file before it writes the new one, it can't be told who deleted it. So it comes back.
+        val deleted = listOfNotNull(("deleted.gpg" to "2").takeIf { ignoresCase })
+        val expected = (deleted + listOf(
             "edited.gpg" to "mine", "gone.gpg" to "mine", "new.gpg" to "mine", "other.gpg" to "mine",
             "pulled.gpg" to "2", "untracked.gpg" to "mine",
-        )
+        )).toTypedArray()
         assertEquals(tip, head)
         assertEquals(mapOf(*expected), disk().toSortedMap())
         val status = git.status().call()
         assertEquals(setOf("edited.gpg", "new.gpg", "other.gpg"), status.modified)
         assertEquals(setOf("gone.gpg", "untracked.gpg"), status.untracked)
-        assertEquals(setOf("deleted.gpg"), status.missing)
+        assertEquals(setOf("deleted.gpg") - deleted.map { it.first }, status.missing)
 
         local(message = "Save uncommitted changes.")
         assertEquals(listOf(tip), parse(head).parents.map { it.id })
@@ -999,7 +1008,8 @@ class IntegratorTest {
     }
 
     private fun deleteObject(id: ObjectId) =
-        target.resolve(".git/objects/${id.name.take(2)}/${id.name.drop(2)}").deleteExisting()
+        // Not by its path, as it is read-only, and Windows wouldn't.
+        assertTrue(target.resolve(".git/objects/${id.name.take(2)}/${id.name.drop(2)}").toFile().delete())
 
     @Test
     fun `a missing commit is GitIoFailure`() {

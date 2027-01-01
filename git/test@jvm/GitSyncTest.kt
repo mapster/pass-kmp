@@ -43,6 +43,8 @@ import org.eclipse.jgit.transport.PreReceiveHook
 import org.eclipse.jgit.transport.ReceiveCommand
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -492,6 +494,7 @@ class GitSyncTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows has other permissions")
     fun `the pre-push hook is not run`() = runBlocking<Unit> {
         val marker = directory.resolve("hook-was-run")
         val hook = first.target.resolve(".git/hooks").createDirectories().resolve("pre-push")
@@ -529,6 +532,7 @@ class GitSyncTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows can't have such a name")
     fun `an entry anywhere in the directory of a submodule is refused, whatever its name is`() = runBlocking {
         val submodules = listOf("a\u0007b", "x/team")
             .map { RemoteFile(it, "any".encodeToByteArray(), FileMode.GITLINK) }

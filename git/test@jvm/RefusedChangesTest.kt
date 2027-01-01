@@ -15,6 +15,7 @@ import org.eclipse.jgit.lib.FileMode
 import org.eclipse.jgit.lib.ObjectId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -229,7 +230,8 @@ class RefusedChangesTest {
             file(".gitattributes", "* text eol=crlf\n"),
             file(".gitignore", "*\n"),
             file(".gpg-id", "one\ntwo\n"),
-            file("personal/cafe\u0301.gpg", "entry\n"),
+            // On macOS, Java gives this name in another form than git has it.
+            file(if (OS.MAC.isCurrentOs) "personal/cafe.gpg" else "personal/cafe\u0301.gpg", "entry\n"),
             file("personal/empty.gpg", ""),
         )
         start(*odd.toTypedArray())

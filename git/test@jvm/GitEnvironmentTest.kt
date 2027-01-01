@@ -1,5 +1,6 @@
 package no.rosbach.pass.git
 
+import kotlin.test.assertTrue
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.errors.CorruptObjectException
 import org.eclipse.jgit.lib.ConfigConstants
@@ -50,7 +51,8 @@ class GitEnvironmentTest {
     fun restoreHome() {
         if (originalHome == null) System.clearProperty("user.home") else System.setProperty("user.home", originalHome)
         FS.DETECTED.setUserHome(originalJGitHome)
-        root.deleteRecursively()
+        // Not by its path, as git makes files read-only, and Windows wouldn't.
+        assertTrue(root.toFile().deleteRecursively())
     }
 
     @Test

@@ -80,6 +80,9 @@ try {
         '--main-jar', 'desktopApp-jvm.jar', '--main-class', 'no.rosbach.pass.MainKt',
         '--dest', "$work\msi", '--temp', "$work\temp",
         '--add-modules', $modules, '--java-options', '--enable-native-access=ALL-UNNAMED',
+        # Git's objects and packs are read-only. Since Java 25, File.delete() leaves such files on Windows, and JGit uses
+        # that to remove the packs that it has made one of. https://www.oracle.com/java/technologies/javase/25-relnotes.html
+        '--java-options', '-Djdk.io.File.allowDeleteReadOnlyFiles=true',
         # On Windows, --install-dir is relative, by "The jpackage Command" for JDK 25. For one user, that is to
         # %LOCALAPPDATA%: "Basic Packaging" in the Packaging Tool User's Guide for JDK 25 has the default there, and says
         # that this option names the directory. WixAppImageFragmentBuilder.java in JDK 25 puts the two together.

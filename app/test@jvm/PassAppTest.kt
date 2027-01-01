@@ -30,6 +30,8 @@ import org.eclipse.jgit.lib.Repository
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -115,6 +117,7 @@ class PassAppTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows has other permissions")
     fun `a store that can't be read makes it Broken`() = runBlocking<Unit> {
         assumeFalse(System.getProperty("user.name") == "root")
         setUp()

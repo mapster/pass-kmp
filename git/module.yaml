@@ -29,4 +29,5 @@ settings@jvm:
     freeCompilerArgs: [-Xadd-modules=java.smartcardio]
   jvm:
     test:
-      freeJvmArgs: [--add-modules=java.smartcardio]
+      # As the app has it on Windows, where git's own files are read-only: scripts/package-windows.ps1 says why.
+      freeJvmArgs: [--add-modules=java.smartcardio, -Djdk.io.File.allowDeleteReadOnlyFiles=true]

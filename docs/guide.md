@@ -512,6 +512,8 @@ both. This is what it should do:
   screen does that only when the display sleeps too**, or when you switch to another user. Otherwise, use **Forget
   PIN**.
 - **Start at login** is a switch in the settings. It doesn't notice when you turn that off in the system's own settings.
+- **Names with accents:** on macOS, an entry whose name has an accent as a character of its own, which some programs
+  write, can't be used. The app then says that files were changed outside of it. Rename the entry on another system.
 - **The files** are in `~/Library/Application Support/passkmp` on macOS, and in `%LOCALAPPDATA%\passkmp` on Windows.
 
 ## Known limits

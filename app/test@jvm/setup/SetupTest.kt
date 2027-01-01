@@ -67,6 +67,8 @@ import org.eclipse.jgit.api.Git
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.net.InetAddress
 import java.nio.file.Files
@@ -776,6 +778,7 @@ class SetupTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows has other permissions")
     fun `a marker that can't be removed doesn't stop setup, and goes at a later start`() = runBlocking {
         assumeFalse(System.getProperty("user.name") == "root")
         cloneStore(*files(testKey))

@@ -323,10 +323,11 @@ class MessagesTest {
 
     @Test
     fun `putting files back names them, and says where they go`() {
-        val question = FilesChangedOutside("/example/store", listOf("a", "b\u202E")).question(Path.of("/example/aside"))
+        val aside = Path.of("/example/aside")
+        val question = FilesChangedOutside("/example/store", listOf("a", "b\u202E")).question(aside)
         assertEquals(
             "Put these files back as the app left them? a, b\uFFFD. Those that were changed or added are moved to a new " +
-                "folder in /example/aside first, and those that were deleted come back.",
+                "folder in $aside first, and those that were deleted come back.",
             question,
         )
         assertContains(FilesChangedOutside("/", List(102) { "f$it" }).question(Path.of("/a")), "f99 and 2 more. Those")
