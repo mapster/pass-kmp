@@ -70,9 +70,10 @@ class NewLoginScreenTest {
     ) {
         fixture = EditFixture(directory.resolve("${fixtures++}"), recipients, tap)
         try {
+            // Before the quick search begins, which otherwise may write back what was there.
+            runBlocking { fixture.settings.update { it.copy(activeProfile = "personal") }.throwIfError() }
             fixture.start(SHOP to "hunter2-example\nlogin: alice\nnote\n", OTHER to "pw\n")
             tap.remove()
-            runBlocking { fixture.settings.update { it.copy(activeProfile = "personal") }.throwIfError() }
             if (isAgain) changeOnce(target)
             val login = typed?.let { TypedLogin(target, "bob", it.toCharArray()) }
             model = runBlocking { NewLogin.begin(fixture.filling, target, "Shop", isChange, login) }

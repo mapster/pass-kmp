@@ -340,8 +340,11 @@ is a git server over SSH. What only a real YubiKey can show is in the manual tes
 - `swaylock` alone tells nobody that it locks the screen, so the PIN stays. `loginctl lock-session` does tell.
 - **Clipboard managers under Sway keep passwords.** The app marks them as secret, but Sway doesn't pass that on.
 - The very first popup after a start can lose the first letters that are typed.
-- **Nothing for macOS and Windows has ever run**: not the app, the hotkeys, what happens with sleep, or the packages. On
-  Linux, it has been tried on Ubuntu with Sway, and on no other desktop.
+- **Nobody has used the app on macOS or Windows.** GitHub runs the JVM tests there, and sees that the packaged app
+  starts. The hotkeys, what happens with sleep, and a real YubiKey were never tried.
+- On macOS, Java gives a name with an accent as a character of its own in another form than git has it. So such an entry
+  counts as changed from outside. On Windows, JGit may leave an old pack until a later tidying, as it still has it open.
+- On Linux, it has been tried on Ubuntu with Sway, and on no other desktop.
 
 **Of Android**
 

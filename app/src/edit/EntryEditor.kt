@@ -74,6 +74,9 @@ class EntryEditor(
         var failedSaves = 0
         var phase: EditorPhase = EditorPhase.Editing
 
+        /** How many saves were begun. */
+        var saves = 0
+
         /** The version that a save may replace. */
         var replaces: EntryVersion? = opened?.version
 
@@ -394,6 +397,7 @@ class EntryEditor(
         val entry = current.toEntry()
         onSave(entry)
         current.phase = EditorPhase.Saving
+        val number = ++current.saves
         update()
         val job = scope.launch {
             val outcome = try {
@@ -427,8 +431,10 @@ class EntryEditor(
         val _ = job.invokeOnCompletion {
             entry.clear()
             synchronized(lock) {
+                // After a question, the next save may have begun before this one is over.
+                if (open !== current || current.saves != number) return@synchronized
+                if (current.phase != EditorPhase.Saving) return@synchronized
                 // Something that nobody expected. The user can try again.
-                if (open !== current || current.phase != EditorPhase.Saving) return@synchronized
                 current.phase = EditorPhase.Editing
                 current.failedSaves++
                 update()

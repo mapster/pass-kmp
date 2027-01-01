@@ -59,6 +59,7 @@ import no.rosbach.pass.cardsim.TestKey
 import no.rosbach.pass.core.search.profile
 import no.rosbach.pass.crypto.pin.Pin
 import no.rosbach.pass.ui.AppTheme
+import no.rosbach.pass.ui.COMMAND
 import no.rosbach.pass.ui.Device
 import no.rosbach.pass.ui.LocalDevice
 import no.rosbach.pass.ui.components.typed
@@ -66,6 +67,8 @@ import no.rosbach.pass.ui.main.MainScreen
 import no.rosbach.pass.ui.semantics
 import no.rosbach.pass.ui.typeText
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.awt.datatransfer.StringSelection
 import java.nio.file.Path
@@ -159,7 +162,7 @@ class EditScreenTest {
         waitForIdle()
     }
 
-    private fun ComposeUiTest.ctrl(key: Key) = press(key, with = Key.CtrlLeft)
+    private fun ComposeUiTest.ctrl(key: Key) = press(key, with = COMMAND)
 
     private fun ComposeUiTest.assertShows(text: String) = onNodeWithText(text, substring = true).assertIsDisplayed()
     private fun ComposeUiTest.assertGone(text: String) = onNodeWithText(text, substring = true).assertDoesNotExist()
@@ -1004,6 +1007,7 @@ class EditScreenTest {
     // Renaming and deleting.
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows can't have such a name")
     fun `an entry is renamed, with a warning that doesn't keep it from that`() {
         runComposeUiTest {
             show()

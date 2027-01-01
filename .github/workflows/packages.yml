@@ -1,0 +1,125 @@
+# Builds all that a release has, sees that the desktop apps start, and keeps the files for a day. Nothing is signed or
+# published. Nothing comes from a cache, which another run could have written.
+name: Packages
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  # On the older of the two systems that the packages are for, as they don't work with an older C library than here.
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The package and the archive
+        run: |
+          scripts/own-image.sh "$RUNNER_TEMP/image"
+          PASSKMP_IMAGE="$RUNNER_TEMP/image" scripts/package-deb.sh "$RUNNER_TEMP/out"
+          PASSKMP_IMAGE="$RUNNER_TEMP/image" scripts/package-archive.sh "$RUNNER_TEMP/out"
+      - name: They install and start
+        run: scripts/try-linux-packages.sh "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The disk image
+        run: scripts/package-macos.sh "$RUNNER_TEMP/out"
+      - name: The app in it starts
+        run: |
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/mounted" "$RUNNER_TEMP"/out/*.dmg
+          ls -la "$RUNNER_TEMP/mounted"
+          cp -R "$RUNNER_TEMP"/mounted/*.app "$RUNNER_TEMP/"
+          hdiutil detach "$RUNNER_TEMP/mounted"
+          python3 scripts/try-app.py "$RUNNER_TEMP"/*.app/Contents/MacOS/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - name: Line endings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The installer
+        run: .\scripts\package-windows.ps1 "$env:RUNNER_TEMP\out"
+      # A program with windows has no output there, so an error in its log isn't seen. That it stays and answers is.
+      - name: It installs, and the app starts
+        run: |
+          $msi = (Get-Item "$env:RUNNER_TEMP\out\*.msi").FullName
+          $log = "$env:RUNNER_TEMP\msi.log"
+          $installer = Start-Process msiexec -ArgumentList '/i', $msi, '/qn', '/l*v', $log -Wait -PassThru
+          if ($installer.ExitCode -ne 0) {
+              Get-Content $log -Tail 60
+              throw "msiexec ended with $($installer.ExitCode)"
+          }
+          python scripts\try-app.py "$env:LOCALAPPDATA\passkmp-app\passkmp.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'The app does not start' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  android:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The app, which isn't signed
+        run: PASSKMP_SIGN=none scripts/build-apk.sh "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  # Whoever passes on the packages must offer this too, under the GPL.
+  java-source:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The source of the Java in the packages
+        run: scripts/java.py source "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: java-source
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

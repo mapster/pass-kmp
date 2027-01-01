@@ -26,6 +26,8 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -227,6 +229,7 @@ class LocalKeysTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows doesn't move a directory with an open file")
     fun `a key that is saved as trusted is no error when the store can't be read afterwards`() = runBlocking {
         start()
         val _ = session.importKey(file(alice), SPEC).throwIfError()
@@ -248,6 +251,7 @@ class LocalKeysTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows doesn't move a directory with an open file")
     fun `nothing is trusted when the store can't be read first, or the settings can't be saved`() = runBlocking {
         start()
         val _ = session.importKey(file(alice), SPEC).throwIfError()
@@ -265,6 +269,7 @@ class LocalKeysTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows doesn't move a directory with an open file")
     fun `a key that is kept is no error when the store can't be read afterwards`() = runBlocking {
         start()
         hideStore()

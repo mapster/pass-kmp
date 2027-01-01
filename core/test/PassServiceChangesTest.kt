@@ -32,6 +32,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 
 /** What [PassService] refuses to change. What it does to a real clone is in `EntryChangesTest`, in `git`. */
 class PassServiceChangesTest {
@@ -287,6 +289,7 @@ class PassServiceChangesTest {
     }
 
     @Test
+    @DisabledOnOs(OS.MAC, OS.WINDOWS, disabledReason = "Names that differ only in case are one file there")
     fun `an entry can have the name of a folder, and be in one that is there twice`() = runBlocking {
         for (path in listOf("personal/a", "Personal/b")) givenEntry(path)
 

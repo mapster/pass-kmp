@@ -64,7 +64,7 @@ Comment:
  scripts/licences.py makes this file from packaging/licences/components.toml. Don't change it by hand.
  .
  The paths are those of the installed files. The last paragraph that matches a file is the one that counts, so the one
- for the whole directory is first. scripts/package-deb.sh refuses to make a package with a jar that isn't named here.
+ for the whole directory is first. scripts/build-image.sh refuses a jar that isn't named here.
  .
  The sources of the libraries are also on Maven Central and in Google's Maven repository, under the names and versions
  of the jars.
@@ -176,6 +176,13 @@ def library_problems(components, found):
         for file in component.get("files", []) if "desktop" in component["apps"] else []:
             if "/" not in file and not any(fnmatchcase(jar, file) for jar in jars):
                 yield f'"{name}" names {file}, which is no library of {MODULES["desktop"]}'
+        for library, looked_into in component.get("looked_into", {}).items():
+            versions = sorted({versions[library] for versions in found.values() if library in versions})
+            if not versions:
+                yield f'"{name}" has looked_into for {library}, which no app gets'
+            elif versions != [looked_into]:
+                yield (f"What is inside {library} was looked into for {looked_into}, and the apps get "
+                       f'{" and ".join(versions)}. Look again, and change looked_into of "{name}".')
 
 
 def licence_problems(root, components, names):
@@ -318,6 +325,10 @@ def main():
     parser.add_argument("--write", action="store_true", help="first make the files that are made from components.toml")
     options = parser.parse_args()
     trees = read_trees(ROOT)
+    if problems_of_source(ROOT, trees):
+        # When the toolchain couldn't download what a library needs, it leaves that out, and doesn't say so.
+        print("Something is wrong, so this asks ./kotlin once more", file=sys.stderr)
+        trees = read_trees(ROOT)
     if options.write and not problems_of_source(ROOT, trees):
         for name, text in outputs(ROOT).items():
             (ROOT / name).parent.mkdir(parents=True, exist_ok=True)

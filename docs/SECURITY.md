@@ -84,6 +84,30 @@ sends nothing to its author or anybody else, and doesn't look for new versions.
 
 This is about the app. Building it downloads the build tool, Java and the libraries.
 
+## Check a download
+
+Each release has a list of the SHA-256 of its files, `SHA256SUMS`, and a signature of that list, `SHA256SUMS.sig`. The
+key is on a YubiKey of the developer, and also signs the Android app. Take the public key from this repository, and not
+from the release:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/mapster/pass-kmp/main/packaging/release-key.pem &&
+openssl dgst -sha256 -verify release-key.pem -signature SHA256SUMS.sig SHA256SUMS &&
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+**It must say `Verified OK`.** Otherwise it stops there, and the files aren't ours. Then it says `OK` after each file
+that you have. The SHA-256 of the certificate, which `apksigner verify --print-certs` prints for the APK, is
+
+```text
+2e821a7d88d41e97b09ca9aa94bb1a8d8adf526cae016d08663956a5adacb0ac
+```
+
+**What it says** is that the developer released this file, and that GitHub built it from the source in this repository.
+The developer's computer checks that before it signs. **What it doesn't say** is that somebody has looked into the file.
+Whoever controls GitHub, its machines, or a library that the app is built with, could change what is signed. An old
+release stays signed for ever, also when a hole was found in it, so look which version you take.
+
 ## Report a hole
 
 **In private, at <https://github.com/mapster/pass-kmp/security/advisories/new>**, and not as an issue, which everybody

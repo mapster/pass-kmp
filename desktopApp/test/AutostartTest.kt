@@ -3,6 +3,8 @@ package no.rosbach.pass
 import no.rosbach.pass.core.Outcome
 import no.rosbach.pass.core.errors.AppFileUnusable
 import no.rosbach.pass.core.throwIfError
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -46,7 +48,8 @@ class AutostartTest {
 
     @Test
     fun `on, off and on again, for each system`() {
-        for (os in Os.entries) {
+        // On Windows, a path has backslashes, which the files of the other systems can't have.
+        for (os in if (OS.WINDOWS.isCurrentOs) listOf(Os.WINDOWS) else Os.entries) {
             val autostart = autostart(os, "/opt/passkmp/bin/passkmp-app")
             assertEquals(false, autostart.isOn(), "$os")
             repeat(2) {
@@ -60,7 +63,7 @@ class AutostartTest {
             }
         }
         assertFalse(desktopFile.exists() || plist.exists())
-        assertEquals(emptyList(), desktopFile.parent.listDirectoryEntries())
+        if (!OS.WINDOWS.isCurrentOs) assertEquals(emptyList(), desktopFile.parent.listDirectoryEntries())
         assertNull(registry.value)
     }
 
@@ -71,6 +74,10 @@ class AutostartTest {
     }
 
     @Test
+    @DisabledOnOs(
+        OS.WINDOWS,
+        disabledReason = "Its paths have backslashes, which the files of the other systems can't have",
+    )
     fun `each file is as its system wants it`() {
         autostart(Os.LINUX, "/opt/passkmp").set(true).throwIfError()
         assertEquals(
@@ -114,6 +121,10 @@ class AutostartTest {
     }
 
     @Test
+    @DisabledOnOs(
+        OS.WINDOWS,
+        disabledReason = "Its paths have backslashes, which the files of the other systems can't have",
+    )
     fun `a launcher with spaces, quotes and percent signs is quoted right, where it can be`() {
         val linux = autostart(Os.LINUX, "/opt/my app; (new) & ~ #1 *?|<> ø")
         linux.set(true).throwIfError()
@@ -147,6 +158,10 @@ class AutostartTest {
     }
 
     @Test
+    @DisabledOnOs(
+        OS.WINDOWS,
+        disabledReason = "Its paths have backslashes, which the files of the other systems can't have",
+    )
     fun `a launcher that can't be written down is refused`() {
         for (sign in listOf("=", "%", "\\", "\"", "'", "$", "`")) {
             val linux = autostart(Os.LINUX, "/opt/a${sign}b")
@@ -187,6 +202,10 @@ class AutostartTest {
     }
 
     @Test
+    @DisabledOnOs(
+        OS.WINDOWS,
+        disabledReason = "Its paths have backslashes, which the files of the other systems can't have",
+    )
     fun `a link is left alone, even to a file that the app made`() {
         val autostart = autostart(Os.LINUX, "/opt/passkmp")
         autostart.set(true).throwIfError()
@@ -202,6 +221,10 @@ class AutostartTest {
     }
 
     @Test
+    @DisabledOnOs(
+        OS.WINDOWS,
+        disabledReason = "Its paths have backslashes, which the files of the other systems can't have",
+    )
     fun `it is off when it starts another launcher, and turning it on again fixes that`() {
         for (os in Os.entries) {
             autostart(os, "/old/passkmp").set(true).throwIfError()
@@ -217,6 +240,10 @@ class AutostartTest {
     }
 
     @Test
+    @DisabledOnOs(
+        OS.WINDOWS,
+        disabledReason = "Its paths have backslashes, which the files of the other systems can't have",
+    )
     fun `it is off when the desktop has disabled the file, and turning it on enables it`() {
         val autostart = autostart(Os.LINUX, "/opt/passkmp")
         for (line in listOf("Hidden=true", "X-GNOME-Autostart-enabled = false")) {
@@ -295,6 +322,10 @@ class AutostartTest {
     }
 
     @Test
+    @DisabledOnOs(
+        OS.WINDOWS,
+        disabledReason = "Its paths have backslashes, which the files of the other systems can't have",
+    )
     fun `without a usable XDG_CONFIG_HOME, the file is in the config of the home directory`() {
         for (value in listOf("", "relative")) {
             val autostart = assertNotNull(create(Os.LINUX, "/opt/passkmp", "XDG_CONFIG_HOME" to value))

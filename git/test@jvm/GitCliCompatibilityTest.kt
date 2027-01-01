@@ -19,6 +19,8 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.nio.file.Files
@@ -249,6 +251,7 @@ class GitCliCompatibilityTest {
         }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "JGit still has an old pack open, which Windows then doesn't delete")
     fun `the advice after a commit from outside works for a sync too`() = runBlocking<Unit> {
         theirs.save(B, "b\n")
         theirs.save(CRLF, "theirs\r\n")

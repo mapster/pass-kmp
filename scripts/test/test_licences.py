@@ -1,3 +1,4 @@
+import io
 import json
 import re
 import sys
@@ -5,6 +6,7 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from project_copy import ROOT, copy_project
 
@@ -69,6 +71,17 @@ Module desktopApp
         # Neither headings nor our own modules are lines that it can't read.
         self.assertEqual([], licences.unread(tree))
 
+    def test_it_asks_again_when_something_is_wrong(self):
+        # As the toolchain leaves out what it couldn't download, and says nothing of it.
+        half = {app: "".join(tree.splitlines(True)[:12]) for app, tree in self.trees.items()}
+        for answers, status in (([self.trees], 0), ([half, self.trees], 0), ([half, half], 1)):
+            with mock.patch.object(licences, "read_trees", side_effect=answers) as asked, \
+                    mock.patch.object(sys, "argv", ["licences.py"]), mock.patch("sys.stderr", io.StringIO()):
+                with self.assertRaises(SystemExit) as end:
+                    licences.main()
+            self.assertEqual(status, end.exception.code)
+            self.assertEqual(len(answers), asked.call_count)
+
     def test_the_project_is_right(self):
         self.assertEqual([], licences.problems(self.root, self.trees))
 
@@ -106,6 +119,16 @@ Module desktopApp
             'desktopApp gets com.yubico.yubikit:core 3.4.0, but "yubikit-android" is only said to be in android',
             desktop="├─── com.yubico.yubikit:core:3.4.0\n",
         )
+
+    def test_a_library_whose_inside_was_not_looked_into(self):
+        self.replace('"org.apache.sshd:sshd-core" = "2.21.0"', '"org.apache.sshd:sshd-core" = "2.20.0"')
+        self.assert_problem(
+            "What is inside org.apache.sshd:sshd-core was looked into for 2.20.0, and the apps get 2.21.0. "
+            'Look again, and change looked_into of "Apache MINA SSHD".')
+
+    def test_what_was_looked_into_is_gone(self):
+        self.replace('"org.apache.sshd:sshd-core" = "2.21.0"', '"org.apache.sshd:sshd-gone" = "2.21.0"')
+        self.assert_problem('"Apache MINA SSHD" has looked_into for org.apache.sshd:sshd-gone, which no app gets')
 
     def test_a_library_that_is_gone(self):
         self.replace('"org.eclipse.jgit:org.eclipse.jgit"', '"org.eclipse.jgit:org.eclipse.jgit", "org.example:old"')

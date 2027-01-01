@@ -254,7 +254,7 @@ class AppScreenTest {
             await { onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
             onNode(hasSetTextAction()).performTextReplacement(url)
             click("Clone")
-            await { step is SetupStep.HostKey }
+            await { onAllNodesWithText("Trust").fetchSemanticsNodes().isNotEmpty() }
             click("Trust")
 
             // First the PIN, and then the key, which stays away for now.

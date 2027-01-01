@@ -1,0 +1,35 @@
+# The tests that open windows, which take too long for every change.
+name: Slow tests
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-of-the-app:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Packages
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y libgl1 libfontconfig1 fonts-noto-core pcscd libxi6 libxrender1 libxtst6 \
+              sway xwayland dbus xdotool grim wl-clipboard xclip foot waybar mako-notifier
+      # Before the time of the session begins.
+      - name: Build
+        run: ./kotlin build -p jvm
+      - name: Tests with windows
+        run: |
+          UI_SESSION_TIMEOUT=1200 scripts/ui-session.sh ./kotlin test -p jvm -m desktopApp --include-tag sway
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: reports-windows-of-the-app
+          path: build/reports
+          if-no-files-found: ignore
+          retention-days: 7

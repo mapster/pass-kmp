@@ -497,14 +497,14 @@ your entries, and the address of your store.**
 
 ## macOS and Windows
 
-**Nothing of this has ever run.** The code is there, and nobody has tried it on either system. If you do, use a YubiKey
-and a store that you can do without, and tell how it went. The [manual test](./manual-test-desktop.md) has parts for
-both. This is what it should do:
+**Nobody has used the app on either.** GitHub runs the tests there, builds the packages, and sees that the app starts,
+and that is all. If you try it, use a YubiKey and a store that you can do without, and tell how it went. The [manual
+test](./manual-test-desktop.md) has parts for both. This is what it should do:
 
 - **Installing:** `scripts/install-local.sh` installs the app on macOS, without the `passkmp` command.
   `scripts/package-macos.sh <directory>` builds a disk image. On Windows,
-  `powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 <directory>` builds an installer, and needs a
-  JDK 25 and the WiX Toolset. Neither package is signed, so both systems warn about them.
+  `powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 <directory>` builds an installer, and needs
+  Python 3.11.4 or later and the WiX Toolset. Neither package is signed, so both systems warn about them.
 - **A hotkey** opens the popup from any program: ⌥⌘P on macOS, and Ctrl+Alt+P on Windows. The settings can change it or
   turn it off, and say so when the system refuses it. On macOS, the app may take a hotkey from another program without
   notice. There, it is also a place on a US keyboard, so with another layout it can be another letter.
@@ -512,6 +512,8 @@ both. This is what it should do:
   screen does that only when the display sleeps too**, or when you switch to another user. Otherwise, use **Forget
   PIN**.
 - **Start at login** is a switch in the settings. It doesn't notice when you turn that off in the system's own settings.
+- **Names with accents:** on macOS, an entry whose name has an accent as a character of its own, which some programs
+  write, can't be used. The app then says that files were changed outside of it. Rename the entry on another system.
 - **The files** are in `~/Library/Application Support/passkmp` on macOS, and in `%LOCALAPPDATA%\passkmp` on Windows.
 
 ## Known limits

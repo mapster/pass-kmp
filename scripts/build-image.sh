@@ -11,6 +11,8 @@
 #   jdk           a link to the JDK that was used, for its other tools
 # If this fails, the directory is as it was. The version is what the app is marked with, and may be left out.
 #
+# It leaves out Skiko's libraries for other systems, and refuses a jar that packaging/licences doesn't name.
+#
 # It uses the JDK 25 in JAVA_HOME, or else the one that the Kotlin Toolchain has downloaded for the build.
 #
 # The part for macOS has never been tried.
@@ -104,13 +106,33 @@ mkdir -- "$work/unpacked" "$work/image"
 # The executable jar has the classes and resources of desktopApp twice: as they are, and in its own jar among the
 # libraries. Logback complains about its configuration then. So this takes the libraries, which are all of the app.
 (cd "$work/unpacked" && "$jdk/bin/jar" --extract --file "$jar" BOOT-INF/lib)
+jars="$work/unpacked/BOOT-INF/lib"
+
+# This runs on macOS too, whose bash is too old for mapfile.
+named="$(sed -n 's|^.*usr/lib/passkmp/lib/app/\([^ ]*\).*$|\1|p' "$root/packaging/copyright")"
+for file in "$jars"/*.jar; do
+    found=
+    while IFS= read -r pattern; do
+        # Without quotes, as it is a pattern.
+        if [[ -n "$pattern" && "${file##*/}" == $pattern ]]; then found=yes; fi
+    done <<< "$named"
+    [[ -n "$found" ]] || fail "Nothing in packaging/licences/components.toml names ${file##*/}. Add it there, with its
+licence, and run scripts/licences.py --write."
+done
+
+case "$os $(uname -m)" in
+    Linux*) system=linux-x64 ;;
+    "Darwin arm64") system=macos-arm64 ;;
+    *) system=macos-x64 ;;
+esac
+"$root/scripts/only-own-skiko.py" "$jars" "$system"
 
 # What jdeps finds for the app and its libraries, and what they only look up by name. Without java.rmi, there is no SSH.
 modules=java.base,java.desktop,java.smartcardio,java.naming,java.logging,java.management,java.xml,java.rmi
 modules+=,jdk.unsupported,jdk.crypto.ec,jdk.security.auth
 # package-windows.ps1 has the same modules and options: change them together.
 "$jdk/bin/jpackage" --type app-image --name passkmp-app ${version:+--app-version "$version"} \
-    --input "$work/unpacked/BOOT-INF/lib" --main-jar desktopApp-jvm.jar --main-class no.rosbach.pass.MainKt \
+    --input "$jars" --main-jar desktopApp-jvm.jar --main-class no.rosbach.pass.MainKt \
     --dest "$work/image" --temp "$work/temp" \
     --add-modules "$modules" --java-options --enable-native-access=ALL-UNNAMED
 

@@ -1,0 +1,114 @@
+# Makes the draft of a release, when somebody presses the button. It tests and builds everything anew, from one commit. It
+# has no key, and publishes nothing: the owner signs the draft with scripts/sign-release.sh, and then publishes it.
+name: Release
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  look:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.look.outputs.version }}
+      names: ${{ steps.look.outputs.names }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Whether this can be a release
+        id: look
+        run: |
+          version="$(cat packaging/version)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "packaging/version isn't like 1.2.3"; exit 1; }
+          if git ls-remote --exit-code origin "refs/tags/v$version"; then
+              echo "::error::$version is released already. Write the next version where AGENTS.md says."
+              exit 1
+          fi
+          status=0
+          scripts/java.py newest || status=$?
+          # With 2, nobody could be asked. That is no reason to wait with a release.
+          if [[ "$status" == 1 ]]; then
+              echo "::error::There is a newer Java. Take it into packaging/java first."
+              exit 1
+          fi
+          scripts/release.py notes > "$RUNNER_TEMP/notes.md"
+          {
+              echo "version=$version"
+              echo "names<<END"
+              scripts/release.py files
+              echo "END"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: ${{ runner.temp }}/notes.md
+          if-no-files-found: error
+          retention-days: 1
+
+  check:
+    needs: look
+    uses: ./.github/workflows/check.yml
+
+  slow:
+    needs: look
+    uses: ./.github/workflows/slow.yml
+
+  # As for the packages of the desktop app: that it starts, here with a store and a simulated YubiKey.
+  phone:
+    needs: look
+    uses: ./.github/workflows/phone.yml
+    with:
+      test: it sets up and shows an entry
+
+  packages:
+    needs: look
+    uses: ./.github/workflows/packages.yml
+
+  # The only job that may write. So it runs nothing of ours, no build and no library: it only collects, and says where the
+  # files come from. What it says is what sign-release.sh asks for, so the job must be in this very file.
+  draft:
+    needs: [look, check, slow, phone, packages]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+      - name: All files, and no others
+        env:
+          NAMES: ${{ needs.look.outputs.names }}
+        run: |
+          mkdir files
+          mv artifacts/{linux,macos,windows,android,java-source}/* files/
+          diff <(LC_ALL=C sort <<< "$NAMES") <(ls -A files | LC_ALL=C sort)
+      - name: No draft of it yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.look.outputs.version }}
+        run: |
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json url --jq .url; then
+              echo "::error::There is a draft of $VERSION already. Delete it on GitHub first."
+              exit 1
+          fi
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: files/*
+      - name: The draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.look.outputs.version }}
+        run: |
+          gh release create "v$VERSION" files/* --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+              --title "$VERSION" --notes-file artifacts/notes/notes.md

@@ -1,0 +1,110 @@
+# The tests of every change. Nothing here may write, and there are no secrets.
+name: Check
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Packages
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y libgl1 libfontconfig1 fonts-noto-core gpg gpg-agent
+      - name: Tests on the JVM
+        run: ./kotlin test -p jvm
+      - name: Tests of the passkmp command
+        run: ./kotlin test -m quick -p linuxX64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: reports-linux
+          path: build/reports
+          if-no-files-found: ignore
+          retention-days: 7
+
+  android-and-scripts:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The manifests and the licences
+        run: |
+          scripts/check-manifests.py
+          scripts/licences.py
+      - name: The release of the Android app
+        run: ./kotlin build -m androidApp -v release
+      - name: What is in it
+        run: |
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          scripts/check-manifests.py --aapt2 "$tools/aapt2" \
+              --apk build/tasks/_androidApp_buildAndroidRelease/gradle-project-release-unsigned.apk
+      # For sign-release.sh, with a throwaway key in software.
+      - name: A token in software
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y softhsm2 opensc
+      - name: Tests of the scripts
+        env:
+          PASSKMP_TEST_APK: ${{ github.workspace }}/build/tasks/_androidApp_buildAndroidRelease/gradle-project-release-unsigned.apk
+        run: |
+          set -o pipefail
+          python3 -m unittest discover -s scripts/test -v 2>&1 | tee "$RUNNER_TEMP/tests"
+          # Nothing is left out, for want of a tool.
+          ! grep -F '... skipped' "$RUNNER_TEMP/tests"
+
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tests on the JVM
+        run: ./kotlin test -p jvm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: reports-macos
+          path: build/reports
+          if-no-files-found: ignore
+          retention-days: 7
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      # The files are as on the other systems, so that the tests are about the code.
+      - name: Line endings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tests on the JVM
+        run: .\kotlin.bat test -p jvm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: reports-windows
+          path: build/reports
+          if-no-files-found: ignore
+          retention-days: 7

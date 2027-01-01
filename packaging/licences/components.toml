@@ -12,6 +12,9 @@
 #   text_at     where the text is, when there is no file with it
 #   source      where its source is
 #   note        what must be said about it, or explains it
+#   looked_into the version of a library that somebody has looked into for what it has inside from others, which are
+#               the components after it. Nothing else can see that, neither this check nor GitHub's. So for another
+#               version, look for what came or went, for its licence, and for known holes in it. Then change this.
 #
 # name, apps, copyright, licence and source are always there.
 #
@@ -209,6 +212,7 @@ source = "https://github.com/JetBrains/JetBrainsRuntimeApi"
 name = "Skiko"
 apps = ["desktop"]
 libraries = ["org.jetbrains.skiko:*"]
+looked_into = { "org.jetbrains.skiko:skiko-awt-runtime-all" = "0.156.1" }
 files = ["skiko-awt-0.*.jar", "skiko-awt-runtime-all-*.jar"]
 copyright = ["JetBrains s.r.o. and contributors"]
 licence = ["Apache-2.0"]
@@ -402,6 +406,7 @@ source = "https://zlib.net"
 name = "Kotlin"
 apps = ["desktop", "android"]
 libraries = ["org.jetbrains:annotations", "org.jetbrains.kotlin:*", "org.jetbrains.kotlinx:*"]
+looked_into = { "org.jetbrains.kotlin:kotlin-stdlib" = "2.5.0" }
 files = [
     "annotations-23.*.jar",
     "atomicfu-jvm-*.jar",
@@ -459,6 +464,7 @@ its PureJavaCrc32C are Copyright (c) 2004-2006 Intel Corporation, and licensed u
 name = "Apache MINA SSHD"
 apps = ["desktop", "android"]
 libraries = ["org.apache.sshd:sshd-common", "org.apache.sshd:sshd-core"]
+looked_into = { "org.apache.sshd:sshd-core" = "2.21.0" }
 files = ["sshd-common-*.jar", "sshd-core-*.jar"]
 copyright = ["2008-2026 The Apache Software Foundation"]
 licence = ["Apache-2.0"]

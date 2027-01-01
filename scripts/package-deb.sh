@@ -11,8 +11,11 @@
 #
 # scripts/licences.py must find nothing wrong with packaging/licences, which names what the package contains.
 #
-# Needs dpkg-deb, and Python 3.11 or later. With dpkg-shlibdeps, from dpkg-dev, it finds the libraries itself.
-# scripts/build-image.sh says which JDK it uses.
+# PASSKMP_IMAGE=<directory>   takes what scripts/own-image.sh has made there, in place of building it. It must be of
+#                             this version, and with the Java of packaging/java.
+#
+# Needs dpkg-deb, and Python 3.11.4 or later. With dpkg-shlibdeps, from dpkg-dev, it finds the libraries itself.
+# scripts/java.py gets the JDK that packaging/java names, whatever JAVA_HOME is.
 
 set -euo pipefail
 
@@ -43,7 +46,7 @@ trap 'exit 143' TERM
 
 mkdir -p -- "$root/build" "$output"
 work="$(mktemp -d "$root/build/package-deb.XXXXXXXXXX")"
-"$root/scripts/build-image.sh" "$work/image" "$version"
+"$root/scripts/own-image.sh" "$work/image"
 
 # --- The files ---
 
@@ -56,20 +59,6 @@ install -D -m 755 -- "$work/image/passkmp" "$package/usr/bin/passkmp"
 install -D -m 644 -t "$package/usr/share/applications" -- "$root/packaging/passkmp.desktop"
 install -D -m 644 -t "$package/usr/share/icons/hicolor/scalable/apps" -- "$root/packaging/passkmp.svg"
 install -D -m 644 -t "$package/usr/share/doc/passkmp" -- "$root/packaging/copyright"
-
-# --- Its licences ---
-
-mapfile -t named < <(grep -oE 'usr/lib/passkmp/lib/app/[^ ]+' "$package/usr/share/doc/passkmp/copyright")
-for jar in "$app"/lib/app/*.jar; do
-    file="${jar#"$package/"}"
-    found=
-    for pattern in "${named[@]}"; do
-        # Without quotes, as it is a pattern.
-        if [[ "$file" == $pattern ]]; then found=yes; fi
-    done
-    [[ -n "$found" ]] || fail "Nothing in packaging/licences/components.toml names $file. Add it there, with its
-licence, and run scripts/licences.py --write."
-done
 
 # --- What it needs ---
 

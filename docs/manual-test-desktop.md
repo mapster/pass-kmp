@@ -913,8 +913,8 @@ the last three boxes.
 
 ### D12. macOS
 
-**None of this has ever run on a Mac.** Do it with the test YubiKey and the test repository, and with `~/passkmp-test`
-on the Linux computer, from A1, A2 and D1. Do part C first.
+**Nobody has done this yet.** GitHub only sees that the app starts. Do it with the test YubiKey and the test repository,
+and with `~/passkmp-test` on the Linux computer, from A1, A2 and D1. Do part C first.
 
 - [ ] With another program in front, ⌥⌘P opens the popup, and it takes typing at once. Change the hotkey in the
   settings: only the new one works. Leave it empty: none does.
@@ -950,23 +950,23 @@ on the Linux computer, from A1, A2 and D1. Do part C first.
 
 ### D13. Windows
 
-**None of this has ever run on Windows**, so expect to find faults. Use the test YubiKey and the test repository, and
-`~/passkmp-test` on the Linux computer, as in D12. You need a JDK 25, with `JAVA_HOME` set to it, and the WiX Toolset.
+**Nobody has done this yet**, and GitHub only sees that the app starts, so expect to find faults. Use the test YubiKey
+and the test repository, and `~/passkmp-test` on the Linux computer, as in D12. You need Python 3.11.4 or later, and the
+WiX Toolset.
 
 - [ ] In PowerShell, from the root of this repository, build the installer and run it. It needs no administrator.
 
   ```powershell
   powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 "$HOME\passkmp-test\package"
-  Start-Process (Get-Item "$HOME\passkmp-test\package\passkmp-*.msi").FullName
+  Start-Process (Get-Item "$HOME\passkmp-test\package\passkmp-*-preview.msi").FullName
   ```
 
-  - *If the script fails at once:* note what PowerShell says. It has never even been read by one.
-- [ ] Find where it was installed. It should be `%LOCALAPPDATA%\Programs\passkmp`, and **not**
+- [ ] Find where it was installed. It should be `%LOCALAPPDATA%\passkmp-app`, and **not**
   `%LOCALAPPDATA%\passkmp`, where the app has its data. Start it with the test's settings:
 
   ```powershell
   $env:PASSKMP_HOME = "$HOME\passkmp-test\app"
-  & "$env:LOCALAPPDATA\Programs\passkmp\passkmp.exe"
+  & "$env:LOCALAPPDATA\passkmp-app\passkmp.exe"
   ```
 
   The setup works as in A3, and the icon is in the notification area.
@@ -988,7 +988,7 @@ on the Linux computer, from A1, A2 and D1. Do part C first.
   ```powershell
   Set-Content "$env:LOCALAPPDATA\passkmp\mine.txt" 'test'
   # After removing the app:
-  Test-Path "$env:LOCALAPPDATA\passkmp\mine.txt", "$HOME\passkmp-test", "$env:LOCALAPPDATA\Programs\passkmp"
+  Test-Path "$env:LOCALAPPDATA\passkmp\mine.txt", "$HOME\passkmp-test", "$env:LOCALAPPDATA\passkmp-app"
   ```
 
   It prints `True`, `True` and `False`.

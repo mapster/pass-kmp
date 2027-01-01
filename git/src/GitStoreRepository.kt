@@ -44,6 +44,7 @@ import org.eclipse.jgit.storage.file.FileRepositoryBuilder
 import org.eclipse.jgit.treewalk.TreeWalk
 import org.eclipse.jgit.util.FS
 import java.io.IOException
+import java.io.UncheckedIOException
 import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileVisitResult
@@ -54,6 +55,7 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.DosFileAttributeView
 import java.nio.file.attribute.FileAttribute
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
@@ -527,8 +529,17 @@ class GitStoreRepository private constructor(
         @OptIn(ExperimentalPathApi::class)
         private fun deleteQuietly(directory: Path) {
             try {
+                // Git makes its objects read-only, and Windows then keeps them.
+                if ("posix" !in directory.fileSystem.supportedFileAttributeViews()) {
+                    for (path in Files.walk(directory).use { it.toList() }) {
+                        Files.getFileAttributeView(path, DosFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+                            ?.setReadOnly(false)
+                    }
+                }
                 directory.deleteRecursively()
             } catch (_: IOException) {
+                // The reason the clone failed says more.
+            } catch (_: UncheckedIOException) {
                 // The reason the clone failed says more.
             }
         }

@@ -3,6 +3,8 @@ package no.rosbach.pass.ipc
 import no.rosbach.pass.app.AppPaths
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -65,6 +67,7 @@ class SingleInstanceTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows has other permissions")
     fun `the file stays, and only its owner can read what the app makes`() {
         assertNotNull(SingleInstance.acquire(paths)).close()
 

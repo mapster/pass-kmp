@@ -23,3 +23,9 @@ settings:
   kotlin:
     serialization: enabled
     freeCompilerArgs: [-Xreturn-value-checker=full]
+
+settings@jvm:
+  jvm:
+    test:
+      # As the app has it on Windows, where git's own files are read-only: scripts/package-windows.ps1 says why.
+      freeJvmArgs: [-Djdk.io.File.allowDeleteReadOnlyFiles=true]

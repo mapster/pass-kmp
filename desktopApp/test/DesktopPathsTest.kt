@@ -3,6 +3,8 @@ package no.rosbach.pass
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 
 class DesktopPathsTest {
     private val home = Path.of("/home/me")
@@ -12,6 +14,7 @@ class DesktopPathsTest {
     private fun socket(os: Os, vararg env: Pair<String, String>) = DesktopPaths.socket(env.toMap()::get, os, home)
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "The paths of Linux aren't whole ones there")
     fun `the app's directory on Linux`() {
         assertEquals(Path.of("/home/me/.local/share/passkmp"), app(Os.LINUX))
         assertEquals(Path.of("/data/passkmp"), app(Os.LINUX, "XDG_DATA_HOME" to "/data"))
@@ -26,15 +29,17 @@ class DesktopPathsTest {
 
     @Test
     fun `PASSKMP_HOME goes before everything, and has nothing added`() {
+        val own = Path.of("/tmp/app").toAbsolutePath()
         for (os in Os.entries) {
-            val env = arrayOf("PASSKMP_HOME" to "/tmp/app", "XDG_DATA_HOME" to "/data", "XDG_RUNTIME_DIR" to "/run/me")
-            assertEquals(Path.of("/tmp/app"), app(os, *env))
-            assertEquals(Path.of("/tmp/app/passkmp.sock"), socket(os, *env))
+            val env = arrayOf("PASSKMP_HOME" to "$own", "XDG_DATA_HOME" to "/data", "XDG_RUNTIME_DIR" to "/run/me")
+            assertEquals(own, app(os, *env))
+            assertEquals(own.resolve("passkmp.sock"), socket(os, *env))
         }
         assertEquals(Path.of("app").toAbsolutePath(), app(Os.LINUX, "PASSKMP_HOME" to "app"))
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "The paths of Linux aren't whole ones there")
     fun `the socket on Linux`() {
         assertEquals(Path.of("/run/me/passkmp.sock"), socket(Os.LINUX, "XDG_RUNTIME_DIR" to "/run/me"))
         assertEquals(Path.of("/home/me/.local/share/passkmp/passkmp.sock"), socket(Os.LINUX))

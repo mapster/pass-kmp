@@ -351,8 +351,9 @@ internal class DesktopFixture(
         private val SETUP = CommitIdentity("setup", "setup@example.invalid")
         val testKey = TestKeys.rsa()
 
-        fun hasFocus(title: String): Boolean =
-            java.awt.Window.getWindows().any { (it as? java.awt.Frame)?.title == title && it.isFocused }
+        /** Not one that was closed, of which AWT may still say that it has the focus. */
+        fun hasFocus(title: String): Boolean = java.awt.Window.getWindows()
+            .any { (it as? java.awt.Frame)?.title == title && it.isDisplayable && it.isFocused }
 
         fun until(what: String, seconds: Long = 10, condition: () -> Boolean) {
             val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)

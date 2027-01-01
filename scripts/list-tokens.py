@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Lists what is plugged in, by a PKCS#11 library, for build-apk.sh.
+"""Lists what is plugged in, by a PKCS#11 library, for build-apk.sh and sign-release.sh.
 
-Usage: scripts/list-tokens.py <library>
+Usage: scripts/list-tokens.py [--certificate <SHA-256>] <library>
 
 Prints a line for each token that is set up, and one for each certificate that it shows without a PIN, with tabs:
 
@@ -9,11 +9,14 @@ Prints a line for each token that is set up, and one for each certificate that i
     certificate <place> <SHA-256> <label>
 
 The place is that of its slot among all slots, from 0, with those that have nothing in them. Java calls it slotListIndex.
+With --certificate, it prints only that certificate, as PEM.
 
 It can't send a PIN: it never logs in, and only reads. So it costs no attempt, whatever is plugged in.
 """
+import argparse
 import ctypes
 import hashlib
+import ssl
 import sys
 from ctypes import POINTER, Structure, byref, c_char, c_ubyte, c_ulong, c_void_p
 
@@ -109,13 +112,13 @@ def certificates(library, slot):
         for item in items:
             value = attribute(library, session, item, VALUE)
             if value:
-                yield hashlib.sha256(value).hexdigest(), text(attribute(library, session, item, LABEL) or b"")
+                yield value, text(attribute(library, session, item, LABEL) or b"")
     finally:
         library.call("C_CloseSession", session)
 
 
-def main():
-    library = Library(sys.argv[1])
+def main(path, wanted):
+    library = Library(path)
     library.call("C_Initialize", None)
     try:
         everything = slots(library, False)
@@ -125,17 +128,27 @@ def main():
             if not info.flags & TOKEN_INITIALIZED:
                 continue
             place = everything.index(number)
-            print("token", place, f"{text(info.label)}, serial number {text(info.serial)}", sep="\t")
-            for [digest, label] in sorted(certificates(library, slot)):
-                print("certificate", place, digest, label, sep="\t")
+            found = sorted((hashlib.sha256(value).hexdigest(), label, value) for value, label in certificates(library, slot))
+            if wanted is None:
+                print("token", place, f"{text(info.label)}, serial number {text(info.serial)}", sep="\t")
+                for digest, label, _ in found:
+                    print("certificate", place, digest, label, sep="\t")
+            for digest, _, value in found:
+                if digest == wanted:
+                    print(ssl.DER_cert_to_PEM_cert(value), end="")
+                    return
+        if wanted is not None:
+            raise ValueError(f"No token shows the certificate {wanted}")
     finally:
         library.call("C_Finalize", None)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("Usage: scripts/list-tokens.py <library>")
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--certificate", metavar="SHA-256")
+    parser.add_argument("library")
+    options = parser.parse_args()
     try:
-        main()
+        main(options.library, options.certificate)
     except (OSError, AttributeError, ValueError) as error:
         sys.exit(str(error))

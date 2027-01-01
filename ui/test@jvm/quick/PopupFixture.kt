@@ -83,6 +83,11 @@ internal class PopupFixture(
     /** Keeps the card from being opened until the latch is let go. */
     fun slowCard(): CountDownLatch = CountDownLatch(1).also { opening = it }
 
+    /** Whether something has its PIN and waits for [slowCard], so that whatever comes now is next. */
+    @Volatile
+    var isOpening: Boolean = false
+        private set
+
     /** Called before the card decrypts. */
     @Volatile
     var onDecipher: () -> Unit = {}
@@ -98,7 +103,9 @@ internal class PopupFixture(
 
     private val card = CardAccess(
         CardConnector {
+            isOpening = true
             opening.await()
+            isOpening = false
             missing?.let { return@CardConnector CardUnavailable(it).err() }
             sim.open().map { transport ->
                 object : CardTransport by transport {

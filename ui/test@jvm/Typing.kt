@@ -11,11 +11,17 @@ import androidx.compose.ui.test.onRoot
 import java.awt.Component
 import java.awt.event.KeyEvent as AwtKeyEvent
 
+private val IS_MAC = System.getProperty("os.name").startsWith("Mac")
+
+/** What shortcuts are pressed with on the system that this runs on. */
+internal val COMMAND = if (IS_MAC) Key.MetaLeft else Key.CtrlLeft
+
 private val source = object : Component() {}
 
 /**
  * Types [text] as a window does, where a line break is Enter. `pressKey` sends the key, but not the character, so a
- * field gets nothing from it. All of it comes at once: the UI does nothing in between. Ctrl and [thenCtrl] come last.
+ * field gets nothing from it. All of it comes at once: the UI does nothing in between. Ctrl and [thenCtrl] come last,
+ * or Cmd on macOS.
  */
 @OptIn(ExperimentalTestApi::class, InternalComposeUiApi::class)
 internal fun ComposeUiTest.typeText(text: String, thenCtrl: Key? = null) {
@@ -34,7 +40,7 @@ internal fun ComposeUiTest.typeText(text: String, thenCtrl: Key? = null) {
             }
         }
         if (thenCtrl != null) {
-            val _ = root.sendKeyEvent(KeyEvent(thenCtrl, KeyEventType.KeyDown, isCtrlPressed = true))
+            val _ = root.sendKeyEvent(KeyEvent(thenCtrl, KeyEventType.KeyDown, isCtrlPressed = !IS_MAC, isMetaPressed = IS_MAC))
         }
     }
 }

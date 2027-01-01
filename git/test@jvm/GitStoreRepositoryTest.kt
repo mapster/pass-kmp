@@ -47,6 +47,8 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -351,6 +353,7 @@ class GitStoreRepositoryTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows has other permissions")
     fun `the clone is accessible only to its owner`() = runBlocking {
         server.repository.commitFiles("main", file("example.com.gpg", "entry"))
 
@@ -481,7 +484,7 @@ class GitStoreRepositoryTest {
             for (directory in listOf("", "personal/", "._example.net1.tmp/", ".passkmp/")) {
                 val path = target.resolve(directory).createDirectories()
                 // As JGit makes them.
-                for (name in listOf("example.com.gpg", ".gpg-id", "a\nb.gpg", "x".repeat(50))) {
+                for (name in listOfNotNull("example.com.gpg", ".gpg-id", "a\nb.gpg".takeUnless { OS.WINDOWS.isCurrentOs }, "x".repeat(50))) {
                     Files.createTempFile(path, "._$name", null).writeText("partial")
                 }
             }
@@ -657,6 +660,7 @@ class GitStoreRepositoryTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows has other permissions")
     fun `hooks in the clone are not run`() = runBlocking {
         server.repository.commitFiles("main", file("example.com.gpg", "entry"))
         val marker = directory.resolve("hook-was-run")
@@ -1078,6 +1082,7 @@ class GitStoreRepositoryTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "JGit still has an old pack open, which Windows then doesn't delete")
     fun `after many syncs the packs become one, and every commit is still there`() = runBlocking {
         cloneWithPacks().use { store ->
             target.resolve("mine.gpg").writeText("mine")

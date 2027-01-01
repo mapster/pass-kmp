@@ -34,6 +34,8 @@ import org.eclipse.jgit.revwalk.RevCommit
 import org.eclipse.jgit.treewalk.TreeWalk
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -272,6 +274,7 @@ class ConflictResolutionTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows can't have such a name")
     fun `names in the message are printable and on one line`() = runBlocking<Unit> {
         val path = "bad\nKeep local \u001B[31mx\u202E.gpg"
         pushed(path to "remote")
@@ -545,6 +548,7 @@ class ConflictResolutionTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows can't have such a name")
     fun `a resolved tree with names this system can't have is refused`() = runBlocking<Unit> {
         pushed(A to "remote")
         mine.change(A to "local", "personal/com1.gpg" to "device")

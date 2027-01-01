@@ -39,6 +39,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 
 /** gpg decrypts what the app writes. Runs gpg in a temporary `GNUPGHOME`, never the user's own. */
 @Tag("gpg")
@@ -67,6 +69,10 @@ class GpgRoundTripTest {
     }
 
     @Test
+    @DisabledOnOs(
+        OS.WINDOWS,
+        disabledReason = "The gpg that comes with Git for Windows doesn't take the paths of Windows",
+    )
     fun `gpg decrypts an encrypted entry`() {
         val key = TestKeys.rsa()
         importSecretKey(key)
@@ -77,6 +83,10 @@ class GpgRoundTripTest {
     }
 
     @Test
+    @DisabledOnOs(
+        OS.WINDOWS,
+        disabledReason = "The gpg that comes with Git for Windows doesn't take the paths of Windows",
+    )
     fun `gpg decrypts an entry encrypted to an expired subkey`() {
         val key = TestKeys.rsa(keyCreated = Clock.System.now() - 100.days, encryptionExpiresAfter = 10.days)
         importSecretKey(key)
@@ -91,6 +101,10 @@ class GpgRoundTripTest {
     }
 
     @Test
+    @DisabledOnOs(
+        OS.WINDOWS,
+        disabledReason = "The gpg that comes with Git for Windows doesn't take the paths of Windows",
+    )
     fun `gpg reads an entry that was edited and one that was repaired`() = runBlocking {
         val key = TestKeys.rsa()
         importSecretKey(key)

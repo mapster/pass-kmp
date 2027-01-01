@@ -18,7 +18,7 @@ class LogTest {
         } finally {
             System.setErr(before)
         }
-        return output.toString(Charsets.UTF_8)
+        return output.toString(Charsets.UTF_8).replace(System.lineSeparator(), "\n")
     }
 
     @Test
@@ -35,5 +35,12 @@ class LogTest {
         val lines = logged("failed", IllegalStateException("a\u009Bb\u001Bc"))
 
         assertContains(lines, "IllegalStateException: a?b?c\n\tat ")
+    }
+
+    @Test
+    fun `the lines of an exception may end as those of Windows, and nothing else goes back in a line`() {
+        val lines = logged("failed", IllegalStateException("a\rb\r\nc"))
+
+        assertContains(lines, "a?b\r\nc".replace(System.lineSeparator(), "\n"))
     }
 }

@@ -2,6 +2,8 @@ package no.rosbach.pass.ipc
 
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.net.StandardProtocolFamily
@@ -83,6 +85,7 @@ class CommandsTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows has other permissions")
     fun `the socket is 0600`() {
         // So that only the socket itself keeps others out.
         directory.setPosixFilePermissions(PosixFilePermissions.fromString("rwxrwxrwx"))
@@ -137,6 +140,7 @@ class CommandsTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows has other permissions")
     fun `the directory of the socket is made for its owner only`() {
         val made = directory.resolve("a/b")
         open += CommandServer(made.resolve("passkmp.sock"), received::add)
