@@ -48,6 +48,10 @@ internal fun findSecrets(secrets: List<String>, bytes: ByteArray): List<String> 
     }
 }
 
+/** The first lines of a log that have one of [secrets] as it is, to tell where it comes from. */
+internal fun linesWith(secrets: List<String>, log: ByteArray): List<String> =
+    log.decodeToString().lineSequence().filter { line -> secrets.any { it in line } }.take(3).toList()
+
 /** Which of [secrets] are in a file below [directory], or in the name of one, and where. */
 internal fun findSecrets(secrets: List<String>, directory: Path): List<String> {
     val files = Files.walk(directory).use { paths -> paths.toList() }

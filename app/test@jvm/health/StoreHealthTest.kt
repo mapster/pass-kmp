@@ -2,11 +2,13 @@ package no.rosbach.pass.app.health
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import no.rosbach.pass.app.UsageFile
@@ -31,6 +33,9 @@ import no.rosbach.pass.crypto.pin.Pin
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import kotlin.io.path.readBytes
@@ -58,13 +63,17 @@ class StoreHealthTest {
     fun close() = clone.close()
 
     /** Clones a store with [unprotected] entries, and one that is as it should be. */
-    private suspend fun start(vararg unprotected: Pair<String, String>, recipients: List<TestKey> = listOf(testKey)) {
+    private suspend fun start(
+        vararg unprotected: Pair<String, String>,
+        recipients: List<TestKey> = listOf(testKey),
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ) {
         clone.start(GOOD to "good\n", recipients = recipients)
         for ([path, content] in unprotected) commitUnprotected(path, content, recipients)
         clone.syncNow()
         val clipboard = SecretClipboard(FakeClipboard(), clone.settings.current, clone.scope)
         val copier = EntryCopier(clone.store, clone.card, clipboard, UsageFile(clone.paths), clone.scope)
-        health = StoreHealth(clone.store, clone.sync, copier, clone.card, clone.scope, clone.clock)
+        health = StoreHealth(clone.store, clone.sync, copier, clone.card, clone.scope + dispatcher, clone.clock)
     }
 
     /** As another device does. Each char is one byte. */
@@ -236,6 +245,39 @@ class StoreHealthTest {
         scan()
         assertEquals(emptyList(), unprotected, "it has protection, which it doesn't pass")
         assertContentEquals(tampered, file(OLD))
+    }
+
+    /** Keeps the next thing that it is to run, after [keepNext], until [runKept]. */
+    private class LateDispatcher : CoroutineDispatcher() {
+        private val isKeeping = AtomicBoolean()
+        private val kept = AtomicReference<Runnable>()
+
+        fun keepNext() = isKeeping.set(true)
+
+        fun runKept() = checkNotNull(kept.getAndSet(null)).run()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            if (isKeeping.compareAndSet(true, false)) kept.set(block) else Dispatchers.Default.dispatch(context, block)
+        }
+    }
+
+    @Test
+    fun `the question about an expired key stays when the time limit from before it ends late`() = runBlocking {
+        val late = LateDispatcher()
+        start(OLD to "old\n", recipients = listOf(testKey, expiredKey), dispatcher = late)
+        scanAndRepair(OLD)
+        val entry = awaitShown(OLD)
+        // Confirming stops the time limit first.
+        late.keepNext()
+        health.confirm()
+        clone.until { state.repair?.phase is RepairPhase.ConfirmExpired }
+        late.runKept()
+        assertIs<RepairPhase.ConfirmExpired>(state.repair?.phase)
+        assertEquals("old", entry.password.concatToString())
+
+        health.confirmExpired()
+        awaitEnd()
+        assertEquals(emptyList(), unprotected)
     }
 
     @Test

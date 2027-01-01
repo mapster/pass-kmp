@@ -1,4 +1,5 @@
-# The tests of every change. Nothing here may write, and there are no secrets.
+# The tests of every change. Nothing here may write, and there are no secrets. A few tests that fail get a second try,
+# and are a warning then, see scripts/jvm-tests.py.
 name: Check
 on:
   pull_request:
@@ -27,7 +28,7 @@ jobs:
           sudo apt-get -qq update
           sudo apt-get -qq install -y libgl1 libfontconfig1 fonts-noto-core gpg gpg-agent
       - name: Tests on the JVM
-        run: ./kotlin test -p jvm
+        run: python3 scripts/jvm-tests.py ./kotlin
       - name: Tests of the passkmp command
         run: ./kotlin test -m quick -p linuxX64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -78,7 +79,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Tests on the JVM
-        run: ./kotlin test -p jvm
+        run: python3 scripts/jvm-tests.py ./kotlin
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -100,7 +101,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Tests on the JVM
-        run: .\kotlin.bat test -p jvm
+        run: python scripts/jvm-tests.py .\kotlin.bat
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

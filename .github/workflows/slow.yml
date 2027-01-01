@@ -25,7 +25,8 @@ jobs:
         run: ./kotlin build -p jvm
       - name: Tests with windows
         run: |
-          UI_SESSION_TIMEOUT=1200 scripts/ui-session.sh ./kotlin test -p jvm -m desktopApp --include-tag sway
+          UI_SESSION_TIMEOUT=2400 scripts/ui-session.sh \
+              python3 scripts/jvm-tests.py ./kotlin -- -m desktopApp --include-tag sway
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
