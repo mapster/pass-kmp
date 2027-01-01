@@ -107,6 +107,16 @@ Module desktopApp
             desktop="├─── com.yubico.yubikit:core:3.4.0\n",
         )
 
+    def test_a_library_whose_inside_was_not_looked_into(self):
+        self.replace('"org.apache.sshd:sshd-core" = "2.21.0"', '"org.apache.sshd:sshd-core" = "2.20.0"')
+        self.assert_problem(
+            "What is inside org.apache.sshd:sshd-core was looked into for 2.20.0, and the apps get 2.21.0. "
+            'Look again, and change looked_into of "Apache MINA SSHD".')
+
+    def test_what_was_looked_into_is_gone(self):
+        self.replace('"org.apache.sshd:sshd-core" = "2.21.0"', '"org.apache.sshd:sshd-gone" = "2.21.0"')
+        self.assert_problem('"Apache MINA SSHD" has looked_into for org.apache.sshd:sshd-gone, which no app gets')
+
     def test_a_library_that_is_gone(self):
         self.replace('"org.eclipse.jgit:org.eclipse.jgit"', '"org.eclipse.jgit:org.eclipse.jgit", "org.example:old"')
         self.assert_problem('"JGit" names org.example:old, which no app gets')

@@ -176,6 +176,13 @@ def library_problems(components, found):
         for file in component.get("files", []) if "desktop" in component["apps"] else []:
             if "/" not in file and not any(fnmatchcase(jar, file) for jar in jars):
                 yield f'"{name}" names {file}, which is no library of {MODULES["desktop"]}'
+        for library, looked_into in component.get("looked_into", {}).items():
+            versions = sorted({versions[library] for versions in found.values() if library in versions})
+            if not versions:
+                yield f'"{name}" has looked_into for {library}, which no app gets'
+            elif versions != [looked_into]:
+                yield (f"What is inside {library} was looked into for {looked_into}, and the apps get "
+                       f'{" and ".join(versions)}. Look again, and change looked_into of "{name}".')
 
 
 def licence_problems(root, components, names):
