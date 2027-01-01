@@ -12,6 +12,8 @@ make one, also begin with an issue, as [CONTRIBUTING.md](./CONTRIBUTING.md#propo
   store, which `pass` doesn't make. So today you [put them there](../README.md#the-first-start) yourself, or the setup
   can't be finished. It should let you import them from files. The main window already does that, for a key that is
   missing later.
+- A warning when a `.gpg-id` leaves out your own key, by mistake or because [somebody else](./design.md#the-git-host)
+  changed it. Today the app says nothing when you save a password there, and your YubiKey can't open it afterwards.
 
 ## Keys and smartcards
 
