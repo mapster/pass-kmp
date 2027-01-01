@@ -1,7 +1,7 @@
 # THIS HAS NEVER RUN, and not even been parsed: it was written on Linux, without PowerShell. The package isn't signed.
-# It needs Windows on x64, a JDK 25 with jpackage in JAVA_HOME, and the WiX Toolset on the PATH, which jpackage uses to
-# make the package. See "Packaging Tool User's Guide" by Oracle for the versions of WiX. The first time, it needs access
-# to the network, for what the build needs.
+# It needs Windows on x64, Python 3.11.4 or later, and the WiX Toolset on the PATH, which jpackage uses to make the
+# package. See "Packaging Tool User's Guide" by Oracle for the versions of WiX. scripts\java.py gets the JDK that
+# packaging\java names. The first time, it needs access to the network, for what the build needs.
 #
 # Builds an installer (.msi) of the desktop app for Windows. It installs for one user, without administrator rights, and
 # makes an entry in the Start menu.
@@ -36,14 +36,11 @@ $root = Split-Path -Parent $PSScriptRoot
 $version = (Get-Content -Raw (Join-Path $root 'packaging\version')).Trim()
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "packaging\version isn't like 1.2.3: $version" }
 
-if (-not $env:JAVA_HOME) { throw 'Set JAVA_HOME to a JDK 25' }
+# The one that packaging\java names, whatever JAVA_HOME was.
+$env:JAVA_HOME = python (Join-Path $root 'scripts\java.py') home
+Assert-Success 'Getting the JDK'
 $jpackage = Join-Path $env:JAVA_HOME 'bin\jpackage.exe'
 $jarTool = Join-Path $env:JAVA_HOME 'bin\jar.exe'
-$release = Join-Path $env:JAVA_HOME 'release'
-if (-not ((Test-Path $jpackage) -and (Test-Path $release) -and
-        (Select-String -Quiet -Path $release -Pattern '^JAVA_VERSION="25[".]'))) {
-    throw "JAVA_HOME isn't a JDK 25 with jpackage: $env:JAVA_HOME"
-}
 
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
 $output = (Resolve-Path $OutputDirectory).Path

@@ -12,7 +12,7 @@
 # scripts/licences.py must find nothing wrong with packaging/licences, which names what the package contains.
 #
 # Needs dpkg-deb, and Python 3.11 or later. With dpkg-shlibdeps, from dpkg-dev, it finds the libraries itself.
-# scripts/build-image.sh says which JDK it uses.
+# scripts/java.py gets the JDK that packaging/java names, whatever JAVA_HOME is.
 
 set -euo pipefail
 
@@ -43,6 +43,8 @@ trap 'exit 143' TERM
 
 mkdir -p -- "$root/build" "$output"
 work="$(mktemp -d "$root/build/package-deb.XXXXXXXXXX")"
+JAVA_HOME="$("$root/scripts/java.py" home)"
+export JAVA_HOME
 "$root/scripts/build-image.sh" "$work/image" "$version"
 
 # --- The files ---

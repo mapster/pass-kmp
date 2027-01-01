@@ -2,7 +2,8 @@
 #
 # THIS HAS NEVER RUN. It was written on Linux, and nobody has tried it on a Mac. The package isn't signed.
 # It needs a Mac, with the tools that come with macOS. The first time it needs the network, for what the build needs.
-# scripts/build-image.sh says which JDK it uses. The package is for the kind of processor that this JDK is for.
+# scripts/java.py gets the JDK that packaging/java names, whatever JAVA_HOME is. It has one for Apple's own processors
+# only, and so is the package.
 #
 # Builds a disk image (.dmg) with the desktop app for macOS.
 #
@@ -44,6 +45,8 @@ trap 'exit 143' TERM
 
 mkdir -p -- "$root/build" "$output"
 work="$(mktemp -d "$root/build/package-macos.XXXXXXXXXX")"
+JAVA_HOME="$("$root/scripts/java.py" home)"
+export JAVA_HOME
 "$root/scripts/build-image.sh" "$work/image" "$version"
 
 mkdir -- "$work/dmg"
