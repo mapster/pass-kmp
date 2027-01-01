@@ -7,6 +7,11 @@ on:
     branches: [main]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      without-macos:
+        description: Whether to leave out the tests on macOS
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -72,6 +77,7 @@ jobs:
           ! grep -F '... skipped' "$RUNNER_TEMP/tests"
 
   macos:
+    if: ${{ !inputs.without-macos }}
     runs-on: macos-26
     timeout-minutes: 60
     steps:
