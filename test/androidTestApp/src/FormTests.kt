@@ -40,8 +40,8 @@ internal fun TestPhone.openNativeForm() = openForm(Intent(application, NativeFor
  * before it is tapped, a user closes the keyboard and taps the field again, here at most twice.
  *
  * On a phone that has just started, the keyboard now and then starts anew. Android then shows nothing at that field any
- * more until another one had the focus, so that is tapped in between. Android also asks the app again for that, which
- * would hide that it gave no answer before. So it isn't done then.
+ * more until another one had the focus, so that is tapped in between. Android can ask the app again there, so this is
+ * only done while it has an answer of the app for the form. The test must not pass without the first one.
  *
  * [look] runs once, with the suggestion there. With [mustStay] that one must still be there afterwards, and the field
  * isn't tapped again, which would get a new one.
