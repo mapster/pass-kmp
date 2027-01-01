@@ -2,8 +2,6 @@
 # published. Nothing comes from a cache, which another run could have written.
 name: Packages
 on:
-  push:
-    branches: [routsi/build-release]
   workflow_dispatch:
   workflow_call:
 
@@ -81,7 +79,7 @@ jobs:
               Get-Content $log -Tail 60
               throw "msiexec ended with $($installer.ExitCode)"
           }
-          python scripts\try-app.py "$env:LOCALAPPDATA\Programs\passkmp\passkmp.exe"
+          python scripts\try-app.py "$env:LOCALAPPDATA\passkmp-app\passkmp.exe"
           if ($LASTEXITCODE -ne 0) { throw 'The app does not start' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

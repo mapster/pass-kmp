@@ -6,9 +6,9 @@
 # Builds an installer (.msi) of the desktop app for Windows. It installs for one user, without administrator rights, and
 # makes an entry in the Start menu.
 #
-# It should install to %LOCALAPPDATA%\Programs\passkmp, which hasn't been tried either. Never to %LOCALAPPDATA%\passkmp,
-# where jpackage would put it without --install-dir: the app keeps the store's clone and the settings there, and removing
-# or replacing the program must not touch those.
+# It installs to %LOCALAPPDATA%\passkmp-app. Never to %LOCALAPPDATA%\passkmp, where jpackage would put it without
+# --install-dir: the app keeps the store's clone and the settings there, and removing or replacing the program must not
+# touch those.
 #
 # Usage: powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 <output directory>
 #
@@ -83,12 +83,9 @@ try {
         # Git's objects and packs are read-only. Since Java 25, File.delete() leaves such files on Windows, and JGit uses
         # that to remove the packs that it has made one of. https://www.oracle.com/java/technologies/javase/25-relnotes.html
         '--java-options', '-Djdk.io.File.allowDeleteReadOnlyFiles=true',
-        # On Windows, --install-dir is relative, by "The jpackage Command" for JDK 25. For one user, that is to
-        # %LOCALAPPDATA%: "Basic Packaging" in the Packaging Tool User's Guide for JDK 25 has the default there, and says
-        # that this option names the directory. WixAppImageFragmentBuilder.java in JDK 25 puts the two together.
-        # https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html
-        # https://docs.oracle.com/en/java/javase/25/jpackage/basic-packaging.html
-        '--win-per-user-install', '--install-dir', 'Programs\passkmp', '--win-menu',
+        # For one user, --install-dir is relative to %LOCALAPPDATA%. Not a directory in another one, such as
+        # Programs\passkmp: jpackage then makes a package that WiX refuses (ICE64), as nothing would remove the outer one.
+        '--win-per-user-install', '--install-dir', 'passkmp-app', '--win-menu',
         # Never change it: Windows knows by this that a newer package replaces an older one.
         '--win-upgrade-uuid', '2fdbecc4-a0e3-4be3-a789-3da3c51232ee'
     )

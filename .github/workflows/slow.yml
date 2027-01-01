@@ -1,8 +1,6 @@
 # The tests that take too long for every change: those that open windows, and the Android app on a virtual phone.
 name: Slow tests
 on:
-  push:
-    branches: [routsi/build-release]
   workflow_dispatch:
   workflow_call:
 

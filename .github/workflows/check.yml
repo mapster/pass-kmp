@@ -3,7 +3,7 @@ name: Check
 on:
   pull_request:
   push:
-    branches: [main, routsi/build-release]
+    branches: [main]
   workflow_dispatch:
   workflow_call:
 
