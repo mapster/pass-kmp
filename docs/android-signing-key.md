@@ -259,6 +259,7 @@ manual test: `rm -r ~/passkmp-rehearsal`.
 
 ## Later
 
+- **The releases of this project** are signed with the same key, by another script: [Making a release](./releasing.md).
 - **Each new version**: raise the version in all places that [Building, testing and changing
   pass-kmp](./CONTRIBUTING.md#a-new-library-and-a-new-version) names. Then do 1.5. The phone keeps what it has.
 - **The YubiKey is lost or broken**: import the backup into another one, as in part 2. Or sign with the file on the stick.

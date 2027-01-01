@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# THIS HAS NEVER RUN. It was written on Linux, and nobody has tried it on a Mac. The package isn't signed.
+# GitHub runs this, and sees that the app starts. Nobody has used it. The package isn't signed.
 # It needs a Mac, with the tools that come with macOS. The first time it needs the network, for what the build needs.
 # scripts/java.py gets the JDK that packaging/java names, whatever JAVA_HOME is. It has one for Apple's own processors
 # only, and so is the package.

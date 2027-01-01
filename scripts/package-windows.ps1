@@ -1,6 +1,6 @@
-# THIS HAS NEVER RUN, and not even been parsed: it was written on Linux, without PowerShell. The package isn't signed.
+# GitHub runs this, and sees that the app starts. Nobody has used it. The package isn't signed.
 # It needs Windows on x64, Python 3.11.4 or later, and the WiX Toolset on the PATH, which jpackage uses to make the
-# package. See "Packaging Tool User's Guide" by Oracle for the versions of WiX. scripts\java.py gets the JDK that
+# package. GitHub's machine has WiX 3.14. scripts\java.py gets the JDK that
 # packaging\java names. The first time, it needs access to the network, for what the build needs.
 #
 # Builds an installer (.msi) of the desktop app for Windows. It installs for one user, without administrator rights, and

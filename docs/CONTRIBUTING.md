@@ -142,6 +142,9 @@ which says what is missing, and makes the lists that the apps show. Without `--w
 on the `PATH`, and asks `./kotlin` which libraries the apps get. Ask in an issue first: the app has few libraries on
 purpose, as each of them sees what the app sees.
 
+For Skiko, Kotlin and MINA SSHD, `components.toml` also says which version somebody has looked into, for what is inside
+it. A newer one must be looked into again.
+
 **A version** is in four places: `packaging/version`, `VERSION` in `app/src/about/About.kt`, and the `module.yaml` of
 `androidApp` and of `test/androidTestApp`, which also have a `versionCode` to raise. `scripts/check-manifests.py` says
 what doesn't fit.
@@ -151,7 +154,15 @@ These build the packages, each in the directory that you give:
 - `scripts/package-deb.sh` for Debian and Ubuntu. It also needs `dpkg-dev`.
 - `scripts/build-apk.sh` for Android, signed with a key of your own. [The key that signs the Android
   app](./android-signing-key.md) says how, and what to do about the fingerprint that is in this repository.
-- `scripts/package-macos.sh` and `scripts\package-windows.ps1`. Nobody has ever run these.
+- `scripts/package-archive.sh` for any Linux, as an archive that can be unpacked anywhere.
+- `scripts/package-macos.sh` and `scripts\package-windows.ps1`, each on its own system. GitHub builds both, and sees
+  that the app starts. Nobody has used what they make.
+
+They all have the Java that `packaging/java` names, which `scripts/java.py` downloads. `scripts/try-app.py` sees that an
+app starts, and `scripts/try-linux-packages.sh` does so for the packages for Linux, in containers.
+
+GitHub runs the tests for each change, on Linux, macOS and Windows. [Making a release](./releasing.md) says what else
+runs there, and how the developer makes a release. The machines are free, as the repository is public: use no others.
 
 ## Propose a change
 

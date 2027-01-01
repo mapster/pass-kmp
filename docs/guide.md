@@ -497,9 +497,9 @@ your entries, and the address of your store.**
 
 ## macOS and Windows
 
-**Nothing of this has ever run.** The code is there, and nobody has tried it on either system. If you do, use a YubiKey
-and a store that you can do without, and tell how it went. The [manual test](./manual-test-desktop.md) has parts for
-both. This is what it should do:
+**Nobody has used the app on either.** GitHub runs the tests there, builds the packages, and sees that the app starts,
+and that is all. If you try it, use a YubiKey and a store that you can do without, and tell how it went. The [manual
+test](./manual-test-desktop.md) has parts for both. This is what it should do:
 
 - **Installing:** `scripts/install-local.sh` installs the app on macOS, without the `passkmp` command.
   `scripts/package-macos.sh <directory>` builds a disk image. On Windows,

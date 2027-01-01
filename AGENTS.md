@@ -37,8 +37,22 @@ in `ui` takes about 20 seconds. Only have one such app running, since the MCP se
 locks the card if that has accepted a PIN from it.
 
 `scripts/package-deb.sh <directory>` only builds a package. Give it a temp directory, and never install what it makes:
-unpack it with `dpkg-deb -x`. `package-macos.sh`, `package-windows.ps1`, and all code for macOS and Windows, have never
-run.
+unpack it with `dpkg-deb -x`. `package-archive.sh` makes an archive. Both take `PASSKMP_IMAGE=<directory>`, with what
+`build-image.sh` has made. `package-macos.sh`, `package-windows.ps1`, and all code for macOS and Windows, only run on
+GitHub. Nobody has used the app there.
+
+`scripts/try-app.py` sees that a packaged app starts, and `try-linux-packages.sh` does that in Docker. On this computer,
+only run the first through `ui-session.sh`. `packaging/java` names the Java in all packages.
+
+`scripts/sign-release.sh` checks the draft of a release and signs it, as `docs/releasing.md` says. **Only the developer
+runs it**, and only they press the button, publish, or change what is on GitHub. An agent only runs its tests, in
+`scripts/test/test_sign_release.py`, with a throwaway key in SoftHSM, never with `libykcs11`. They need `SOFTHSM2_LIB`,
+`SOFTHSM2_UTIL`, and `PASSKMP_TEST_APK=<an unsigned APK>`, as `PASSKMP_SIGN=none scripts/build-apk.sh` makes it. What it
+has in common with `build-apk.sh` is in `signing.sh`.
+
+The workflows in `.github/workflows` have no secrets. Only the jobs `draft` and `submit` may write, and they check out
+nothing and run nothing of ours. Name actions by their commit. Use only GitHub's standard machines, which are free for a
+public repository, and keep artifacts for some days at most: `scripts/test/test_workflows.py` checks that.
 
 `scripts/build-apk.sh <directory>` builds and signs the release of `androidApp`. Try it only with a throwaway key in a
 temp directory, as `PASSKMP_SIGN=<file>`, or with `PASSKMP_SIGN=piv` and `PASSKMP_PKCS11` set to SoftHSM's library.
@@ -52,10 +66,11 @@ SoftHSM knows its slots from the start, but ykcs11 has none before `C_GetSlotLis
 the other.
 
 A new version goes in `packaging/version`, in `VERSION` in `app/src/about/About.kt`, and in the `module.yaml` of both
-Android apps. `scripts/check-manifests.py` says what is missing.
+Android apps. `scripts/check-manifests.py` says what is missing. What is new for users goes in `docs/changes.md`.
 
 A new library goes in `packaging/licences/components.toml`, with the licence and the copyright lines that its own source
-has, and never from memory. So does what a library brings inside it. `scripts/licences.py --write` makes the rest:
+has, and never from memory. So does what a library brings inside it, and
+`looked_into` says for which version somebody looked. `scripts/licences.py --write` makes the rest:
 `packaging/copyright` and both `licences.json`, which nobody changes by hand. Without `--write` it says what is wrong,
 and `package-deb.sh` and `build-apk.sh` do that before they build.
 
