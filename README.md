@@ -121,8 +121,7 @@ exec passkmp --background
 when two devices have changed the same one, and find the settings. The app stays when you close the window. Ctrl+Q
 quits.
 
-<img src="docs/pictures/main-window.png" width="640"
-  alt="The main window: the list of entries, and one that is unlocked, with its password hidden">
+![The main window: the list of entries, and one that is unlocked, with its password hidden](docs/pictures/main-window.png)
 
 **The phone** has the same store. It also fills in logins in browsers and other apps: tap the entry that it offers, and
 hold the YubiKey to the phone.
