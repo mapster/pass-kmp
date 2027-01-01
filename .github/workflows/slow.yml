@@ -61,10 +61,9 @@ jobs:
         env:
           PART: ${{ matrix.part }}
           SELFTEST_VARIANT: release
-          ANDROID_SESSION_TIMEOUT: 4200
+          ANDROID_SESSION_TIMEOUT: 2400
         run: |
-          cat > "$RUNNER_TEMP/part" <<'END'
-          set -euo pipefail
+          set -o pipefail
           log="$RUNNER_TEMP/log"
           file=test/androidTestApp/src/SelfTests.kt
           mapfile -t all < <(grep -oP 'TestPhone::`\K[^`]+' "$file")
@@ -73,11 +72,10 @@ jobs:
           mapfile -t mine < <(printf '%s\n' "${all[@]}" | awk -v part="$PART" 'NR % 3 == part')
           echo "${#mine[@]} self-tests"
           status=0
-          scripts/android-selftest.sh "${mine[@]}" | tee "$log" || status=$?
+          scripts/android-session.sh scripts/android-selftest.sh "${mine[@]}" | tee "$log" || status=$?
           [[ $status -ne 0 ]] || exit 0
           mapfile -t failed < <(sed -nE 's/^FAILED  (.*) \([0-9]+ s\)$/\1/p' "$log")
           [[ ${#failed[@]} -gt 0 ]] || exit "$status"
           printf '::warning::Failed at first: %s\n' "${failed[@]}"
-          scripts/android-selftest.sh "${failed[@]}"
-          END
-          scripts/android-session.sh bash "$RUNNER_TEMP/part"
+          # Once more, on a new virtual phone: sometimes one has no home screen, and then it never gets one.
+          scripts/android-session.sh scripts/android-selftest.sh "${failed[@]}"
