@@ -56,7 +56,7 @@ internal fun TestPhone.takeSuggestion(
     repeat(SUGGESTION_TRIES) { before ->
         if (before > 0) {
             screen.hideKeyboardIfAny()
-            if (isBeingFilled() && screen.tapOtherField(field)) screen.hideKeyboardIfAny()
+            if (hasAnswer() && screen.tapOtherField(field)) screen.hideKeyboardIfAny()
         }
         screen.tap(field)
         if (!hasLooked && screen.isSuggested(suggestion)) {
@@ -69,8 +69,16 @@ internal fun TestPhone.takeSuggestion(
     error("'$suggestion' didn't come, or didn't stay, at '$field'. On the screen: ${screen.texts()}")
 }
 
-/** Whether Android still fills in the form on the screen. It gives up when the app has no answer within 5 seconds. */
-private fun TestPhone.isBeingFilled(): Boolean = Regex("[1-9] sessions:") in run("dumpsys autofill")
+/**
+ * Whether Android has an answer of the app for the form on the screen. It gives up when none comes within 5 seconds.
+ * Another form that was left can still have one, so this looks at the session of the activity in front.
+ */
+private fun TestPhone.hasAnswer(): Boolean {
+    val activity = Regex("""topResumedActivity=(ActivityRecord\{[^}]*\})""").find(run("dumpsys activity activities"))
+        ?: return false
+    val session = run("dumpsys autofill").substringAfter(activity.groupValues[1], "")
+    return session.lineSequence().firstOrNull { "mResponses:" in it }?.contains("null") == false
+}
 
 /** From the search, for the entry that all of these fill in. */
 internal fun TestPhone.chooseEntry() {
