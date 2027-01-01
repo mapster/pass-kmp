@@ -29,14 +29,14 @@ def failure(module, *tests):
 
 
 class JvmTestsTest(unittest.TestCase):
-    def run_with(self, *answers):
+    def run_with(self, *answers, options=()):
         """What it prints, its exit code, and what it called."""
         with tempfile.TemporaryDirectory() as directory:
             here = Path(directory)
             (here / "answers").write_text(json.dumps(answers))
             (here / "kotlin.py").write_text(KOTLIN)
             done = subprocess.run(
-                [sys.executable, SCRIPT, sys.executable, here / "kotlin.py", here],
+                [sys.executable, SCRIPT, sys.executable, here / "kotlin.py", here, *options],
                 capture_output=True, env={**os.environ, "PYTHONUTF8": "0"}, timeout=30,
             )
             calls = [json.loads(it) for it in (here / "calls").read_text().splitlines()]
@@ -55,6 +55,13 @@ class JvmTestsTest(unittest.TestCase):
         self.assertEqual(["test", "-p", "jvm", "-m", "app", "-m", "ui"], calls[1])
         self.assertIn("a 100%25 button()", out)
         self.assertEqual(2, out.count("::warning"))
+
+    def test_it_passes_options_on_also_the_second_time(self):
+        options = ["--", "-m", "ui", "-m", "app", "--include-tag", "sway"]
+        _, code, calls = self.run_with([failure("ui", "a"), 1], ["", 0], options=options)
+        self.assertEqual(0, code)
+        self.assertEqual(["test", "-p", "jvm", *options[1:]], calls[0])
+        self.assertEqual(["test", "-p", "jvm", "--include-tag", "sway", "-m", "ui"], calls[1])
 
     def test_what_fails_twice_fails(self):
         _, code, calls = self.run_with([failure("ui", "a"), 1], [failure("ui", "a"), 1])

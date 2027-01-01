@@ -5,7 +5,7 @@ The machines there are slow at times, and a test that depends on the order of th
 doesn't stop a change, but it is a warning on the page of the run, with the name of the test. Look into it all the same:
 it has been a fault of the app before. Here, run `./kotlin test -p jvm`, which hides nothing.
 
-Usage: scripts/jvm-tests.py <the command for the Kotlin Toolchain>
+Usage: scripts/jvm-tests.py <the command for the Kotlin Toolchain> [-- <options for its test>]
 """
 import re
 import subprocess
@@ -32,8 +32,9 @@ def say(text):
 
 
 def main():
-    command = [*sys.argv[1:], "test", "-p", "jvm"]
-    lines, code = run(command)
+    end = sys.argv.index("--") if "--" in sys.argv else len(sys.argv)
+    command, options = [*sys.argv[1:end], "test", "-p", "jvm"], sys.argv[end + 1:]
+    lines, code = run(command + options)
     if code == 0:
         return 0
     modules = {it[1] for line in lines if (it := re.search(r"JVM tests failed for module '([^']+)'", line))}
@@ -43,7 +44,9 @@ def main():
     for test in tests:
         # As GitHub wants it: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands
         say("::warning title=A test failed, and is tried again::" + test.replace("%", "%25"))
-    return run(command + [part for module in sorted(modules) for part in ("-m", module)])[1]
+    # Instead of the modules that were asked for.
+    others = [it for i, it in enumerate(options) if it != "-m" and options[i - 1:i] != ["-m"]]
+    return run(command + others + [part for module in sorted(modules) for part in ("-m", module)])[1]
 
 
 if __name__ == "__main__":

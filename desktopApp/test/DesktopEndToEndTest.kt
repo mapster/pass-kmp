@@ -385,7 +385,7 @@ class DesktopEndToEndTest {
         val secrets = passwords + generated + listOf(PIN, LOGIN, URL, NOTE)
         assertEquals(emptyList(), findSecrets(secrets, home))
         assertEquals(emptyList(), findSecrets(secrets, app.historyBytes()))
-        assertEquals(emptyList(), findSecrets(secrets, log.bytes))
+        assertEquals(emptyList(), findSecrets(secrets, log.bytes), "in ${linesWith(secrets, log.bytes)}")
         assertEquals(emptyList(), findSecrets(secrets, tray.bytes))
 
         // It has looked at the right places, and finds each of them there in every form.
@@ -412,7 +412,8 @@ class DesktopEndToEndTest {
     private fun entry(password: String) = "$password\nlogin: $LOGIN\nurl: $URL\n$NOTE\n"
 
     private companion object {
-        const val PIN = "73914682"
+        /** Longer than the many nanoseconds in the log of JGit, which have any eight digits now and then. */
+        const val PIN = "739146820517"
         const val PASSWORD = "corréct-Horse-6028"
         const val EARLY_PASSWORD = "early-Bättery-3375"
         const val LATER_PASSWORD = "later-Stæple-9146"
