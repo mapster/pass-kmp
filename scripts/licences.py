@@ -64,7 +64,7 @@ Comment:
  scripts/licences.py makes this file from packaging/licences/components.toml. Don't change it by hand.
  .
  The paths are those of the installed files. The last paragraph that matches a file is the one that counts, so the one
- for the whole directory is first. scripts/package-deb.sh refuses to make a package with a jar that isn't named here.
+ for the whole directory is first. scripts/build-image.sh refuses a jar that isn't named here.
  .
  The sources of the libraries are also on Maven Central and in Google's Maven repository, under the names and versions
  of the jars.

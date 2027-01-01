@@ -503,8 +503,8 @@ both. This is what it should do:
 
 - **Installing:** `scripts/install-local.sh` installs the app on macOS, without the `passkmp` command.
   `scripts/package-macos.sh <directory>` builds a disk image. On Windows,
-  `powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 <directory>` builds an installer, and needs a
-  JDK 25 and the WiX Toolset. Neither package is signed, so both systems warn about them.
+  `powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 <directory>` builds an installer, and needs
+  Python 3.11.4 or later and the WiX Toolset. Neither package is signed, so both systems warn about them.
 - **A hotkey** opens the popup from any program: ⌥⌘P on macOS, and Ctrl+Alt+P on Windows. The settings can change it or
   turn it off, and say so when the system refuses it. On macOS, the app may take a hotkey from another program without
   notice. There, it is also a place on a US keyboard, so with another layout it can be another letter.

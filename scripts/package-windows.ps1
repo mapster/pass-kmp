@@ -12,8 +12,8 @@
 #
 # Usage: powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 <output directory>
 #
-# The directory gets passkmp-<version>.msi, with the version in packaging\version. The app has the icon that jpackage
-# gives it. There is no passkmp command for Windows: passkmp.exe is the app, and takes the same arguments.
+# The directory gets passkmp-<version>-windows-x64-preview.msi, with the version in packaging\version. The app has the
+# icon that jpackage gives it. There is no passkmp command for Windows: passkmp.exe is the app, and takes the same arguments.
 #
 # The app has the licences of what it contains, in licences.json, which scripts/licences.py makes. packaging/copyright
 # is only in the Debian package.
@@ -67,6 +67,9 @@ try {
         Pop-Location
     }
 
+    python (Join-Path $root 'scripts\only-own-skiko.py') "$work\unpacked\BOOT-INF\lib" windows-x64
+    Assert-Success 'Taking out what is for other systems'
+
     # scripts/build-image.sh has the same modules and options: change them together.
     $modules = 'java.base,java.desktop,java.smartcardio,java.naming,java.logging,java.management,java.xml,java.rmi,' +
         'jdk.unsupported,jdk.crypto.ec,jdk.security.auth'
@@ -89,8 +92,8 @@ try {
     & $jpackage @arguments
     Assert-Success 'jpackage'
 
-    $msi = "passkmp-$version.msi"
-    Move-Item -Force "$work\msi\$msi" (Join-Path $output $msi)
+    $msi = "passkmp-$version-windows-x64-preview.msi"
+    Move-Item -Force "$work\msi\passkmp-$version.msi" (Join-Path $output $msi)
     Write-Output "Made $(Join-Path $output $msi)"
 } finally {
     Remove-Item -Recurse -Force $work

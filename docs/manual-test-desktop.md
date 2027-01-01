@@ -951,13 +951,13 @@ on the Linux computer, from A1, A2 and D1. Do part C first.
 ### D13. Windows
 
 **None of this has ever run on Windows**, so expect to find faults. Use the test YubiKey and the test repository, and
-`~/passkmp-test` on the Linux computer, as in D12. You need a JDK 25, with `JAVA_HOME` set to it, and the WiX Toolset.
+`~/passkmp-test` on the Linux computer, as in D12. You need Python 3.11.4 or later, and the WiX Toolset.
 
 - [ ] In PowerShell, from the root of this repository, build the installer and run it. It needs no administrator.
 
   ```powershell
   powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 "$HOME\passkmp-test\package"
-  Start-Process (Get-Item "$HOME\passkmp-test\package\passkmp-*.msi").FullName
+  Start-Process (Get-Item "$HOME\passkmp-test\package\passkmp-*-preview.msi").FullName
   ```
 
   - *If the script fails at once:* note what PowerShell says. It has never even been read by one.

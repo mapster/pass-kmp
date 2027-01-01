@@ -9,8 +9,8 @@
 #
 # Usage: scripts/package-macos.sh <output directory>
 #
-# The directory gets passkmp-<version>.dmg. jpackage on macOS wants a version that starts with at least 1, so 0.4.0 in
-# packaging/version becomes 1.4.0. The app has the icon that jpackage gives it.
+# The directory gets passkmp-<version>-macos-arm64-preview.dmg, with the version in packaging/version. jpackage on macOS
+# wants a version that starts with at least 1, so macOS is told 1.4.0 for 0.4.0. The app has the icon that jpackage gives it.
 #
 # The app has the licences of what it contains, in licences.json, which scripts/licences.py makes. packaging/copyright
 # is only in the Debian package.
@@ -32,7 +32,8 @@ output="$1"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 version="$(< "$root/packaging/version")"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "packaging/version isn't like 1.2.3: $version"
-if [[ "$version" == 0.* ]]; then version="1.${version#0.}"; fi
+told="$version"
+if [[ "$version" == 0.* ]]; then told="1.${version#0.}"; fi
 
 work=
 cleanup() {
@@ -47,12 +48,13 @@ mkdir -p -- "$root/build" "$output"
 work="$(mktemp -d "$root/build/package-macos.XXXXXXXXXX")"
 JAVA_HOME="$("$root/scripts/java.py" home)"
 export JAVA_HOME
-"$root/scripts/build-image.sh" "$work/image" "$version"
+"$root/scripts/build-image.sh" "$work/image" "$told"
 
 mkdir -- "$work/dmg"
-"$work/image/jdk/bin/jpackage" --type dmg --name passkmp --app-version "$version" \
+"$work/image/jdk/bin/jpackage" --type dmg --name passkmp --app-version "$told" \
     --app-image "$work/image/passkmp-app.app" --dest "$work/dmg" --temp "$work/temp"
-dmg="passkmp-$version.dmg"
-[[ -f "$work/dmg/$dmg" ]] || fail "jpackage didn't make $dmg"
-mv -f -- "$work/dmg/$dmg" "$output/$dmg"
+made="$work/dmg/passkmp-$told.dmg"
+[[ -f "$made" ]] || fail "jpackage didn't make passkmp-$told.dmg"
+dmg="passkmp-$version-macos-arm64-preview.dmg"
+mv -f -- "$made" "$output/$dmg"
 echo "Made $output/$dmg"
