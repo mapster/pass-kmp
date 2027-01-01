@@ -67,9 +67,11 @@ jobs:
           cat > "$RUNNER_TEMP/part" <<'END'
           set -euo pipefail
           log="$RUNNER_TEMP/log"
-          mapfile -t mine < <(sed -nE 's/^    SelfTestFunction\(TestPhone::`([^`]+)`.*/\1/p' \
-              test/androidTestApp/src/SelfTests.kt | awk -v part="$PART" 'NR % 3 == part')
-          [[ ${#mine[@]} -gt 0 ]]
+          file=test/androidTestApp/src/SelfTests.kt
+          mapfile -t all < <(grep -oP 'TestPhone::`\K[^`]+' "$file")
+          # So that none is left out when the file is written in another way.
+          [[ ${#all[@]} -eq "$(grep -c '^    SelfTestFunction(' "$file")" ]]
+          mapfile -t mine < <(printf '%s\n' "${all[@]}" | awk -v part="$PART" 'NR % 3 == part')
           echo "${#mine[@]} self-tests"
           status=0
           scripts/android-selftest.sh "${mine[@]}" | tee "$log" || status=$?
