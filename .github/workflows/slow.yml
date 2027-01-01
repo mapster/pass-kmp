@@ -1,0 +1,82 @@
+# The tests that take too long for every change: those that open windows, and the Android app on a virtual phone.
+name: Slow tests
+on:
+  push:
+    branches: [routsi/build-release]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-of-the-app:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Packages
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y libgl1 libfontconfig1 fonts-noto-core pcscd libxi6 libxrender1 libxtst6 \
+              sway xwayland dbus xdotool grim wl-clipboard xclip foot waybar mako-notifier
+      # Before the time of the session begins.
+      - name: Build
+        run: ./kotlin build -p jvm
+      - name: Tests with windows
+        run: |
+          UI_SESSION_TIMEOUT=1200 scripts/ui-session.sh ./kotlin test -p jvm -m desktopApp --include-tag sway
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: reports-windows-of-the-app
+          path: build/reports
+          if-no-files-found: ignore
+
+  phone:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+              sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: The virtual phone
+        run: |
+          df -h /
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools \
+              "system-images;android-37.2;google_apis_playstore;x86_64" > /dev/null
+          df -h /
+      - name: A third of the self-tests
+        env:
+          PART: ${{ matrix.part }}
+          SELFTEST_VARIANT: release
+          ANDROID_SESSION_TIMEOUT: 4200
+        run: |
+          cat > "$RUNNER_TEMP/part" <<'END'
+          set -euo pipefail
+          log="$RUNNER_TEMP/log"
+          mapfile -t mine < <(sed -nE 's/^    SelfTestFunction\(TestPhone::`([^`]+)`.*/\1/p' \
+              test/androidTestApp/src/SelfTests.kt | awk -v part="$PART" 'NR % 3 == part')
+          [[ ${#mine[@]} -gt 0 ]]
+          echo "${#mine[@]} self-tests"
+          status=0
+          scripts/android-selftest.sh "${mine[@]}" | tee "$log" || status=$?
+          [[ $status -ne 0 ]] || exit 0
+          mapfile -t failed < <(sed -nE 's/^FAILED  (.*) \([0-9]+ s\)$/\1/p' "$log")
+          [[ ${#failed[@]} -gt 0 ]] || exit "$status"
+          printf '::warning::Failed at first: %s\n' "${failed[@]}"
+          scripts/android-selftest.sh "${failed[@]}"
+          END
+          scripts/android-session.sh bash "$RUNNER_TEMP/part"

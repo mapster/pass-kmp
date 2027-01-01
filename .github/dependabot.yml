@@ -1,0 +1,11 @@
+# The libraries of the app aren't here: Dependabot can't read libs.versions.toml for the Kotlin Toolchain's modules, and
+# each new version has to be looked into.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
