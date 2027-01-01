@@ -79,6 +79,8 @@ cat > "$dir/avd/phone.ini" <<EOF
 avd.ini.encoding=UTF-8
 path=$dir/avd/phone.avd
 EOF
+# hw.mainKeys=no gives it a navigation bar, as real phones have. Without one, the lowest row of an app is where the
+# launcher listens for a swipe up: it comes to the front for a moment at each tap there, and a HOME key then gets lost.
 cat > "$dir/avd/phone.avd/config.ini" <<EOF
 avd.ini.encoding=UTF-8
 AvdId=phone
@@ -94,6 +96,7 @@ hw.keyboard=yes
 hw.lcd.density=420
 hw.lcd.height=2400
 hw.lcd.width=1080
+hw.mainKeys=no
 hw.ramSize=3072
 hw.sdCard=no
 image.sysdir.1=system-images/$image/
