@@ -6,9 +6,10 @@
 # Usage: scripts/android-selftest.sh [--list | <name>...]
 #
 # A name may be a part of one, such as "autofill". Ends with 0 when all pass, and with 1 when one fails, after showing
-# why, and what the app logged. When the session fails or takes too long, it ends as android-session.sh does, with 125
-# or 124, and after a signal with 128 and its number. ANDROID_SESSION_TIMEOUT is the limit for all of them, here 2400
-# by default, as a full run takes nearly half an hour. See android-session.sh, which says what else is needed.
+# why, what the app logged, and which windows got the last touches. When the session fails or takes too long, it ends as
+# android-session.sh does, with 125 or 124, and after a signal with 128 and its number. ANDROID_SESSION_TIMEOUT is the
+# limit for all of them, here 2400 by default, as a full run takes nearly half an hour. See android-session.sh, which
+# says what else is needed.
 #
 # SELFTEST_VARIANT=release      tests the release build, signed with a key that is made for it and deleted. It also
 #                               builds the release of androidApp, and checks what is in it. Needs build-tools in the
@@ -185,6 +186,9 @@ for name in "${tests[@]}"; do
         ! grep -qxF -- "$name" <<< "$two_parts" || { echo "--- the first part:"; cat "$SELFTEST_DIR/before"; }
         echo "--- the log of the app:"
         phone logcat -d --uid="$uid" '*:W' | tail -n 150 || true
+        # Android only says it when it is another window than before. Nothing empties this log between the tests.
+        echo "--- the windows that got the last touches, maybe from before this test. It is $(phone shell date +%T):"
+        phone logcat -d -b events -s input_interaction | grep input_interaction | tail -n 10 || true
         echo "---"
     fi
     if [[ -n "${SELFTEST_SCREENSHOTS:-}" ]] && phone shell "ls $files/screenshots" > /dev/null 2>&1; then
