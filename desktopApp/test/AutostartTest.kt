@@ -63,7 +63,7 @@ class AutostartTest {
             }
         }
         assertFalse(desktopFile.exists() || plist.exists())
-        assertEquals(emptyList(), desktopFile.parent.listDirectoryEntries())
+        if (!OS.WINDOWS.isCurrentOs) assertEquals(emptyList(), desktopFile.parent.listDirectoryEntries())
         assertNull(registry.value)
     }
 

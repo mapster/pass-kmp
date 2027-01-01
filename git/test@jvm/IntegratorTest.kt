@@ -855,7 +855,9 @@ class IntegratorTest {
 
         assertEquals(Unit.ok(), InterruptedIntegration(repository, caseInsensitive = true).finish())
 
-        assertEquals(mapOf("Personal/a.gpg" to "mine", "personal/b.gpg" to "b2"), disk())
+        // The directory is still there, and where its name is the same, it keeps the one that it has.
+        val b = if (ignoresCase) "Personal/b.gpg" else "personal/b.gpg"
+        assertEquals(mapOf("Personal/a.gpg" to "mine", b to "b2"), disk())
     }
 
     @Test

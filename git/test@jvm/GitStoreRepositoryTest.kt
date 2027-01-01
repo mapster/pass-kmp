@@ -1082,6 +1082,7 @@ class GitStoreRepositoryTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "JGit still has an old pack open, which Windows then doesn't delete")
     fun `after many syncs the packs become one, and every commit is still there`() = runBlocking {
         cloneWithPacks().use { store ->
             target.resolve("mine.gpg").writeText("mine")

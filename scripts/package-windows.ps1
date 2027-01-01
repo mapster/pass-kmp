@@ -74,7 +74,7 @@ try {
     $modules = 'java.base,java.desktop,java.smartcardio,java.naming,java.logging,java.management,java.xml,java.rmi,' +
         'jdk.unsupported,jdk.crypto.ec,jdk.security.auth'
     $arguments = @(
-        '--type', 'msi', '--name', 'passkmp', '--app-version', $version,
+        '--verbose', '--type', 'msi', '--name', 'passkmp', '--app-version', $version,
         '--description', 'Password manager for pass stores, with the key on a YubiKey',
         '--input', "$work\unpacked\BOOT-INF\lib",
         '--main-jar', 'desktopApp-jvm.jar', '--main-class', 'no.rosbach.pass.MainKt',

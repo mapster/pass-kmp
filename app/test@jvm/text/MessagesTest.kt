@@ -334,7 +334,7 @@ class MessagesTest {
 
         val directory = Path.of("/example/aside/1")
         val both = SetAside(directory, listOf("a"), listOf("a", "b"))
-        assertEquals("1 file moved to /example/aside/1. 2 files put back.", both.message())
+        assertEquals("1 file moved to $directory. 2 files put back.", both.message())
         assertEquals("1 file put back.", SetAside(directory, emptyList(), listOf("a")).message())
     }
 
