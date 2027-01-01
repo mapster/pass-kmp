@@ -325,6 +325,10 @@ def main():
     parser.add_argument("--write", action="store_true", help="first make the files that are made from components.toml")
     options = parser.parse_args()
     trees = read_trees(ROOT)
+    if problems_of_source(ROOT, trees):
+        # When the toolchain couldn't download what a library needs, it leaves that out, and doesn't say so.
+        print("Something is wrong, so this asks ./kotlin once more", file=sys.stderr)
+        trees = read_trees(ROOT)
     if options.write and not problems_of_source(ROOT, trees):
         for name, text in outputs(ROOT).items():
             (ROOT / name).parent.mkdir(parents=True, exist_ok=True)

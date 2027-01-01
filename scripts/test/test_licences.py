@@ -1,3 +1,4 @@
+import io
 import json
 import re
 import sys
@@ -5,6 +6,7 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from project_copy import ROOT, copy_project
 
@@ -68,6 +70,17 @@ Module desktopApp
         )
         # Neither headings nor our own modules are lines that it can't read.
         self.assertEqual([], licences.unread(tree))
+
+    def test_it_asks_again_when_something_is_wrong(self):
+        # As the toolchain leaves out what it couldn't download, and says nothing of it.
+        half = {app: "".join(tree.splitlines(True)[:12]) for app, tree in self.trees.items()}
+        for answers, status in (([self.trees], 0), ([half, self.trees], 0), ([half, half], 1)):
+            with mock.patch.object(licences, "read_trees", side_effect=answers) as asked, \
+                    mock.patch.object(sys, "argv", ["licences.py"]), mock.patch("sys.stderr", io.StringIO()):
+                with self.assertRaises(SystemExit) as end:
+                    licences.main()
+            self.assertEqual(status, end.exception.code)
+            self.assertEqual(len(answers), asked.call_count)
 
     def test_the_project_is_right(self):
         self.assertEqual([], licences.problems(self.root, self.trees))
