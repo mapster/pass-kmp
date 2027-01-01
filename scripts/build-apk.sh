@@ -2,7 +2,7 @@
 #
 # Builds the release of the Android app, and signs it with your key. It installs nothing, and never makes a key.
 #
-# Usage: PASSKMP_SIGN=<piv or a file> scripts/build-apk.sh <output directory>
+# Usage: PASSKMP_SIGN=<piv, a file or none> scripts/build-apk.sh <output directory>
 #
 # The directory gets passkmp_<version>.apk, with the version in packaging/version. One that is there already is replaced.
 #
@@ -10,6 +10,8 @@
 #                             it gets there. Only one YubiKey may be plugged in, and it must stay until the end.
 # PASSKMP_SIGN=<file>         signs with a key in a keystore, such as a PKCS#12 file. It must be outside of any git
 #                             repository.
+# PASSKMP_SIGN=none           signs nothing, and makes passkmp-<version>-unsigned.apk, which no phone takes. That is for
+#                             GitHub, which has no key.
 # PASSKMP_SIGN_ALIAS=<name>   which key it is, when there are several. Without it, the script then lists them and stops.
 # PASSKMP_PKCS11=<library>    the PKCS#11 library for the YubiKey. By default, it is that of Debian's package ykcs11.
 #
@@ -38,6 +40,7 @@ sign="${PASSKMP_SIGN:-}"
 [[ -n "$sign" ]] || fail "PASSKMP_SIGN must say what to sign the app with:
   PASSKMP_SIGN=piv      a key on a YubiKey
   PASSKMP_SIGN=<file>   a key in a keystore outside of any git repository
+  PASSKMP_SIGN=none     nothing, which makes an app that no phone takes
 docs/android-signing-key.md says how to make one." 2
 version="$(< "$root/packaging/version")"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "packaging/version isn't like 1.2.3: $version"
@@ -52,7 +55,7 @@ done
 
 normalized() { tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]'; }
 wanted=
-if [[ -e "$root/packaging/android-certificate" ]]; then
+if [[ "$sign" != none && -e "$root/packaging/android-certificate" ]]; then
     wanted="$(normalized < "$root/packaging/android-certificate")"
     [[ "$wanted" =~ ^[0-9a-f]{64}$ ]] || fail "packaging/android-certificate has no SHA-256"
 fi
@@ -124,7 +127,7 @@ if [[ "$sign" == piv ]]; then
     echo "security.provider.$((last + 1))=SunPKCS11 $work/pkcs11.cfg" > "$work/java.security"
     java+=("-Djava.security.properties=$work/java.security")
     store=(--ks NONE --ks-type PKCS11)
-else
+elif [[ "$sign" != none ]]; then
     [[ -f "$sign" ]] || fail "There is no file $sign. For a YubiKey, it is PASSKMP_SIGN=piv."
     file="$(realpath -- "$sign")"
     directory="$file"
@@ -135,7 +138,7 @@ else
     done
     store=(--ks "$file")
 fi
-[[ -z "${PASSKMP_SIGN_ALIAS:-}" ]] || store+=(--ks-key-alias "$PASSKMP_SIGN_ALIAS")
+[[ "$sign" == none || -z "${PASSKMP_SIGN_ALIAS:-}" ]] || store+=(--ks-key-alias "$PASSKMP_SIGN_ALIAS")
 
 # --- The app ---
 
@@ -146,6 +149,19 @@ scripts/licences.py
 unsigned="build/tasks/_androidApp_buildAndroidRelease/gradle-project-release-unsigned.apk"
 [[ -f "$unsigned" ]] || fail "The toolchain made no $unsigned. Does something tell it to sign the app itself?"
 scripts/check-manifests.py --apk "$unsigned" --aapt2 "$tools/aapt2"
+
+# Puts a file in the output directory, all of it or nothing.
+put() {
+    mkdir -p -- "$output"
+    cp -- "$1" "$output/$2.part"
+    mv -f -- "$output/$2.part" "$output/$2"
+    echo "Made $output/$2"
+}
+
+if [[ "$sign" == none ]]; then
+    put "$unsigned" "passkmp-$version-unsigned.apk"
+    exit
+fi
 
 if [[ "$sign" == piv ]]; then
     # The build took minutes. Whatever is plugged in now gets the PIN, so it must still be the same.
@@ -195,8 +211,4 @@ Nothing was made."
 fi
 [[ -n "$wanted" ]] || echo "packaging/android-certificate isn't there, so this wasn't compared with anything."
 
-mkdir -p -- "$output"
-apk="passkmp_$version.apk"
-cp -- "$work/signed.apk" "$output/$apk.part"
-mv -f -- "$output/$apk.part" "$output/$apk"
-echo "Made $output/$apk"
+put "$work/signed.apk" "passkmp_$version.apk"
