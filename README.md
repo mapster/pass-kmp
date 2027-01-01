@@ -4,12 +4,9 @@ An app for the password stores of [pass](https://www.passwordstore.org/), "the s
 key on your YubiKey. It needs no gpg, git or ssh. Install it, connect the YubiKey, and give it the address of your
 repository.
 
-<p>
-  <img src="docs/pictures/popup.png" height="300"
-    alt="The popup on the computer: a search field, and the entries that it found">
-  <img src="docs/pictures/phone-fill.png" height="300"
-    alt="A login that is filled in on the phone: the app offers an entry, and then asks for the YubiKey">
-</p>
+| On the computer | On the phone |
+|---|---|
+| ![The popup: a search field, and the entries that it found](docs/pictures/popup.png) | ![A login that is filled in: the app offers an entry, and then asks for the YubiKey](docs/pictures/phone-fill.png) |
 
 ## Is it for you?
 
