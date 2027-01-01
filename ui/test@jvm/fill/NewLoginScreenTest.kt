@@ -350,7 +350,7 @@ class NewLoginScreenTest {
     @Test
     @DisabledOnOs(
         OS.WINDOWS,
-        disabledReason = "Fill now takes too long there, and nobody knows why. Only phones have this screen",
+        disabledReason = "Fill now often takes too long there, and nobody knows why. Only phones have this screen",
     )
     fun `everything can be reached, on each phone`() {
         for (phone in phones) {
