@@ -225,7 +225,7 @@ def check_release_key():
     if wanted.exists() and (expected := re.sub(r"[:\s]", "", wanted.read_text()).lower()) != found:
         problems.append(f"packaging/{certificate.name} has the SHA-256 {found}, and packaging/{wanted.name} has {expected}")
     # A certificate has its public key just as the file with the key has it.
-    if content(key) not in content(certificate):
+    if not content(key) or content(key) not in content(certificate):
         problems.append(f"packaging/{key.name} isn't the key in packaging/{certificate.name}")
 
 

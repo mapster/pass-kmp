@@ -5,6 +5,10 @@
 # Java needs the first one. use_token adds to them.
 java=(--enable-native-access=ALL-UNNAMED)
 wanted=
+# Which key signs, when the store has several.
+sign_alias="${PASSKMP_SIGN_ALIAS:-}"
+# What look_at_token says at the end, when it fails. It is another thing once the PIN was sent.
+unsent="No PIN was sent."
 
 # Sets `tools` and `signer`, which are of the newest build-tools.
 find_tools() {
@@ -43,7 +47,7 @@ look_at_token() {
         fail "Can't look for the YubiKey with $library. Is pcscd running?"
     local found names certificates
     mapfile -t found < <(sed -n 's/^token\t//p' "$work/tokens")
-    [[ ${#found[@]} -gt 0 ]] || fail "No YubiKey is plugged in, or another program is holding it. No PIN was sent."
+    [[ ${#found[@]} -gt 0 ]] || fail "No YubiKey is plugged in, or another program is holding it. $unsent"
     if [[ ${#found[@]} -gt 1 ]]; then
         printf '%s\n' "Several are plugged in:" "${found[@]#*$'\t'}" >&2
         fail "Leave only the one with the signing key, so that no other gets its PIN."
@@ -51,19 +55,26 @@ look_at_token() {
     place="${found[0]%%$'\t'*}"
     token="${found[0]#*$'\t'}"
 
-    # Java only finds a key by its certificate, and calls it as that is called.
+    # Java only finds a key by its certificate, and calls it as that is called. A YubiKey may show others than that of the
+    # key, such as the one for attestation.
+    sign_alias="${PASSKMP_SIGN_ALIAS:-}"
     mapfile -t names < <(sed -n 's/^certificate\t[^\t]*\t[^\t]*\t//p' "$work/tokens")
-    if [[ -z "${PASSKMP_SIGN_ALIAS:-}" && ${#names[@]} -gt 1 ]]; then
-        printf '%s\n' "There are several certificates on $token:" "${names[@]}" >&2
-        fail "Name that of the key in PASSKMP_SIGN_ALIAS. No PIN was sent."
+    if [[ -z "$sign_alias" && ${#names[@]} -gt 1 ]]; then
+        [[ -z "$wanted" ]] || sign_alias="$(WANTED="$wanted" \
+            awk -F '\t' '$1 == "certificate" && $3 == ENVIRON["WANTED"] { print $4; exit }' "$work/tokens")"
+        if [[ -z "$sign_alias" ]]; then
+            printf '%s\n' "There are several certificates on $token:" "${names[@]}" >&2
+            [[ -z "$wanted" ]] || fail "None of them is the one in packaging/android-certificate. $unsent"
+            fail "Name that of the key in PASSKMP_SIGN_ALIAS. $unsent"
+        fi
     fi
-    mapfile -t certificates < <(NAME="${PASSKMP_SIGN_ALIAS:-${names[0]:-}}" \
+    mapfile -t certificates < <(NAME="${sign_alias:-${names[0]:-}}" \
         awk -F '\t' '$1 == "certificate" && $4 == ENVIRON["NAME"] { print $3 }' "$work/tokens")
     [[ ${#certificates[@]} -eq 1 ]] ||
-        fail "$token has no certificate${PASSKMP_SIGN_ALIAS:+ called $PASSKMP_SIGN_ALIAS} to sign with, or several. No PIN was sent."
+        fail "$token has no certificate${sign_alias:+ called $sign_alias} to sign with, or several. $unsent"
     [[ -z "$wanted" || "${certificates[0]}" == "$wanted" ]] || fail "The key on $token has the certificate
 ${certificates[0]}, and packaging/android-certificate has
-$wanted. A phone with the app would refuse this one. No PIN was sent."
+$wanted. A phone with the app would refuse this one. $unsent"
     printf '%s\n' "$token" "${certificates[0]}" > "$work/token"
 }
 
@@ -76,7 +87,7 @@ use_token() {
     last="$(sed -n 's/^security\.provider\.\([0-9]*\)=.*/\1/p' "$home/conf/security/java.security" | sort -n | tail -n 1)"
     [[ -n "$last" ]] || fail "Can't read which providers the Java in $home has"
     echo "security.provider.$((last + 1))=SunPKCS11 $work/pkcs11.cfg" > "$work/java.security"
-    java+=("-Djava.security.properties=$work/java.security")
+    java=("${java[0]}" "-Djava.security.properties=$work/java.security")
     store=(--ks NONE --ks-type PKCS11)
     # Not `slot`: Java then never asks for the list of slots, and ykcs11 has none before that.
     printf 'name = passkmp\nlibrary = "%s"\nslotListIndex = %s\n' "$library" "$place" > "$work/pkcs11.cfg"
@@ -85,7 +96,7 @@ use_token() {
 # Signs an Android app: sign_apk <unsigned> <signed>. `store` has the options that say with what, and `sign` is piv, or
 # else `file` is a keystore. Without version 4, which is another file, and one more touch.
 sign_apk() {
-    [[ -z "${PASSKMP_SIGN_ALIAS:-}" ]] || store+=(--ks-key-alias "$PASSKMP_SIGN_ALIAS")
+    [[ -z "$sign_alias" ]] || store+=(--ks-key-alias "$sign_alias")
     if ! java "${java[@]}" -jar "$signer" sign "${store[@]}" --ks-pass stdin --v4-signing-enabled false \
         --out "$2" "$1" 2> "$work/errors"; then
         if grep -q CKR_PIN_INCORRECT "$work/errors"; then

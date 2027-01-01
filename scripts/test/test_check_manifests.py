@@ -134,6 +134,10 @@ class CheckManifestsTest(unittest.TestCase):
         self.assertEqual(
             ["packaging/release-key.pem isn't the key in packaging/release-certificate.pem"], self.check())
 
+        (packaging / "release-key.pem").write_text("")
+        self.assertEqual(
+            ["packaging/release-key.pem isn't the key in packaging/release-certificate.pem"], self.check())
+
         (packaging / "release-key.pem").unlink()
         self.assertEqual(
             ["packaging must have both release-certificate.pem and release-key.pem, or neither"], self.check())

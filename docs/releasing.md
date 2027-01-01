@@ -23,7 +23,7 @@ builds the app only for themselves needs [CONTRIBUTING.md](./CONTRIBUTING.md#a-n
   ```
 
   It needs no PIN. It writes `packaging/release-certificate.pem` and `packaging/release-key.pem`, which is what a
-  download is checked with. Commit both, and push `main`.
+  download is checked with. Commit both, and get them on `main`.
 
 **It costs nothing.** In a public repository, GitHub's ordinary machines are free, and the workflows use no others. The
 files between the jobs are gone after a day. `scripts/test/test_workflows.py` checks both. In a private repository,
@@ -32,7 +32,8 @@ all this would count, and the machines for macOS cost ten times as much as those
 ## 1. Raise the version
 
 In [the four places](./CONTRIBUTING.md#a-new-library-and-a-new-version), and write a part for it in
-[changes.md](./changes.md), for the users of the app. The draft shows it. Push `main`.
+[changes.md](./changes.md), for the users of the app. The draft shows it. Get
+that on `main`. The rules there may want a pull request for it.
 
 **Nothing has to be tried by hand.** When a change might affect what only a person can check, this helps to choose, at
 best with the signed files of the draft:
@@ -69,7 +70,8 @@ scripts/sign-release.sh
 
 It downloads the files and checks that GitHub built each of them from this commit, on `main`. Then it asks for the PIN
 of the PIV application, once. Touch the YubiKey each time it blinks. It signs the Android app, and a list with the
-checksum of every file, and uploads both. **It never publishes.** If it stops halfway, run it again.
+checksum of every file, and uploads both. **It never publishes.** At the end it downloads the draft
+again, to check what is there. If it stops halfway, run it again. For a draft that is signed, that only checks it.
 
 Before it asks for the PIN, it refuses
 
@@ -80,7 +82,8 @@ Before it asks for the PIN, it refuses
 - **missing or unknown files.** Nobody should have added any: look who did, delete the draft, and make another.
 - **a file without proof.** Either GitHub couldn't be asked, and trying again helps, or the file isn't what was built.
   **Don't sign then**: delete the draft, and find out how it got there.
-- **another YubiKey, or several.**
+- **another YubiKey, or several.** It looks again right before it sends the PIN, both times.
+- **a PIN that can't be one**, which costs no attempt.
 
 A wrong PIN costs one attempt, and it stops there. [The key that signs the Android app](./android-signing-key.md) says
 more about the PIN, and what to do when the key is lost.

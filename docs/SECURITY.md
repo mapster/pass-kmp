@@ -91,13 +91,13 @@ key is on a YubiKey of the developer, and also signs the Android app. Take the p
 from the release:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/mapster/pass-kmp/main/packaging/release-key.pem
-openssl dgst -sha256 -verify release-key.pem -signature SHA256SUMS.sig SHA256SUMS
+curl -fsSLO https://raw.githubusercontent.com/mapster/pass-kmp/main/packaging/release-key.pem &&
+openssl dgst -sha256 -verify release-key.pem -signature SHA256SUMS.sig SHA256SUMS &&
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-The second says `Verified OK`, and the third says `OK` after each file that you have. The SHA-256 of the certificate,
-which `apksigner verify --print-certs` prints for the APK, is
+**It must say `Verified OK`.** Otherwise it stops there, and the files aren't ours. Then it says `OK` after each file
+that you have. The SHA-256 of the certificate, which `apksigner verify --print-certs` prints for the APK, is
 
 ```text
 2e821a7d88d41e97b09ca9aa94bb1a8d8adf526cae016d08663956a5adacb0ac

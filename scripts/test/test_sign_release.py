@@ -67,6 +67,9 @@ elif arguments[0] == "release":
             if file.name == settings["refused"]:
                 sys.exit("the network is gone")
             shutil.copy(file, assets)
+            if file.name == settings["spoils"]:
+                # Somebody else does this at the same time.
+                next(assets.glob("*.deb")).write_text("another")
     elif command == "delete-asset":
         (assets / arguments[3]).unlink()
     else:
@@ -112,10 +115,10 @@ class SignReleaseTest(unittest.TestCase):
             (self.assets / name).write_bytes(source if name == SOURCE else name.encode())
         shutil.copy(APK, self.assets / UNSIGNED)
         self.settings = {"push": True, "draft": True, "tag": f"v{VERSION}", "commit": self.commit, "unproven": "",
-                         "refused": ""}
+                         "refused": "", "spoils": ""}
         self.stand_in("gh", GH)
         # What java is asked, to see how often a PIN is sent.
-        self.stand_in("java", '#!/bin/sh\necho "$*" >> "@STATE@/java"\nexec "@JAVA@" "$@"\n')
+        self.stand_in("java", '#!/bin/sh\necho "$*" >> "@STATE@/java"\nenv >> "@STATE@/environment"\nexec "@JAVA@" "$@"\n')
 
     def stand_in(self, name, text):
         text = text.replace("@STATE@", str(self.state)).replace("@PYTHON@", sys.executable)
@@ -156,12 +159,28 @@ class SignReleaseTest(unittest.TestCase):
         self.run_it("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "test")
         self.commit = self.run_it("git", "rev-parse", "HEAD").strip()
 
-    def sign(self, *arguments, pin=PIN, **settings):
+    def sign(self, *arguments, pin=PIN, end="\n", **settings):
         (self.state / "settings.json").write_text(json.dumps({**self.settings, **settings}))
-        for log in ("calls", "java"):
+        for log in ("calls", "java", "environment"):
             (self.state / log).unlink(missing_ok=True)
         return subprocess.run([self.project / "scripts/sign-release.sh", *arguments], cwd=self.directory,
-                              env=self.environment, input=pin + "\n", capture_output=True, text=True, timeout=120)
+                              env=self.environment, input=pin + end, capture_output=True, text=True, timeout=120)
+
+    def swap_token_at(self, look):
+        """From this look at the token on, another one is plugged in."""
+        scripts = self.project / "scripts"
+        (scripts / "list-tokens.py").rename(scripts / "real.py")
+        (scripts / "list-tokens.py").write_text(f"""import subprocess, sys
+from pathlib import Path
+looks = Path("{self.state}/looks")
+count = int(looks.read_text()) + 1 if looks.exists() else 1
+looks.write_text(str(count))
+done = subprocess.run([sys.executable, Path(__file__).with_name("real.py"), *sys.argv[1:]], capture_output=True, text=True)
+print(done.stdout.replace("serial number", "serial number 9" if count >= {look} else "serial number"), end="")
+sys.exit(done.returncode)
+""")
+        self.commit_all()
+        self.settings["commit"] = self.commit
 
     def draft_names(self):
         return sorted(file.name for file in self.assets.iterdir())
@@ -288,6 +307,81 @@ class SignReleaseTest(unittest.TestCase):
             (self.project / "packaging" / name).unlink()
         self.commit_all()
         self.assert_refused("--write-key", commit=self.commit)
+
+    def test_a_pin_that_cannot_be_one_is_not_sent(self):
+        # apksigner would try the first in two encodings, which costs two attempts.
+        for pin in ("12345ø", "12345", "123456789", "12345\t"):
+            with self.subTest(pin):
+                self.assert_refused("6 to 8", pin=pin)
+
+    def test_a_part_of_a_pin_is_not_sent(self):
+        self.assert_refused("No PIN was sent", pin="1234567", end="")
+
+    def test_the_pin_is_in_no_environment(self):
+        self.environment |= {"pin": "exported", "SHELLOPTS": "allexport:xtrace"}
+        done = self.sign()
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertNotIn(PIN, (self.state / "environment").read_text() + done.stdout + done.stderr)
+
+    def test_another_token_before_the_prompt(self):
+        self.swap_token_at(2)
+        self.assert_refused("Another YubiKey", "No PIN was sent")
+
+    def test_another_token_while_the_pin_is_typed(self):
+        self.swap_token_at(3)
+        self.assert_refused("Another YubiKey", "No PIN was sent")
+
+    def test_another_token_after_the_app_is_signed(self):
+        self.swap_token_at(4)
+        self.assert_refused("Another YubiKey", "Nothing was uploaded", pins=1)
+
+    def test_the_right_one_of_several_certificates_is_found(self):
+        # As a YubiKey also shows the one for attestation.
+        directory = self.directory / "attestation"
+        directory.mkdir()
+        self.run_it("openssl", "req", "-x509", "-newkey", "rsa:2048", "-days", "2", "-subj", "/CN=attestation", "-noenc",
+                    "-keyout", "key.pem", "-outform", "DER", "-out", "certificate", cwd=directory)
+        self.run_it("pkcs11-tool", "--module", LIBRARY, "--login", "--pin", PIN, "--token-label", "first",
+                    "--write-object", "certificate", "--type", "cert", "--id", "19", "--label", "Attestation",
+                    cwd=directory)
+        done = self.sign()
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        self.assert_checks_out()
+
+    def test_a_change_that_git_was_told_to_hide(self):
+        self.run_it("git", "update-index", "--assume-unchanged", "README.md")
+        (self.project / "README.md").write_text("changed")
+        self.assert_refused("README.md")
+
+    def test_a_new_file_that_git_was_told_to_hide(self):
+        self.run_it("git", "config", "status.showUntrackedFiles", "no")
+        (self.project / "new").write_text("new")
+        self.assert_refused("isn't committed")
+
+    def test_git_that_cannot_say(self):
+        (self.project / ".git/index").write_text("broken")
+        self.assert_refused("git")
+
+    def test_a_release_key_that_is_not_committed(self):
+        (self.project / ".git/info/exclude").write_text("*.pem\n")
+        self.run_it("git", "rm", "-q", "--cached", "packaging/release-key.pem")
+        self.commit_all()
+        self.assert_refused("release-key.pem", "committed", commit=self.commit)
+
+    def test_a_file_that_is_replaced_during_the_upload(self):
+        done = self.sign(spoils="SHA256SUMS.sig")
+        self.assertEqual(1, done.returncode, done.stdout)
+        self.assertIn("isn't right", done.stderr)
+        self.assertNotIn("Signed version", done.stdout)
+
+    def test_a_signed_draft_with_another_file(self):
+        self.sign()
+        for name in (DESKTOP[4], "SHA256SUMS.sig", f"passkmp_{VERSION}.apk"):
+            with self.subTest(name):
+                content = (self.assets / name).read_bytes()
+                (self.assets / name).write_bytes(b"another")
+                self.assert_refused("isn't right")
+                (self.assets / name).write_bytes(content)
 
     def test_no_pin_sends_none(self):
         self.assert_refused("No PIN was sent", pin="")
