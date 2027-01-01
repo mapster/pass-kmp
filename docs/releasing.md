@@ -58,7 +58,8 @@ only runs one.** All of them are for you to start, when that app has changed. It
 - **there is a newer Java.** Put its version and its checksums in `packaging/java`: `scripts/java.py` says where they
   are.
 - **`changes.md` says nothing of the version.**
-- **a test fails.** Its log says which. If nothing is wrong with the code, **Re-run failed jobs** tries again.
+- **a test fails.** Its log says which. Most get a second try by themselves, and are only a warning if that passes. If
+  nothing is wrong with the code, **Re-run failed jobs** tries again.
 - **GitHub has no free machine with macOS** for 15 minutes, which happens. **Re-run failed jobs**, later the same day,
   as the packages are only kept for a day. After that, press the button anew.
 

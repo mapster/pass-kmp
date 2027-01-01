@@ -365,7 +365,8 @@ class TrayAndAppTest {
         until("the main window is open") { desktop.isMainOpen }
         assertNotNull(desktop.app.card.prompt.value)
         enterPin()
-        until("it is synced") { desktop.main?.syncState?.value?.lastSynced != null }
+        // Only then is it over. Until that, another one would just join it.
+        until("it is told about") { syncs.size == 1 }
 
         onUi { desktop.closeMain() }
         val before = desktop.main?.syncState?.value?.lastSynced
