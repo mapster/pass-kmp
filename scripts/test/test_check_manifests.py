@@ -1,3 +1,5 @@
+import hashlib
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -101,6 +103,48 @@ class CheckManifestsTest(unittest.TestCase):
         for app in ("androidApp", "androidTestApp"):
             self.assertTrue(any(problem.startswith(f"{app}: its module.yaml must have") for problem in problems))
         self.assertIn('app/src/about/About.kt: VERSION must be "0.4.1", as in packaging/version', problems)
+
+    def write_key(self, name="release"):
+        """A certificate and its key in `packaging`. Returns the SHA-256 of the certificate."""
+        secret = self.root.parent / f"{self.root.name}-{name}.key"
+        self.addCleanup(secret.unlink, missing_ok=True)
+        certificate, key = self.root / "packaging/release-certificate.pem", self.root / "packaging/release-key.pem"
+        subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-subj", "/CN=throwaway", "-noenc",
+             "-keyout", secret, "-out", certificate], check=True, capture_output=True,
+        )
+        subprocess.run(["openssl", "x509", "-in", certificate, "-pubkey", "-noout", "-out", key], check=True)
+        return hashlib.sha256(ssl.PEM_cert_to_DER_cert(certificate.read_text())).hexdigest()
+
+    def test_what_signatures_are_checked_with_belongs_to_the_certificate_of_the_app(self):
+        packaging = self.root / "packaging"
+        digest = self.write_key()
+        (packaging / "android-certificate").write_text(digest + "\n")
+        self.assertEqual([], self.check())
+
+        key = (packaging / "release-key.pem").read_text()
+        other = self.write_key("other")
+        self.assertEqual(
+            [f"packaging/release-certificate.pem has the SHA-256 {other}, and packaging/android-certificate has {digest}"],
+            self.check(),
+        )
+
+        (packaging / "android-certificate").write_text(other + "\n")
+        (packaging / "release-key.pem").write_text(key)
+        self.assertEqual(
+            ["packaging/release-key.pem isn't the key in packaging/release-certificate.pem"], self.check())
+
+        (packaging / "release-key.pem").unlink()
+        self.assertEqual(
+            ["packaging must have both release-certificate.pem and release-key.pem, or neither"], self.check())
+
+    def test_a_copy_without_a_key_of_its_own_is_right(self):
+        packaging = self.root / "packaging"
+        for name in ("release-certificate.pem", "release-key.pem"):
+            (packaging / name).unlink(missing_ok=True)
+        self.assertEqual([], self.check())
+        (packaging / "android-certificate").unlink()
+        self.assertEqual([], self.check())
 
 
 if __name__ == "__main__":

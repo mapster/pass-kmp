@@ -5,11 +5,13 @@ The toolchain doesn't merge the manifest or resources of a library, so both apps
 differ in what is listed below. Nothing may be exported but the launcher activity and the autofill service. Both must
 ask Android about the browsers that `Browsers.kt` trusts, or they couldn't be told from others. Both have the version in
 packaging/version, as has `About.kt`. And no module may depend on one in `test`, such as the simulated card, except for
-its own tests.
+its own tests. What signatures of a release are checked with must be the key that signs the Android app.
 
 With --apk, it also looks into a release build of androidApp, where the libraries have added theirs. That needs --aapt2.
 """
 import argparse
+import base64
+import hashlib
 import posixpath
 import re
 import struct
@@ -206,6 +208,27 @@ def check_versions():
         problems.append(f'{constant}: VERSION must be "{version}", as in packaging/version')
 
 
+def check_release_key():
+    """That what the signatures of a release are checked with is the key that signs the Android app, if there is one."""
+    packaging = ROOT / "packaging"
+    certificate, key = packaging / "release-certificate.pem", packaging / "release-key.pem"
+    if certificate.exists() != key.exists():
+        problems.append(f"packaging must have both {certificate.name} and {key.name}, or neither")
+    if not certificate.exists() or not key.exists():
+        return
+
+    def content(file):
+        return base64.b64decode("".join(re.findall(r"^[\w+/=]+$", file.read_text(), re.MULTILINE)))
+
+    found = hashlib.sha256(content(certificate)).hexdigest()
+    wanted = packaging / "android-certificate"
+    if wanted.exists() and (expected := re.sub(r"[:\s]", "", wanted.read_text()).lower()) != found:
+        problems.append(f"packaging/{certificate.name} has the SHA-256 {found}, and packaging/{wanted.name} has {expected}")
+    # A certificate has its public key just as the file with the key has it.
+    if content(key) not in content(certificate):
+        problems.append(f"packaging/{key.name} isn't the key in packaging/{certificate.name}")
+
+
 def classes_in(dex):
     """The descriptors of the classes that are in a dex file, without those that are only named there."""
     def numbers(offset, count=1):
@@ -287,6 +310,7 @@ def main():
     check_files()
     check_dependencies()
     check_versions()
+    check_release_key()
     if options.apk:
         check_apk(options.apk, options.aapt2)
     for problem in problems:

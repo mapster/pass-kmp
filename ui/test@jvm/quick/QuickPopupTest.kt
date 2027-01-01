@@ -512,6 +512,8 @@ class QuickPopupTest {
             show()
             val ready = fixture.slowCard()
             typeText("sh\n123456\n")
+            // Otherwise the sync could be first, and its prompt would be what Escape is for.
+            await { fixture.isOpening }
             val elsewhere = fixture.useCardElsewhere()
             press(listOf(Key.Escape))
             ready.countDown()
