@@ -52,6 +52,7 @@ import java.net.ServerSocket
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -96,6 +97,11 @@ class SshConnectionTest {
     }
 
     private fun access(timeouts: SshTimeouts = SshTimeouts()) = GitAccess(credentials, knownHosts, timeouts)
+
+    /** For the next server of a test, which may get the port of the one before. */
+    private fun forgetHosts() {
+        val _ = directory.resolve("known_hosts").deleteIfExists()
+    }
 
     private fun trustServer(type: String = "ssh-ed25519") = knownHosts.trust(server.hostKey(type)).throwIfError()
 
@@ -185,6 +191,7 @@ class SshConnectionTest {
     fun `a host known by one key type is not reported as changed`() = runBlocking {
         for (type in GitTestServer.hostKeyTypes) {
             GitTestServer(directory.resolve("$type.git"), identity.publicKey).use { other ->
+                forgetHosts()
                 knownHosts.trust(other.hostKey(type)).throwIfError()
 
                 assertEquals(0.ok(), lsRemote(other.remote), type)
@@ -198,6 +205,7 @@ class SshConnectionTest {
             for (current in GitTestServer.hostKeyTypes - known) {
                 val directory = directory.resolve("$known-$current.git")
                 GitTestServer(directory, identity.publicKey, keyTypes = listOf(current)).use { other ->
+                    forgetHosts()
                     knownHosts.trust(other.hostKey(known)).throwIfError()
 
                     val fingerprint = other.hostKey(current).fingerprint

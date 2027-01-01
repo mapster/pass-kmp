@@ -2,6 +2,7 @@ package no.rosbach.pass.app.edit
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -93,6 +94,12 @@ class EntryEditorTest {
         assertNull(editor.state.value)
         clone.until { saved.size >= names.size }
         assertEquals(names.toList(), saved)
+    }
+
+    /** As [assertSaved], for more than one save. */
+    private suspend fun assertSavedAtLast(name: String) {
+        clone.until { editor.state.value == null }
+        assertSaved(name)
     }
 
     private fun isWiped(password: CharArray) = password.isNotEmpty() && password.all { it == '\u0000' }
@@ -484,6 +491,23 @@ class EntryEditorTest {
         type("mine")
         save()
         assertSaved(NEW, MAIL)
+    }
+
+    @Test
+    fun `a yes that comes before the save that asked is over begins another`() = runBlocking {
+        start(recipients = listOf(testKey, expiredKey))
+        createNew()
+        val seen = mutableListOf<EditorPhase?>()
+        // Unconfined, so it answers within that save.
+        val _ = clone.scope.launch(Dispatchers.Unconfined) {
+            editor.state.collect {
+                seen += it?.phase
+                if (it?.phase is EditorPhase.ConfirmExpired) editor.confirmExpired()
+            }
+        }
+        editor.save()
+        assertSavedAtLast(NEW)
+        assertEquals(EditorPhase.Saving, seen.dropLast(1).last(), "$seen")
     }
 
     @Test
