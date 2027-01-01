@@ -112,6 +112,9 @@ class NewLoginTest {
 
     private suspend fun untilTap() = clone.until { model.phase.value is QuickPhase.Tap }
 
+    /** Until the entry is decrypted and is being saved. The key is done some time before that. */
+    private suspend fun untilSaving() = clone.until { open.isBusy && model.phase.value == QuickPhase.Searching }
+
     private suspend fun tap() {
         untilTap()
         phone.hold(checkNotNull(clone.reader.card))
@@ -464,7 +467,7 @@ class NewLoginTest {
             model.update(clone.name(SHOP))
             untilTap()
             phone.hold(checkNotNull(clone.reader.card))
-            clone.until { clone.card.wanted.value == null && clone.card.busySince.value == null && !phoneIsAsked() }
+            untilSaving()
             file.writeBytes(clone.paths.store.resolve("$BANK.gpg").toFile().readBytes())
         }
         val problem = problem()
@@ -913,7 +916,7 @@ class NewLoginTest {
             model.update(clone.name(SHOP))
             untilTap()
             phone.hold(checkNotNull(clone.reader.card))
-            clone.until { clone.card.wanted.value == null && clone.card.busySince.value == null && !phoneIsAsked() }
+            untilSaving()
             clone.forgetPin()
         }
         assertEquals("pw", saved().oldPassword?.concatToString())
@@ -947,7 +950,7 @@ class NewLoginTest {
             model.update(clone.name(SHOP))
             untilTap()
             phone.hold(checkNotNull(clone.reader.card))
-            clone.until { clone.card.wanted.value == null && clone.card.busySince.value == null && !phoneIsAsked() }
+            untilSaving()
             assertTrue(open.isBusy)
             model.close()
         }
