@@ -204,28 +204,16 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
     }
 
     /**
-     * Goes to the home screen, and waits until nothing of this app has been on the screen for a while. Android opens it
-     * a moment after the key, so it would come over what is opened right after that.
-     *
-     * After a tap at the lower edge, which could become a swipe up, the launcher moves itself behind the app for a
-     * moment, and then puts the app in front again. Android does nothing for a key in between, so that is pressed again
-     * when the app is still there. Not before the first one must have worked: the next would come too late, as above.
+     * Goes to the home screen, and waits until nothing of this app is on the screen. Android opens it a moment after the
+     * key, so it would come over what is opened right after that.
      */
     fun home() {
         press(KeyEvent.KEYCODE_HOME)
-        var pressed = SystemClock.uptimeMillis()
-        var wasThere = pressed
         waitFor("the home screen") {
-            val isThere = windows().any { [window, root] ->
-                window.type == AccessibilityWindowInfo.TYPE_APPLICATION && root.packageName == APP
+            val isOurs = automation.windows.any {
+                it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root?.packageName == APP
             }
-            if (isThere && SystemClock.uptimeMillis() - pressed > HOME_MILLIS) {
-                press(KeyEvent.KEYCODE_HOME)
-                pressed = SystemClock.uptimeMillis()
-            }
-            val now = SystemClock.uptimeMillis()
-            if (isThere) wasThere = now
-            if (now - wasThere > GONE_MILLIS) Unit else null
+            if (isOurs) null else Unit
         }
     }
 
@@ -343,12 +331,6 @@ class Screen(private val automation: UiAutomation, private val screenshots: File
         /** For what moves or fades in. */
         const val SETTLING_MILLIS = 700L
         const val KEYBOARD_MILLIS = 3000L
-
-        /** The home screen takes up to 2 seconds, or 6 when Android keeps the key until a window has the focus. */
-        const val HOME_MILLIS = 6500L
-
-        /** Longer than the launcher is in front before it puts the app there again. */
-        const val GONE_MILLIS = 1000L
         const val SUGGESTION_MILLIS = 10_000L
         const val TYPING_MILLIS = 2000L
         const val TYPING_TRIES = 4
