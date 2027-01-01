@@ -2,8 +2,6 @@
 # mail. The newer one may close security holes: take it, and make a release.
 name: Java
 on:
-  push:
-    branches: [routsi/build-release]
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:

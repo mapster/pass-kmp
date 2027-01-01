@@ -1,4 +1,4 @@
-# The tests that take too long for every change: those that open windows, and the Android app on a virtual phone.
+# The tests that open windows, which take too long for every change.
 name: Slow tests
 on:
   workflow_dispatch:
@@ -33,49 +33,3 @@ jobs:
           path: build/reports
           if-no-files-found: ignore
           retention-days: 7
-
-  phone:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [0, 1, 2]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
-              sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: The virtual phone
-        run: |
-          df -h /
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools \
-              "system-images;android-37.2;google_apis_playstore;x86_64" > /dev/null
-          df -h /
-      - name: A third of the self-tests
-        env:
-          PART: ${{ matrix.part }}
-          SELFTEST_VARIANT: release
-          ANDROID_SESSION_TIMEOUT: 2400
-        run: |
-          set -o pipefail
-          log="$RUNNER_TEMP/log"
-          file=test/androidTestApp/src/SelfTests.kt
-          mapfile -t all < <(grep -oP 'TestPhone::`\K[^`]+' "$file")
-          # So that none is left out when the file is written in another way.
-          [[ ${#all[@]} -eq "$(grep -c '^    SelfTestFunction(' "$file")" ]]
-          mapfile -t mine < <(printf '%s\n' "${all[@]}" | awk -v part="$PART" 'NR % 3 == part')
-          echo "${#mine[@]} self-tests"
-          status=0
-          scripts/android-session.sh scripts/android-selftest.sh "${mine[@]}" | tee "$log" || status=$?
-          [[ $status -ne 0 ]] || exit 0
-          mapfile -t failed < <(sed -nE 's/^FAILED  (.*) \([0-9]+ s\)$/\1/p' "$log")
-          [[ ${#failed[@]} -gt 0 ]] || exit "$status"
-          printf '::warning::Failed at first: %s\n' "${failed[@]}"
-          # Once more, on a new virtual phone: sometimes one has no home screen, and then it never gets one.
-          scripts/android-session.sh scripts/android-selftest.sh "${failed[@]}"

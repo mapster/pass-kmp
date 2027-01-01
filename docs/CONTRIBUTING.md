@@ -162,7 +162,8 @@ They all have the Java that `packaging/java` names, which `scripts/java.py` down
 app starts, and `scripts/try-linux-packages.sh` does so for the packages for Linux, in containers.
 
 GitHub runs the tests for each change, on Linux, macOS and Windows. [Making a release](./releasing.md) says what else
-runs there, and how the developer makes a release. The machines are free, as the repository is public: use no others.
+runs there, and how the developer makes a release. The self-tests of the Android app don't run for a change, so run
+those yourself. The machines are free, as the repository is public: use no others.
 
 ## Propose a change
 

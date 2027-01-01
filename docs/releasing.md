@@ -42,6 +42,7 @@ best with the signed files of the draft:
 |---|---|
 | `card`, `crypto`, the PIN | [Desktop](./manual-test-desktop.md) A5 to A7, [Android](./manual-test-android.md) parts 3 and 4 |
 | `git`, or how the store is changed | Desktop A8, and part D up to D8 |
+| The Android app, or `ui` | All self-tests: `scripts/android-selftest.sh`, in half an hour, or the button of **Phone** |
 | Filling in on the phone | Android 1.6 to 1.8, and part 5 |
 | Windows, tray, popup | Desktop A4, A9 and A10 |
 | Packaging or signing | Install the `.deb` or the APK over the last version |
@@ -50,13 +51,16 @@ best with the signed files of the draft:
 ## 2. Press the button
 
 On GitHub: **Actions**, **Release**, **Run workflow**, on `main`. Or `gh workflow run release.yml --ref main`. It runs
-all tests, builds all packages, sees that the desktop apps start, and makes a draft. It stops when
+the tests, builds all packages, sees that the apps start, and makes a draft. **Of the self-tests of the Android app, it
+only runs one.** All of them are for you to start, when that app has changed. It stops when
 
 - **the version is released already**, or **there is a draft of it**. Delete the draft if it isn't wanted any more.
 - **there is a newer Java.** Put its version and its checksums in `packaging/java`: `scripts/java.py` says where they
   are.
 - **`changes.md` says nothing of the version.**
 - **a test fails.** Its log says which. If nothing is wrong with the code, **Re-run failed jobs** tries again.
+- **GitHub has no free machine with macOS** for 15 minutes, which happens. **Re-run failed jobs**, later the same day,
+  as the packages are only kept for a day. After that, press the button anew.
 
 ## 3. Sign the draft
 
@@ -101,7 +105,8 @@ version. The signature of the old one stays valid for ever.
 | Workflow | When | |
 |---|---|---|
 | `check.yml` | every change | the JVM tests on Linux, macOS and Windows, those of `quick` and the scripts, and the Android app |
-| `slow.yml` | by hand, and for a release | the tests that open windows, and the self-tests on a virtual phone |
+| `slow.yml` | by hand, and for a release | the tests that open windows |
+| `phone.yml` | by hand, and for a release only one of them | the self-tests of the Android app. On GitHub, the virtual phone sometimes has no home screen, and then those that go there fail |
 | `packages.yml` | by hand, and for a release | the packages, which are seen to start |
 | `release.yml` | the button | all of these, and the draft |
 | `libraries.yml` | pushes to `main` | tells GitHub which libraries the apps have, for its alerts |
