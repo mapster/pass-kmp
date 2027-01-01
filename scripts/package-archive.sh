@@ -11,7 +11,7 @@
 #
 # scripts/licences.py must find nothing wrong with packaging/licences, which names what the archive contains.
 #
-# PASSKMP_IMAGE=<directory>   takes what scripts/build-image.sh has made there, in place of building it. It must be of
+# PASSKMP_IMAGE=<directory>   takes what scripts/own-image.sh has made there, in place of building it. It must be of
 #                             this version, and with the Java of packaging/java.
 #
 # Needs GNU tar, and Python 3.11.4 or later. scripts/java.py gets the JDK that packaging/java names, whatever JAVA_HOME is.
@@ -43,13 +43,7 @@ trap 'exit 143' TERM
 
 mkdir -p -- "$root/build" "$output"
 work="$(mktemp -d "$root/build/package-archive.XXXXXXXXXX")"
-if [[ -n "${PASSKMP_IMAGE:-}" ]]; then
-    cp -a -- "$PASSKMP_IMAGE" "$work/image"
-else
-    JAVA_HOME="$("$root/scripts/java.py" home)"
-    export JAVA_HOME
-    "$root/scripts/build-image.sh" "$work/image" "$version"
-fi
+"$root/scripts/own-image.sh" "$work/image"
 
 name="passkmp-$version"
 app="$work/$name"

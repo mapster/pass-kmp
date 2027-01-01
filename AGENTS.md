@@ -38,7 +38,7 @@ locks the card if that has accepted a PIN from it.
 
 `scripts/package-deb.sh <directory>` only builds a package. Give it a temp directory, and never install what it makes:
 unpack it with `dpkg-deb -x`. `package-archive.sh` makes an archive. Both take `PASSKMP_IMAGE=<directory>`, with what
-`build-image.sh` has made. `package-macos.sh`, `package-windows.ps1`, and all code for macOS and Windows, only run on
+`own-image.sh` has made. `package-macos.sh`, `package-windows.ps1`, and all code for macOS and Windows, only run on
 GitHub. Nobody has used the app there.
 
 `scripts/try-app.py` sees that a packaged app starts, and `try-linux-packages.sh` does that in Docker. On this computer,

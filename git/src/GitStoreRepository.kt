@@ -44,6 +44,7 @@ import org.eclipse.jgit.storage.file.FileRepositoryBuilder
 import org.eclipse.jgit.treewalk.TreeWalk
 import org.eclipse.jgit.util.FS
 import java.io.IOException
+import java.io.UncheckedIOException
 import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileVisitResult
@@ -529,13 +530,16 @@ class GitStoreRepository private constructor(
         private fun deleteQuietly(directory: Path) {
             try {
                 // Git makes its objects read-only, and Windows then keeps them.
-                for (path in Files.walk(directory).use { it.toList() }) {
-                    if ("posix" in path.fileSystem.supportedFileAttributeViews()) break
-                    Files.getFileAttributeView(path, DosFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
-                        ?.setReadOnly(false)
+                if ("posix" !in directory.fileSystem.supportedFileAttributeViews()) {
+                    for (path in Files.walk(directory).use { it.toList() }) {
+                        Files.getFileAttributeView(path, DosFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+                            ?.setReadOnly(false)
+                    }
                 }
                 directory.deleteRecursively()
             } catch (_: IOException) {
+                // The reason the clone failed says more.
+            } catch (_: UncheckedIOException) {
                 // The reason the clone failed says more.
             }
         }

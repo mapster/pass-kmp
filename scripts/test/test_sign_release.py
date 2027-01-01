@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from project_copy import copy_project
+from project_copy import ROOT, copy_project
 
 LIBRARY = os.environ.get("SOFTHSM2_LIB", "/usr/lib/softhsm/libsofthsm2.so")
 UTIL = os.environ.get("SOFTHSM2_UTIL") or shutil.which("softhsm2-util") or ""
@@ -23,7 +23,7 @@ APK = os.environ.get("PASSKMP_TEST_APK", "")
 HAS_ALL = all([Path(LIBRARY).is_file(), UTIL, shutil.which("pkcs11-tool"), shutil.which("openssl"), Path(APK).is_file()])
 
 PIN = "123456"
-VERSION = "0.4.0"
+VERSION = (ROOT / "packaging/version").read_text().strip()
 SOURCE = "OpenJDK25U-jdk-sources_25.0.5.1_2.tar.gz"
 UNSIGNED = f"passkmp-{VERSION}-unsigned.apk"
 DESKTOP = [
@@ -102,7 +102,6 @@ class SignReleaseTest(unittest.TestCase):
 
         copy_project(self.project)
         packaging = self.project / "packaging"
-        (packaging / "version").write_text(f"{VERSION}\n")
         source = b"the source of Java\n"
         (packaging / "java").write_text(f"version 25.0.5.1+2\nsource {hashlib.sha256(source).hexdigest()}\n")
         self.write_key("first")

@@ -57,6 +57,15 @@ class JavaTest(unittest.TestCase):
         pinned = java.read(ROOT)
         self.assertEqual({"version", "linux-x64", "macos-arm64", "windows-x64", "source"}, set(pinned))
 
+    def test_an_answer_that_says_nothing_is_no_newer_java(self):
+        for answer in (b"<html>", b"[]", b"[{}]", b'[{"version": null}]'):
+            with self.subTest(answer), mock.patch("urllib.request.urlopen", return_value=io.BytesIO(answer)), \
+                    mock.patch.object(sys, "argv", ["java.py", "newest"]), mock.patch("sys.stderr", io.StringIO()):
+                with self.assertRaises(SystemExit) as end:
+                    java.main()
+                # 1 would say that there is a newer one, and stop a release.
+                self.assertEqual(2, end.exception.code)
+
     def test_another_file_is_refused_and_not_kept(self):
         file = self.root / "file"
         file.write_text("something else")

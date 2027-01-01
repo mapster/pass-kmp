@@ -23,6 +23,7 @@ import sys
 import tarfile
 import urllib.request
 import zipfile
+from http.client import HTTPException
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -124,10 +125,12 @@ def main():
         try:
             with urllib.request.urlopen(request, timeout=60) as answer:
                 [newest] = json.load(answer)
-        except OSError as error:
+            found = newest["version"]["openjdk_version"]
+            is_newer(found, version)
+        # Also an answer that is cut off, or that isn't what it was: it says nothing of a newer one.
+        except (OSError, HTTPException, ValueError, LookupError, TypeError, AttributeError) as error:
             print(f"Can't ask Adoptium for the newest Java: {error}", file=sys.stderr)
             sys.exit(2)
-        found = newest["version"]["openjdk_version"]
         if is_newer(found, version):
             sys.exit(f"There is Java {found}, and packaging/java has {version}. The newer one may close security holes.")
 

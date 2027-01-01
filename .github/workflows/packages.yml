@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
       - name: The package and the archive
         run: |
-          scripts/build-image.sh "$RUNNER_TEMP/image"
+          scripts/own-image.sh "$RUNNER_TEMP/image"
           PASSKMP_IMAGE="$RUNNER_TEMP/image" scripts/package-deb.sh "$RUNNER_TEMP/out"
           PASSKMP_IMAGE="$RUNNER_TEMP/image" scripts/package-archive.sh "$RUNNER_TEMP/out"
       - name: They install and start
