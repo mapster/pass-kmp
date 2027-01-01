@@ -216,6 +216,16 @@ class SignReleaseTest(unittest.TestCase):
         self.assertNotIn(PIN, done.stdout + done.stderr + self.calls() + (self.state / "java").read_text())
         self.assertEqual([], list(self.temp.iterdir()))
 
+    def test_the_key_can_be_named(self):
+        self.environment["PASSKMP_SIGN_ALIAS"] = "Nothing"
+        self.assert_refused("no certificate called Nothing")
+
+        self.environment["PASSKMP_SIGN_ALIAS"] = "Signature"
+        done = self.sign()
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        self.assertIn("--ks-key-alias Signature", (self.state / "java").read_text())
+        self.assert_checks_out()
+
     def test_it_asks_for_proof_of_this_commit(self):
         self.sign()
 
