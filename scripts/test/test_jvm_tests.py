@@ -23,8 +23,9 @@ sys.exit(code)
 """
 
 
-def failure(module, *tests):
+def failure(module, *tests, classes=()):
     return "".join(f"Started {it}()\nFailed {it}()\n" for it in tests) + \
+        "".join(f"    MethodSource [className = '{it}', methodName = 'a']\n" for it in classes) + \
         f"\x1b[31mERROR: JVM tests failed for module '{module}' with exit code 1 (see errors above)\x1b[0m\n"
 
 
@@ -62,6 +63,20 @@ class JvmTestsTest(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertEqual(["test", "-p", "jvm", *options[1:]], calls[0])
         self.assertEqual(["test", "-p", "jvm", "--include-tag", "sway", "-m", "ui"], calls[1])
+
+    def test_only_the_classes_that_failed_run_again(self):
+        first = failure("ui", "a", "b", classes=["a.UiTest$Inner", "a.UiTest$Inner"]) + \
+            failure("app", "c", classes=["a.AppTest"])
+        _, code, calls = self.run_with([first, 1], ["", 0])
+        self.assertEqual(0, code)
+        self.assertEqual(
+            ["test", "-p", "jvm", "-m", "app", "-m", "ui",
+             "--include-classes", "a.AppTest", "--include-classes", "a.UiTest/Inner"], calls[1])
+
+    def test_whole_modules_run_again_when_a_class_is_not_known(self):
+        first = failure("ui", "a") + failure("app", "c", classes=["a.AppTest"])
+        _, _, calls = self.run_with([first, 1], ["", 0])
+        self.assertEqual(["test", "-p", "jvm", "-m", "app", "-m", "ui"], calls[1])
 
     def test_what_fails_twice_fails(self):
         _, code, calls = self.run_with([failure("ui", "a"), 1], [failure("ui", "a"), 1])

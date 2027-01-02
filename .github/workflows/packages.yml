@@ -32,29 +32,25 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  # GitHub often has no free machine with macOS, and gives up after 15 minutes. Then the next one asks again, for an hour
+  # in all. It is enough that one of them passes, so release.yml looks at the files, and not at the result of this.
   macos:
-    runs-on: macos-26
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: The disk image
-        run: scripts/package-macos.sh "$RUNNER_TEMP/out"
-      - name: The app in it starts
-        run: |
-          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/mounted" "$RUNNER_TEMP"/out/*.dmg
-          ls -la "$RUNNER_TEMP/mounted"
-          cp -R "$RUNNER_TEMP"/mounted/*.app "$RUNNER_TEMP/"
-          hdiutil detach "$RUNNER_TEMP/mounted"
-          python3 scripts/try-app.py "$RUNNER_TEMP"/*.app/Contents/MacOS/*
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: macos
-          path: ${{ runner.temp }}/out/*
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
+    uses: ./.github/workflows/package-macos.yml
+
+  macos-2:
+    needs: macos
+    if: ${{ !cancelled() && contains(fromJSON('["failure", "cancelled"]'), needs.macos.result) }}
+    uses: ./.github/workflows/package-macos.yml
+
+  macos-3:
+    needs: macos-2
+    if: ${{ !cancelled() && contains(fromJSON('["failure", "cancelled"]'), needs.macos-2.result) }}
+    uses: ./.github/workflows/package-macos.yml
+
+  macos-4:
+    needs: macos-3
+    if: ${{ !cancelled() && contains(fromJSON('["failure", "cancelled"]'), needs.macos-3.result) }}
+    uses: ./.github/workflows/package-macos.yml
 
   windows:
     runs-on: windows-2025

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Runs the tests on the JVM, on GitHub. If a few fail, their modules get a second try, on the same machine.
+"""Runs the tests on the JVM, on GitHub. If a few fail, their classes get a second try, on the same machine.
+Nothing else runs then, as a busy machine is the usual reason.
 
 The machines there are slow at times, and a test that depends on the order of things then fails now and then. So that
 doesn't stop a change, but it is a warning on the page of the run, with the name of the test. Look into it all the same:
@@ -39,6 +40,9 @@ def main():
         return 0
     modules = {it[1] for line in lines if (it := re.search(r"JVM tests failed for module '([^']+)'", line))}
     tests = [line.removeprefix("Failed ") for line in lines if re.match(r"Failed \S", line)]
+    # As --include-classes wants them, and only if all are known, or a test that failed might not run again.
+    sources = [it[1] for line in lines if (it := re.search(r"MethodSource \[className = '([^']+)'", line))]
+    classes = {it.replace("$", "/") for it in sources} if len(sources) == len(tests) else set()
     if not modules or not 0 < len(tests) <= MOST:
         return code
     for test in tests:
@@ -46,7 +50,8 @@ def main():
         say("::warning title=A test failed, and is tried again::" + test.replace("%", "%25"))
     # Instead of the modules that were asked for.
     others = [it for i, it in enumerate(options) if it != "-m" and options[i - 1:i] != ["-m"]]
-    return run(command + others + [part for module in sorted(modules) for part in ("-m", module)])[1]
+    again = [("-m", it) for it in sorted(modules)] + [("--include-classes", it) for it in sorted(classes)]
+    return run(command + others + [part for pair in again for part in pair])[1]
 
 
 if __name__ == "__main__":

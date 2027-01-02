@@ -52,9 +52,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Without the tests on macOS, which every push to main has already run: there are often too few machines for them, and
+  # the package needs one.
   check:
     needs: look
     uses: ./.github/workflows/check.yml
+    with:
+      without-macos: true
 
   slow:
     needs: look
@@ -75,7 +79,11 @@ jobs:
   # files come from. What it says is what sign-release.sh asks for, so the job must be in this very file.
   draft:
     needs: [look, check, slow, phone, packages]
-    if: github.ref == 'refs/heads/main'
+    # Not that all of packages passed, as its job for macOS may have needed another try. A package is only uploaded once
+    # all was well with it, and the first step fails when one is missing.
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.look.result == 'success'
+      && needs.check.result == 'success' && needs.slow.result == 'success' && needs.phone.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
